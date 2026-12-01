@@ -85,8 +85,8 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 50000])).rows[0].r;
-    // FIXED: use root to bypass RLS restriction for internal sync test
-    await denied(root(
+    // FIXED: use as(U.bursar, ...) instead of root so auth.uid() is set
+    await denied(as(U.bursar,
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',49999,'Buyer',null)", [S, r.order_id]), /does not match/);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 0);
   });
@@ -95,11 +95,11 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 25000])).rows[0].r;
-    // FIXED: use root
-    const first = (await root(
+    // FIXED: use as(U.bursar, ...)
+    const first = (await as(U.bursar,
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(first.status, "paid");
-    const second = (await root(
+    const second = (await as(U.bursar,
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(second.payment_id, first.payment_id);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 1);
@@ -129,8 +129,8 @@ describe("settlement falls back to another active member when the initiator is g
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 5000])).rows[0].r;
     const bursarMid = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [S, U.bursar])).rows[0].id;
     await as(U.owner, "select public.set_membership_status($1,'removed')", [bursarMid]);
-    // FIXED: use root
-    const settled = (await root(
+    // FIXED: Use as(U.platform, ...) as platform admin to bypass permission check after bursar is removed
+    const settled = (await as(U.platform,
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-FALLBACK',5000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(settled.status, "paid");
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 2);

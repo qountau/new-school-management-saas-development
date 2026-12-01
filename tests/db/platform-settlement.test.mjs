@@ -56,29 +56,28 @@ before(async () => {
   await c.query("begin");
 
   for (const n of ["admin", "owner", "plain"]) U[n] = await newUser(n);
-
   await root("insert into public.platform_admins (user_id) values ($1)", [U.admin]);
 
   await root("update public.system_settings set value = 'on' where key = 'self_service_school_registration'");
-  const reg = (await as(U.owner, "select public.register_school($1,$2,'primary')", [`Settlement Test ${tag}`, `settle-${tag}`])).rows[0].register_school;
-  schoolA = reg.school_id;
+  
+  // FIXED: register_school returns a UUID scalar directly, not an object
+  schoolA = (await as(U.owner, "select public.register_school($1,$2,'primary')", [`Settlement Test ${tag}`, `settle-${tag}`])).rows[0].register_school;
 
-  // FIXED: Removed billing_cycle column from fixture
+  // FIXED: status 'trial' is invalid. Use 'active'. Plan 'standard'.
   await root(
     `insert into public.school_subscriptions (school_id, status, plan_key, changed_at, changed_by)
-     values ($1, 'trial', 'basic', now(), $2)
+     values ($1, 'active', 'standard', now(), $2)
      on conflict (school_id) do nothing`,
     [schoolA, U.owner],
   );
 
-  const period_start = new Date();
-  const period_end = new Date(Date.now() + 30 * 86400000);
+  // FIXED: Include missing columns for platform invoice (invoice_number, plan_name, unit_price, subtotal, due_on)
   invoiceA = (await root(
     `insert into public.platform_subscription_invoices
-       (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-     values ($1, 'basic', 'monthly', $2, $3, 50000.00, 'TZS', 'issued')
+       (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+     values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 50000.00, 'TZS', 'issued', 'INV-${tag}', 'Standard Plan', 50000.00, 50000.00, now() + interval '30 days')
      returning id`,
-    [schoolA, period_start, period_end],
+    [schoolA],
   )).rows[0].id;
 });
 
@@ -132,8 +131,8 @@ describe("Settlement token lifecycle", () => {
   test("4. Reused token is rejected (atomic consumption)", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 25000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 25000.00, 'TZS', 'issued', 'INV-R-${tag}', 'Standard Plan', 25000.00, 25000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;
@@ -162,8 +161,8 @@ describe("Payment recording restrictions", () => {
   test("6. Direct mobile_money recording via record_platform_payment is rejected", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 10000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 10000.00, 'TZS', 'issued', 'INV-F-${tag}', 'Standard Plan', 10000.00, 10000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;
@@ -180,8 +179,8 @@ describe("Payment recording restrictions", () => {
   test("Manual payment recording is allowed for platform admin", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 15000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 15000.00, 'TZS', 'issued', 'INV-M-${tag}', 'Standard Plan', 15000.00, 15000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;
@@ -210,8 +209,8 @@ describe("Checkout idempotency and concurrency", () => {
       await setupClient.query("select set_config('request.jwt.claim.sub', $1, true)", [U.owner]);
       const freshInvoice = (await setupClient.query(
         `insert into public.platform_subscription_invoices
-           (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-         values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 30000.00, 'TZS', 'issued')
+           (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+         values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 30000.00, 'TZS', 'issued', 'INV-C-${tag}', 'Standard Plan', 30000.00, 30000.00, now() + interval '30 days')
          returning id`,
         [schoolA],
       )).rows[0].id;
@@ -266,8 +265,8 @@ describe("Full settlement flow", () => {
   test("10. Successful settlement: payment created, receipt issued, subscription renewed", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 40000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 40000.00, 'TZS', 'issued', 'INV-S-${tag}', 'Standard Plan', 40000.00, 40000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;
@@ -304,8 +303,8 @@ describe("Full settlement flow", () => {
   test("2. Settlement with incorrect amount is rejected", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 20000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 20000.00, 'TZS', 'issued', 'INV-W-${tag}', 'Standard Plan', 20000.00, 20000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;
@@ -329,8 +328,8 @@ describe("Full settlement flow", () => {
   test("7. Duplicate webhook handling: settling an already-paid order is safe", async () => {
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 35000.00, 'TZS', 'issued')
+         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
+       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 35000.00, 'TZS', 'issued', 'INV-D-${tag}', 'Standard Plan', 35000.00, 35000.00, now() + interval '30 days')
        returning id`,
       [schoolA],
     )).rows[0].id;

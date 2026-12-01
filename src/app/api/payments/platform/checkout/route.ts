@@ -79,19 +79,20 @@ export async function POST(req: NextRequest) {
     // P2-A: External calls must happen outside DB transactions to avoid holding connections
     const phase1Result = await withUser(userId, async (db) => {
       // Verify authorization (platform admin OR school member with settings.manage)
+      // FIXED: Use public.is_platform_admin() to avoid RLS permission denied on platform_admins table
       const authCheck = (await db.query<{ is_admin: boolean; has_perm: boolean }>(
         `select
-           exists (select 1 from public.platform_admins where user_id = $1) as is_admin,
+           public.is_platform_admin() as is_admin,
            exists (
              select 1 from public.school_memberships m
              join public.schools s on s.id = m.school_id
              join public.membership_roles mr on mr.membership_id = m.id and mr.school_id = m.school_id
              join public.role_permissions rp on rp.role_id = mr.role_id and rp.school_id = mr.school_id
              join public.permissions p on p.id = rp.permission_id
-             where m.school_id = $2 and m.user_id = $1 and m.status = 'active' and s.status = 'active'
+             where m.school_id = $1 and m.user_id = auth.uid() and m.status = 'active' and s.status = 'active'
                and p.key = 'settings.manage'
            ) as has_perm`,
-        [userId, school_id],
+        [school_id],
       )).rows[0];
 
       if (!authCheck?.is_admin && !authCheck?.has_perm) {
