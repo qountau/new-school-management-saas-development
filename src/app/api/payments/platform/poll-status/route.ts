@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
     if (newStatus === "paid") {
       if (!verifiedAmount || parseFloat(verifiedAmount) !== parseFloat(order.amount)) {
         await pool.query(
-          "UPDATE public.platform_checkout_orders SET status = 'failed', closed_at = NOW(), close_reason = 'amount-mismatch' WHERE order_id = $1",
+          "UPDATE public.platform_checkout_orders SET status = 'failed', closed_at = NOW(), close_reason = 'amount-mismatch' WHERE order_id = $1 AND status IN ('pending', 'processing')",
           [order.order_id]
         );
         return NextResponse.json({
@@ -126,18 +126,37 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      // TRUSTED SETTLEMENT with ROLE SEPARATION
+      const client = await pool.connect();
       try {
-        await pool.query(
-          "SELECT public.settle_verified_platform_order($1, $2, $3, $4, $5)",
-          [
-            order.order_id,
-            parseFloat(verifiedAmount),
-            order.currency,
-            verifiedReference || order.gateway_transid,
-            order.gateway_transid
-          ]
+        await client.query("begin");
+
+        // STEP 1: Issue token as settlement_service
+        await client.query("set local role settlement_service");
+        const tokenResult = await client.query<{ token: string }>(
+          "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
+          [order.school_id, order.order_id, verifiedAmount, verifiedReference, order.gateway_transid],
         );
-        
+        const token = tokenResult.rows[0]?.token;
+        if (!token) throw new Error("Failed to issue settlement token");
+
+        // STEP 2: Settle as authenticated with platform admin identity
+        const admin = (await client.query<{ user_id: string }>(
+          "select user_id from public.platform_admins order by created_at limit 1",
+        )).rows[0];
+        if (!admin) throw new Error("No platform admin configured");
+
+        const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+        await client.query(`set local role ${appRole}`);
+        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [admin.user_id]);
+
+        await client.query(
+          "select public.settle_verified_platform_order($1)",
+          [token]
+        );
+
+        await client.query("commit");
+
         return NextResponse.json({
           order_id: order.order_id,
           status: "paid",
@@ -146,12 +165,16 @@ export async function POST(req: NextRequest) {
           gateway_reference: verifiedReference,
         });
       } catch (settleErr) {
+        await client.query("rollback").catch(() => undefined);
         console.error("[poll-status] Settlement failed:", settleErr);
         return NextResponse.json({ error: "Settlement failed" }, { status: 500 });
+      } finally {
+        client.release();
       }
+
     } else if (newStatus === "failed") {
       await pool.query(
-        "UPDATE public.platform_checkout_orders SET status = 'failed', closed_at = NOW(), close_reason = 'gateway-rejected' WHERE order_id = $1",
+        "UPDATE public.platform_checkout_orders SET status = 'failed', closed_at = NOW(), close_reason = 'gateway-rejected' WHERE order_id = $1 AND status IN ('pending', 'processing')",
         [order.order_id]
       );
       return NextResponse.json({

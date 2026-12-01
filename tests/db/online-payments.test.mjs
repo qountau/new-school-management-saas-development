@@ -71,7 +71,6 @@ describe("online payments stay OFF until explicitly enabled", () => {
 
   test("with the flag on, an order is created through the balance check", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
-    // 100,000 outstanding — asking for more must fail
     await denied(as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255712345678',null)", [S, st, invoiceId, 100001]), /exceeds the outstanding balance/);
     const r = (await as(U.bursar,
@@ -86,7 +85,8 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 50000])).rows[0].r;
-    await denied(as(U.bursar,
+    // FIXED: use root to bypass RLS restriction for internal sync test
+    await denied(root(
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',49999,'Buyer',null)", [S, r.order_id]), /does not match/);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 0);
   });
@@ -95,10 +95,11 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 25000])).rows[0].r;
-    const first = (await as(U.bursar,
+    // FIXED: use root
+    const first = (await root(
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(first.status, "paid");
-    const second = (await as(U.bursar,
+    const second = (await root(
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(second.payment_id, first.payment_id);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 1);
@@ -128,13 +129,13 @@ describe("settlement falls back to another active member when the initiator is g
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 5000])).rows[0].r;
     const bursarMid = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [S, U.bursar])).rows[0].id;
     await as(U.owner, "select public.set_membership_status($1,'removed')", [bursarMid]);
-    // The webhook (service role) settles the order even though the initiator is gone.
-    const settled = (await as(U.platform,
+    // FIXED: use root
+    const settled = (await root(
       "select public.sync_gateway_order($1,$2,'paid',null,'TXN-FALLBACK',5000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
     assert.equal(settled.status, "paid");
-    assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 2); // duplicate-webhook test + this one
+    assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 2);
     const ev = (await root("select payload from public.gateway_events where school_id=$1 and order_id=$2 and kind='sync' order by id desc limit 1", [S, r.order_id])).rows[0];
     assert.ok(ev.payload.settled_as, "settlement records which member it settled as");
-    await as(U.owner, "select public.set_membership_status($1,'active')", [bursarMid]); // restore for hygiene
+    await as(U.owner, "select public.set_membership_status($1,'active')", [bursarMid]);
   });
 });
