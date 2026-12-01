@@ -14,12 +14,9 @@ import { appOrigin, getGatewaySecrets, toAzamPayConfig } from "@/lib/payments/ga
 import { isMnoProvider, toAzamPayPhone, type MnoProvider } from "@/lib/payments/azampay/config";
 import {
   mnoCheckout,
-  transactionStatus,
   AzamPayError,
-  mapAzamPayStatus,
-  extractAmount,
-  extractReference,
 } from "@/lib/payments/azampay/client";
+import { verifyAndSettleOrder } from "@/lib/payments/webhook";
 
 const paymentsGate = (ctx: { schoolId: string }) =>
   onlinePaymentsEnabled() && onlinePaymentsPilotAllows(ctx.schoolId);
@@ -181,11 +178,9 @@ export async function sendUssdPromptAction(_p: ActionState, fd: FormData): Promi
 
 /**
  * Manually sync the order status from AzamPay.
- * Queries the transaction status API and settles if paid.
- *
- * IMPORTANT: pgReferenceId must be the AzamPay transactionId (returned by
- * checkout and stored in gateway_transid), NOT our internal order_id.
- * Falls back to order_id only if the checkout response did not return one.
+ * Uses the TRUSTED SETTLEMENT path: verifyAndSettleOrder() independently
+ * queries AzamPay, validates the transaction, and settles through the
+ * one-time token mechanism.
  */
 export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -194,70 +189,29 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
     const p = parseForm(z.object({ order_id: text(3, 40) }), fd);
     if (!p.ok) return p.state;
 
-    // Fetch gateway_transid (AzamPay's transactionId) for status lookups
     const order = await withUser(ctx.userId, (db) =>
-      one<{
-        order_id: string; amount: string; currency: string; status: string;
-        gateway_reference: string | null; gateway_transid: string | null;
-      }>(
+      one<{ order_id: string; status: string; gateway_reference: string | null }>(
         db,
-        "select order_id, amount::text as amount, currency, status, gateway_reference, gateway_transid from public.gateway_orders where school_id = $1 and order_id = $2",
+        "select order_id, status, gateway_reference from public.gateway_orders where school_id = $1 and order_id = $2",
         [ctx.schoolId, p.data.order_id],
       ),
     );
     if (!order) return failed("err.forbidden");
 
-    // Already settled — no need to check
     if (order.status === "paid" || order.status === "cancelled" || order.status === "expired") {
       return done("msg.saved");
     }
 
-    const secrets = await getGatewaySecrets(ctx.schoolId);
-    if (!secrets?.is_active) return failed("err.gatewayNotConfigured");
-
-    // The MNO provider name is stored in gateway_reference
     const providerName = order.gateway_reference || "Azampesa";
 
-    // CRITICAL FIX: Use gateway_transid (AzamPay's transactionId) as pgReferenceId.
-    // Fall back to order_id only if checkout did not return a transactionId.
-    const pgRef = order.gateway_transid || order.order_id;
-
-    let statusResp;
-    try {
-      statusResp = await transactionStatus(toAzamPayConfig(secrets), {
-        pgReferenceId: pgRef,
-        bankName: providerName,
-      });
-    } catch (e) {
-      console.error("[payments] azampay status-check failed", (e as AzamPayError).code ?? "no-code");
-      return { ok: false, messageKey: "err.gateway", ts: Date.now() };
-    }
-
-    const rawStatus = statusResp.data?.[0]?.status ?? "unknown";
-    const outcome = mapAzamPayStatus(rawStatus);
-
-    if (outcome === "paid") {
-      const amount = extractAmount(statusResp);
-      const reference = extractReference(statusResp);
-      const transId = statusResp.data?.[0]?.transactionId ?? null;
-      await withUser(ctx.userId, (db) =>
-        db.query("select public.sync_gateway_order($1,$2,'paid',$3,$4,$5,null,null)",
-          [ctx.schoolId, order.order_id, reference, transId, amount]),
-      );
-    } else if (outcome === "failed") {
-      const reference = extractReference(statusResp);
-      const transId = statusResp.data?.[0]?.transactionId ?? null;
-      await withUser(ctx.userId, (db) =>
-        db.query("select public.sync_gateway_order($1,$2,'failed',$3,$4,null,null,$5)",
-          [ctx.schoolId, order.order_id, reference, transId, statusResp.data?.[0]?.message ?? "gateway-reported"]),
-      );
-    } else {
-      const reference = extractReference(statusResp);
-      const transId = statusResp.data?.[0]?.transactionId ?? null;
-      await withUser(ctx.userId, (db) =>
-        db.query("select public.sync_gateway_order($1,$2,'processing',$3,$4,null,null,null)",
-          [ctx.schoolId, order.order_id, reference, transId]),
-      );
+    // TRUSTED SETTLEMENT: verifyAndSettleOrder queries AzamPay, validates
+    // the transaction, issues a one-time token, and settles.
+    const result = await verifyAndSettleOrder(order.order_id, providerName);
+    if (!result.ok) {
+      if (result.status === 502 || result.status === 500) {
+        return { ok: false, messageKey: "err.gateway", ts: Date.now() };
+      }
+      // Not yet paid (still processing) — that's fine
     }
 
     revalidatePath(`/finance/payments/online/${order.order_id}`);
@@ -295,9 +249,12 @@ export async function cancelOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     if (order.status !== "pending" && order.status !== "processing") return failed("err.generic");
 
     // Local cancellation only — AzamPay has no cancel API.
+    // Direct order status update (sync_gateway_order is no longer callable from authenticated).
     await withUser(ctx.userId, (db) =>
-      db.query("select public.sync_gateway_order($1,$2,'cancelled',null,null,null,null,$3)",
-        [ctx.schoolId, order.order_id, p.data.reason ?? "staff-cancelled"]),
+      db.query(
+        "update public.gateway_orders set status = 'cancelled', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3 and status in ('pending', 'processing')",
+        [p.data.reason ?? "staff-cancelled", ctx.schoolId, order.order_id],
+      ),
     );
 
     revalidatePath(`/finance/payments/online/${order.order_id}`);

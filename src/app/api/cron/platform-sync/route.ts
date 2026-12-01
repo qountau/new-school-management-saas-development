@@ -12,21 +12,18 @@ import {
 export const dynamic = "force-dynamic";
 
 /**
- * Cron job: poll AzamPay for pending platform checkout orders and settle if paid.
+ * Cron: poll AzamPay for pending platform checkout orders and settle if paid.
  *
- * Schedule: every 15 minutes (recommended).
- * Vercel Cron sends "Authorization: Bearer $CRON_SECRET".
+ * Schedule: daily (Vercel Hobby plan). For more frequent polling,
+ * upgrade to Vercel Pro or use an external scheduler.
  *
- * This is the platform equivalent of the school-fee status polling.
- * AzamPay MNO checkout does NOT support callback URLs, so we must poll.
+ * Processes ALL pending orders (no 24-hour cutoff), in batches of 50.
+ * Orders that fail verification are logged and retried on the next run.
  *
- * What it does:
- *   1. Find all platform_checkout_orders with status in ('pending', 'processing')
- *      that were initiated in the last 24 hours.
- *   2. For each, query AzamPay's transaction status API using gateway_transid.
- *   3. If paid, call sync_platform_checkout() to settle.
- *   4. If failed/expired, mark the order closed.
- *   5. Log all actions in platform_checkout_events.
+ * TRUSTED SETTLEMENT: Uses the token-based flow:
+ *   1. Verify with AzamPay status API
+ *   2. Issue one-time settlement token
+ *   3. Call settle_verified_platform_order(token)
  */
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -39,7 +36,7 @@ export async function GET(req: NextRequest) {
 
   const platformConfig = {
     environment: (process.env.PLATFORM_AZAMPAY_ENVIRONMENT ?? "sandbox") as "sandbox" | "production",
-    appName: process.env.PLATFORM_AZAMPAY_APP_NAME?.trim() ?? "shule-desk-platform",
+    appName: process.env.PLATFORM_AZAMPAY_APP_NAME?.trim() ?? "",
     clientId: process.env.PLATFORM_AZAMPAY_CLIENT_ID?.trim() ?? "",
     clientSecret: process.env.PLATFORM_AZAMPAY_CLIENT_SECRET?.trim() ?? "",
     apiKey: process.env.PLATFORM_AZAMPAY_API_KEY?.trim() ?? "",
@@ -49,34 +46,35 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Platform AzamPay not configured" }, { status: 503 });
   }
 
-  // Use the cron's own service account — set a synthetic auth context
-  // so that sync_platform_checkout's auth.uid() check passes.
-  // We use a special platform-cron idempotency key prefix.
-  const cronUserId = (await pool.query<{ id: string }>(
-    "select id from public.platform_admins order by created_at limit 1",
-  )).rows[0]?.id;
+  // Get platform admin user_id (NOT id — platform_admins uses user_id as PK)
+  const adminRow = (await pool.query<{ user_id: string }>(
+    "select user_id from public.platform_admins order by created_at limit 1",
+  )).rows[0];
 
-  if (!cronUserId) {
-    return NextResponse.json({ error: "No platform admin found for cron context" }, { status: 503 });
+  if (!adminRow) {
+    return NextResponse.json({ error: "No platform admin configured" }, { status: 503 });
   }
+  const adminUserId = adminRow.user_id;
 
-  // Find pending platform orders from the last 24 hours
+  // Clean up expired settlement tokens
+  await pool.query("select public.cleanup_settlement_tokens()").catch(() => undefined);
+
+  // Find ALL pending platform orders (no time cutoff — process everything)
   const pendingOrders = (await pool.query<{
     order_id: string; amount: string; currency: string;
     mno_provider: string | null; gateway_transid: string | null;
+    school_id: string;
   }>(
-    `select order_id, amount::text, currency, mno_provider, gateway_transid
+    `select order_id, amount::text, currency, mno_provider, gateway_transid, school_id
      from public.platform_checkout_orders
      where status in ('pending', 'processing')
-       and initiated_at > now() - interval '24 hours'
      order by initiated_at asc
-     limit 20`,
+     limit 50`,
   )).rows;
 
   let settled = 0, failed = 0, stillPending = 0, errors = 0;
 
   for (const order of pendingOrders) {
-    // Use gateway_transid (AzamPay's transactionId) for status lookup
     const pgRef = order.gateway_transid || order.order_id;
 
     try {
@@ -91,14 +89,26 @@ export async function GET(req: NextRequest) {
       const transId = statusResp.data?.[0]?.transactionId ?? null;
 
       if (outcome === "paid" && amount) {
-        // Settle via the database function (with cron auth context)
+        // TRUSTED SETTLEMENT via token
         const client = await pool.connect();
         try {
           await client.query("begin");
-          await client.query("select set_config('request.jwt.claim.sub', $1, true)", [cronUserId]);
+          const appRole = process.env.DB_APP_ROLE;
+          if (appRole) {
+            await client.query(`set local role ${appRole}`);
+          }
+          await client.query("select set_config('request.jwt.claim.sub', $1, true)", [adminUserId]);
+
+          const tokenResult = await client.query<{ token: string }>(
+            "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
+            [order.school_id, order.order_id, amount, transId, reference],
+          );
+          const token = tokenResult.rows[0]?.token;
+          if (!token) throw new Error("Failed to issue settlement token");
+
           await client.query(
-            "select public.sync_platform_checkout($1, 'paid', $2, $3, $4::numeric, null)",
-            [order.order_id, reference, transId, amount],
+            "select public.settle_verified_platform_order($1)",
+            [token],
           );
           await client.query("commit");
           settled++;
@@ -130,5 +140,6 @@ export async function GET(req: NextRequest) {
     failed,
     still_pending: stillPending,
     errors,
+    remaining: pendingOrders.length >= 50 ? "more_pending" : "all_processed",
   });
 }

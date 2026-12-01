@@ -1,18 +1,14 @@
-// Server-side payment verification for AzamPay orders (server-only).
+// Server-side payment verification for AzamPay school-fee orders.
 //
-// IMPORTANT: AzamPay MNO checkout does NOT support webhook callbacks.
-// Payment status must be verified by polling the transaction status API.
-// This module provides the server-side verification logic that both the
-// manual "sync" action and the background status poller use.
+// TRUSTED SETTLEMENT BOUNDARY:
+//   1. This module queries AzamPay's transaction status API.
+//   2. It validates the transaction ID, status, amount, and currency.
+//   3. It issues a one-time settlement token via issue_settlement_token().
+//   4. It then calls settle_verified_gateway_order(token) which consumes
+//      the token and invokes sync_gateway_order with verified values.
 //
-// Rule: the order outcome is ALWAYS re-confirmed against AzamPay's own
-// transaction-status API, and the amount must match our stored order,
-// before sync_gateway_order() records anything.
-//
-// SECURITY: This function sets a synthetic auth context (the order initiator's
-// user ID) so that sync_gateway_order()'s caller permission check passes.
-// This is the trusted server-side path — it independently verifies with
-// AzamPay before calling settlement.
+// Direct calls to sync_gateway_order from authenticated users are now
+// revoked — settlement can only happen through this verified path.
 
 import { decryptSecret } from "./secret-box";
 import "server-only";
@@ -34,14 +30,6 @@ export type VerifyResult = {
   message: string;
 };
 
-/**
- * Independently verify and settle a gateway order by querying AzamPay's
- * transaction status API. Called by the staff "sync" action and by the
- * background status poller.
- *
- * @param orderId Our order reference (pay261130-xxxxxxxx)
- * @param provider The MNO provider used (e.g. "Airtel", "Tigo")
- */
 export async function verifyAndSettleOrder(orderId: string, provider: string): Promise<VerifyResult> {
   if (!ORDER_ID_PATTERN.test(orderId)) {
     return { ok: false, status: 400, message: "Invalid order reference" };
@@ -59,18 +47,17 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
     const config = cfg as {
       school_id: string; order_status: string; amount: string;
-      vendor_id: string | null; api_key: string | null; api_secret: string | null;
+      pg_vendor_id: string | null; api_key: string | null; api_secret: string | null;
       webhook_secret: string | null; is_active: boolean | null;
       gateway_transid: string | null;
-      order_provider: string | null;
+      gateway_provider: string | null;
+      mno_provider: string | null;
       initiated_by: string | null;
     };
 
-    // PROVIDER VALIDATION: If the stored order was placed through a different
-    // provider (e.g. historical Selcom), refuse to verify with current AzamPay
-    // credentials. Historical orders should remain historical records.
-    if (config.order_provider && config.order_provider !== "azampay" && config.order_provider !== provider) {
-      return { ok: false, status: 409, message: `Order was placed via ${config.order_provider}, cannot verify with ${provider}` };
+    // PROVIDER VALIDATION: check gateway identity (azampay vs historical selcom)
+    if (config.gateway_provider && config.gateway_provider !== "azampay") {
+      return { ok: false, status: 409, message: `Order was placed via ${config.gateway_provider}, cannot verify with AzamPay` };
     }
 
     let apiKey = config.api_key, apiSecret = config.api_secret;
@@ -81,27 +68,14 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       return { ok: false, status: 500, message: "Gateway secret unreadable" };
     }
 
-    if (!config.is_active || !config.vendor_id || !apiKey || !apiSecret) {
+    if (!config.is_active || !config.pg_vendor_id || !apiKey || !apiSecret) {
       return { ok: false, status: 503, message: "Gateway not configured" };
     }
 
-    // Set synthetic auth context so sync_gateway_order's permission check passes.
-    // We use the order initiator's user ID — they already had finance.record_payment
-    // when they created the order. If they've since lost it, sync_gateway_order
-    // will fall back to another active member with the permission.
-    const appRole = process.env.DB_APP_ROLE;
-    await client.query("begin");
-    if (appRole) {
-      await client.query(`set local role ${appRole}`);
-    }
-    if (config.initiated_by) {
-      await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
-    }
-
-    // Use gateway_transid (AzamPay's transactionId) for status lookup.
-    // Falls back to order_id if checkout didn't return one.
+    // Use gateway_transid (AzamPay's transactionId) for status lookup
     const pgRef = config.gateway_transid || orderId;
-    const azConfig = toAzamPayConfig({ base_url: null, vendor_id: config.vendor_id, api_key: apiKey, api_secret: apiSecret });
+    const azConfig = toAzamPayConfig({ base_url: null, vendor_id: config.pg_vendor_id, api_key: apiKey, api_secret: apiSecret });
+
     let statusResp;
     try {
       statusResp = await transactionStatus(azConfig, {
@@ -109,11 +83,8 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         bankName: provider || "Azampesa",
       });
     } catch (e) {
-      await client.query("rollback").catch(() => undefined);
       const azErr = e as AzamPayError;
-      await log(client, config.school_id, orderId, "sync", {
-        error: azErr.message, code: azErr.code,
-      }, "verify-failed");
+      await log(client, config.school_id, orderId, "sync", { error: azErr.message, code: azErr.code }, "verify-failed");
       return { ok: false, status: 502, message: "Gateway verification failed" };
     }
 
@@ -124,19 +95,37 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
     if (outcome === "paid") {
       if (amount === null) {
-        await client.query("rollback").catch(() => undefined);
         await log(client, config.school_id, orderId, "sync", { status: statusResp }, "no-amount");
         return { ok: false, status: 502, message: "Amount not confirmed by gateway" };
       }
+
+      // Set auth context for the settlement
+      const appRole = process.env.DB_APP_ROLE;
+      await client.query("begin");
+      if (appRole) {
+        await client.query(`set local role ${appRole}`);
+      }
+      if (config.initiated_by) {
+        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
+      }
+
       try {
+        // Step 1: Issue a one-time verification token (server-only function)
+        const tokenResult = await client.query<{ token: string }>(
+          "select public.issue_settlement_token($1, $2, $3, $4, $5, 'school_fee') as token",
+          [config.school_id, orderId, amount, transId, reference],
+        );
+        const token = tokenResult.rows[0]?.token;
+        if (!token) throw new Error("Failed to issue settlement token");
+
+        // Step 2: Settle using the verified token
         const r = (await client.query<{ r: unknown }>(
-          "select public.sync_gateway_order($1,$2,'paid',$3,$4,$5,null,null) as r",
-          [config.school_id, orderId, reference, transId, amount],
+          "select public.settle_verified_gateway_order($1) as r",
+          [token],
         )).rows[0]?.r;
+
         await client.query("commit");
-        await log(client, config.school_id, orderId, "sync", {
-          gateway: statusResp,
-        }, typeof r === "object" ? "settled" : "sync-failed");
+        await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, typeof r === "object" ? "settled" : "sync-failed");
         return { ok: true, status: 200, message: "Settled" };
       } catch (e) {
         await client.query("rollback").catch(() => undefined);
@@ -146,10 +135,20 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
     }
 
     if (outcome === "failed") {
+      // For non-paid statuses, we can still update the order status directly
+      // (no settlement token needed — no payment is being created)
+      const appRole = process.env.DB_APP_ROLE;
+      await client.query("begin");
+      if (appRole) {
+        await client.query(`set local role ${appRole}`);
+      }
+      if (config.initiated_by) {
+        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
+      }
       try {
         await client.query(
-          "select public.sync_gateway_order($1,$2,'failed',$3,$4,null,null,$5)",
-          [config.school_id, orderId, reference, transId, statusResp.data?.[0]?.message ?? null],
+          "update public.gateway_orders set status = 'failed', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3",
+          [statusResp.data?.[0]?.message ?? "gateway-failed", config.school_id, orderId],
         );
         await client.query("commit");
       } catch {
@@ -159,16 +158,11 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       return { ok: true, status: 200, message: "Failed" };
     }
 
-    // Still processing/unknown
-    try {
-      await client.query(
-        "select public.sync_gateway_order($1,$2,'processing',$3,$4,null,null,null)",
-        [config.school_id, orderId, reference, transId],
-      );
-      await client.query("commit");
-    } catch {
-      await client.query("rollback").catch(() => undefined);
-    }
+    // Still processing — just update last_checked_at
+    await client.query(
+      "update public.gateway_orders set last_checked_at = now() where school_id = $1 and order_id = $2",
+      [config.school_id, orderId],
+    );
     await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, outcome);
     return { ok: true, status: 200, message: outcome };
   } finally {
