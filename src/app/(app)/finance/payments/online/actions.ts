@@ -25,8 +25,17 @@ const paymentsGate = (ctx: { schoolId: string }) =>
   onlinePaymentsEnabled() && onlinePaymentsPilotAllows(ctx.schoolId);
 const disabled = (): ActionState => ({ ok: false, messageKey: "err.paymentsDisabled", ts: Date.now() });
 
+/**
+ * Amount validation: TZS has no sub-unit denominations in practice.
+ * We accept only whole-number amounts to prevent rounding mismatches
+ * between the stored order amount and the amount sent to AzamPay.
+ *
+ * If a school ever needs fractional TZS (e.g., 25000.50), the entire
+ * pipeline (order → checkout → settlement) must handle it consistently.
+ * Until then, rejecting fractional amounts is the safest policy.
+ */
 const amountSchema = z.coerce.number({ message: "v.amount" }).positive({ message: "v.amount" })
-  .refine((v) => Math.round(v * 100) === v * 100, { message: "v.amount" });
+  .refine((v) => Number.isInteger(v), { message: "v.amount" });
 
 const createSchema = z.object({
   student_id: uuid,
@@ -67,7 +76,9 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
       return { ok: false, messageKey: "err.gatewayNotConfigured", ts: Date.now() };
     }
 
-    // Create the order row through the balance-checking definer function
+    // Create the order row through the balance-checking definer function.
+    // Amount is already validated as an integer by amountSchema, so toFixed(2)
+    // will always produce e.g. "25000.00" — no rounding risk.
     const created = await withUser(ctx.userId, (db) =>
       db.query<{ r: { order_id: string; public_token: string } }>(
         "select public.create_gateway_order($1,$2,$3,$4,$5,$6,$7) as r",
@@ -88,7 +99,9 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     );
     if (!order) return failed("err.generic");
 
-    // Initiate AzamPay MNO checkout
+    // Initiate AzamPay MNO checkout.
+    // Amount is integer TZS (validated above), so Math.round is a no-op but
+    // kept as a safety net. The stored amount and sent amount are identical.
     try {
       const res = await mnoCheckout(toAzamPayConfig(secrets), {
         accountNumber: toAzamPayPhone(buyerPhone),
@@ -99,8 +112,8 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
         additionalProperties: { school_id: ctx.schoolId },
       });
 
-      // Store the MNO provider in gateway_reference and transaction ID in gateway_transid.
-      // The provider name is needed for future status lookups (bankName parameter).
+      // Store the MNO provider name in gateway_reference (used as bankName for status lookups)
+      // and the AzamPay transactionId in gateway_transid (used as pgReferenceId for status lookups).
       await withUser(ctx.userId, (db) =>
         db.query("select public.gateway_order_attach_checkout($1,$2,$3,$4,$5)",
           [ctx.schoolId, order.order_id, null, provider, res.transactionId ?? null]),
@@ -169,6 +182,10 @@ export async function sendUssdPromptAction(_p: ActionState, fd: FormData): Promi
 /**
  * Manually sync the order status from AzamPay.
  * Queries the transaction status API and settles if paid.
+ *
+ * IMPORTANT: pgReferenceId must be the AzamPay transactionId (returned by
+ * checkout and stored in gateway_transid), NOT our internal order_id.
+ * Falls back to order_id only if the checkout response did not return one.
  */
 export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -177,10 +194,14 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
     const p = parseForm(z.object({ order_id: text(3, 40) }), fd);
     if (!p.ok) return p.state;
 
+    // Fetch gateway_transid (AzamPay's transactionId) for status lookups
     const order = await withUser(ctx.userId, (db) =>
-      one<{ order_id: string; amount: string; currency: string; status: string; gateway_reference: string | null }>(
+      one<{
+        order_id: string; amount: string; currency: string; status: string;
+        gateway_reference: string | null; gateway_transid: string | null;
+      }>(
         db,
-        "select order_id, amount::text as amount, currency, status, gateway_reference from public.gateway_orders where school_id = $1 and order_id = $2",
+        "select order_id, amount::text as amount, currency, status, gateway_reference, gateway_transid from public.gateway_orders where school_id = $1 and order_id = $2",
         [ctx.schoolId, p.data.order_id],
       ),
     );
@@ -197,10 +218,14 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
     // The MNO provider name is stored in gateway_reference
     const providerName = order.gateway_reference || "Azampesa";
 
+    // CRITICAL FIX: Use gateway_transid (AzamPay's transactionId) as pgReferenceId.
+    // Fall back to order_id only if checkout did not return a transactionId.
+    const pgRef = order.gateway_transid || order.order_id;
+
     let statusResp;
     try {
       statusResp = await transactionStatus(toAzamPayConfig(secrets), {
-        pgReferenceId: order.order_id,
+        pgReferenceId: pgRef,
         bankName: providerName,
       });
     } catch (e) {

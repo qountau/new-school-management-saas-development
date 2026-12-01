@@ -56,6 +56,7 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       school_id: string; order_status: string; amount: string;
       vendor_id: string | null; api_key: string | null; api_secret: string | null;
       webhook_secret: string | null; is_active: boolean | null;
+      gateway_transid: string | null;
     };
 
     let apiKey = config.api_key, apiSecret = config.api_secret;
@@ -70,12 +71,16 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       return { ok: false, status: 503, message: "Gateway not configured" };
     }
 
-    // Query AzamPay's transaction status API
+    // Query AzamPay's transaction status API.
+    // CRITICAL FIX: Use gateway_transid (AzamPay's own transactionId from checkout)
+    // as pgReferenceId, NOT our internal orderId. Falls back to orderId only
+    // if the checkout response did not return a transactionId.
+    const pgRef = config.gateway_transid || orderId;
     const azConfig = toAzamPayConfig({ base_url: null, vendor_id: config.vendor_id, api_key: apiKey, api_secret: apiSecret });
     let statusResp;
     try {
       statusResp = await transactionStatus(azConfig, {
-        pgReferenceId: orderId,
+        pgReferenceId: pgRef,
         bankName: provider || "Azampesa",
       });
     } catch (e) {
