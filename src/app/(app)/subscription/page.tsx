@@ -3,7 +3,7 @@ import { ProgressBar } from "@/components/ui/charts";
 import { PlatformPaymentCheckout } from "@/components/subscription/platform-payment-checkout";
 import { planOverview } from "@/dal/subscription";
 import { getT, requireSchool } from "@/lib/context";
-import { pool } from "@/db";
+import { withUser } from "@/lib/db";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import type { Key } from "@/lib/i18n";
 
@@ -12,18 +12,23 @@ export default async function SubscriptionPage() {
   const t = await getT();
   const { plan, usage, sub } = await planOverview(ctx);
 
-  // Fetch outstanding platform subscription invoices for this school
-  const outstandingInvoices = (await pool.query<{
-    id: string; invoice_number: string; total_amount: string; currency: string;
-    period_start: string; period_end: string; plan_key: string; billing_cycle: string;
-  }>(
-    `select id, invoice_number, total_amount::text, currency,
-            period_start::text, period_end::text, plan_key, billing_cycle
-     from public.platform_subscription_invoices
-     where school_id = $1 and status = 'issued'
-     order by period_start asc`,
-    [ctx.schoolId],
-  )).rows;
+  // Fetch outstanding platform subscription invoices using RLS-aware withUser()
+  // This ensures the database enforces the tenant boundary, not just the app-level
+  // school_id filter. withUser sets the authenticated role + JWT subject.
+  const outstandingInvoices = await withUser(ctx.userId, async (db) => {
+    const result = await db.query<{
+      id: string; invoice_number: string; total_amount: string; currency: string;
+      period_start: string; period_end: string; plan_key: string; billing_cycle: string;
+    }>(
+      `select id, invoice_number, total_amount::text, currency,
+              period_start::text, period_end::text, plan_key, billing_cycle
+       from public.platform_subscription_invoices
+       where school_id = $1 and status = 'issued'
+       order by period_start asc`,
+      [ctx.schoolId],
+    );
+    return result.rows;
+  });
 
   if (!plan) {
     return (

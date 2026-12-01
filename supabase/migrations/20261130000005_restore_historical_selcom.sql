@@ -26,23 +26,51 @@ ALTER TABLE public.gateway_orders
 --
 -- IMPORTANT:
 -- - gateway_orders uses initiated_at, NOT created_at.
--- - This project tracks migrations in public._local_migrations.
 -- - Only closed orders initiated before the AzamPay switch are restored.
+-- - Supports multiple migration tracking systems for portability.
 -- ============================================================================
 
 DO $$
 DECLARE
   v_switch_at timestamptz;
+  v_local_exists boolean;
+  v_supabase_exists boolean;
 BEGIN
 
-  SELECT applied_at
-    INTO v_switch_at
-    FROM public._local_migrations
-   WHERE name = '20261130000001_azampay_provider_switch.sql';
+  -- Strategy 1: Check custom local migration tracker
+  SELECT EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = '_local_migrations'
+  ) INTO v_local_exists;
 
+  IF v_local_exists THEN
+    EXECUTE format(
+      'SELECT applied_at FROM public._local_migrations WHERE name = %L',
+      '20261130000001_azampay_provider_switch.sql'
+    ) INTO v_switch_at;
+  END IF;
+
+  -- Strategy 2: Check Supabase migration tracker
   IF v_switch_at IS NULL THEN
-    RAISE EXCEPTION
-      'Cannot restore historical Selcom orders: AzamPay switch migration record was not found.';
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'supabase_migrations' AND table_name = 'schema_migrations'
+    ) INTO v_supabase_exists;
+
+    IF v_supabase_exists THEN
+      EXECUTE format(
+        'SELECT executed_at FROM supabase_migrations.schema_migrations WHERE name = %L',
+        '20261130000001_azampay_provider_switch'
+      ) INTO v_switch_at;
+    END IF;
+  END IF;
+
+  -- Strategy 3: Use the migration file timestamp as a safe default.
+  -- The AzamPay switch migration was created on 2026-11-30.
+  -- All orders before this date that are labeled 'azampay' are actually Selcom.
+  IF v_switch_at IS NULL THEN
+    v_switch_at := '2026-11-30 00:00:00+00'::timestamptz;
+    RAISE NOTICE 'Using default cutoff % for Selcom restoration (no migration tracker found)', v_switch_at;
   END IF;
 
   UPDATE public.gateway_orders

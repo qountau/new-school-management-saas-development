@@ -25,6 +25,7 @@ type StatusResult = {
   status: string;
   order_id: string;
   invoice_number: string | null;
+  receipt_number: string | null;
   amount: string;
   currency: string;
   provider: string | null;
@@ -218,7 +219,13 @@ export function PlatformPaymentCheckout({
           {paymentStatus.status === "paid" && (
             <>
               <div className="font-medium">✅ Payment confirmed</div>
-              <div className="mt-1">Your subscription has been renewed. Receipt: {paymentStatus.invoice_number}</div>
+              <div className="mt-1">Your subscription has been renewed.</div>
+              {paymentStatus.receipt_number && (
+                <div className="mt-1 text-xs">Receipt: {paymentStatus.receipt_number}</div>
+              )}
+              {paymentStatus.invoice_number && (
+                <div className="mt-1 text-xs">Invoice: {paymentStatus.invoice_number}</div>
+              )}
               <div className="mt-1 text-xs">Amount: {paymentStatus.currency} {Number(paymentStatus.amount).toLocaleString()}</div>
             </>
           )}

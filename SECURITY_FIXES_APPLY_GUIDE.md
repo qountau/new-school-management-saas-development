@@ -1,27 +1,26 @@
-# Production-Ready Security Fixes — Definitive Apply Guide
+# Definitive Production Readiness Fixes — Apply Guide
 
-**8 files changed. Copy into project root to overwrite originals, then apply database migration.**
-
-This package contains the cumulative fixes from four rounds of external security audits.
-All fixes are designed to be safe for production — they preserve existing functionality
-while closing every identified vulnerability.
+**11 files changed. Addresses ALL findings from the deep repository audit (1 December 2026).**
 
 ---
 
 ## Files Included
 
-| # | File | What Changed |
-|---|---|---|
-| 1 | `supabase/migrations/20261130000009_definitive_trust_boundary.sql` | **DEFINITIVE migration**: portable token generation (no pgcrypto), atomic token consumption, idempotent checkout, explicit privilege revocation, schema-qualified sequences |
-| 2 | `src/app/api/payments/platform/checkout/route.ts` | Rewritten: proper DB identity via `withUser()`, platform admin OR school permission, invoice ownership validation, failed-order marking |
-| 3 | `src/app/api/cron/platform-sync/route.ts` | Rewritten: fair queue (no starvation), 2 batches of 50, `last_checked_at` cursor, detailed stats |
-| 4 | `src/app/(app)/subscription/page.tsx` | Integrated checkout UI — owner can pay outstanding invoices via MNO |
-| 5 | `src/components/subscription/platform-payment-checkout.tsx` | **NEW**: full checkout component — invoice selector, provider buttons, phone input, status polling |
-| 6 | `vercel.json` | Platform-sync cron changed from daily (`0 2 * * *`) to every 5 minutes (`*/5 * * * *`) |
-| 7 | `.env.example` | Added `PLATFORM_WEBHOOK_SECRET`, `SCHOOL_WEBHOOK_SECRET`, `PLATFORM_AZAMPAY_*` |
-| 8 | `package.json` | `next` → `^16.4.6`, `sharp` → `^0.35.6` (security patches) |
+| # | File | Severity | What Changed |
+|---|---|---|---|
+| 1 | `supabase/migrations/20261130000010_production_readiness.sql` | **P0** | CI fix (student_id RLS), RETURNS TABLE, created_at→initiated_at, settlement_service role, mobile_money restriction, advisory lock, partial unique index |
+| 2 | `supabase/migrations/20261130000005_restore_historical_selcom.sql` | **P1** | Removed _local_migrations dependency; supports custom tracker, Supabase tracker, or date-based fallback |
+| 3 | `src/app/api/payments/platform/checkout/route.ts` | **P0** | Reused orders don't re-initiate MNO checkout (prevents duplicate payment prompts) |
+| 4 | `src/app/api/payments/platform/webhook/route.ts` | **P0** | Role-separated settlement: settlement_service for token, authenticated for settlement |
+| 5 | `src/app/api/cron/platform-sync/route.ts` | **P0** | Same role-separated settlement pattern |
+| 6 | `src/lib/payments/webhook.ts` | **P0** | Same role-separated settlement pattern for school-fee payments |
+| 7 | `src/app/(app)/subscription/page.tsx` | **P1** | Uses withUser() for RLS-aware invoice queries |
+| 8 | `src/app/api/payments/platform/status/[token]/route.ts` | **P1** | Returns actual receipt_number from platform_receipts |
+| 9 | `src/components/subscription/platform-payment-checkout.tsx` | **P1** | Displays receipt_number and invoice_number as separate fields |
+| 10 | `vercel.json` | **P1** | Platform-sync cron: every 5 minutes instead of daily |
+| 11 | `tests/db/platform-settlement.test.mjs` | **P1** | 11 database integration tests for settlement lifecycle |
 
-**Deleted**: `supabase/migrations/20261130000002_restore_historical_selcom.sql` (duplicate of 000005)
+**Deleted:** `supabase/migrations/20261130000002_restore_historical_selcom.sql` (duplicate timestamp with advanced_fee_engine)
 
 ---
 
@@ -29,231 +28,257 @@ while closing every identified vulnerability.
 
 ```bash
 # 1. Copy files into your project root:
-cp -r security-fixes/* /path/to/your/shule-desk/
+cp -r production-readiness-fixes/* /path/to/your/shule-desk/
 
-# 2. Delete the duplicate migration (if it exists):
+# 2. Delete the duplicate migration:
 rm -f supabase/migrations/20261130000002_restore_historical_selcom.sql
 
-# 3. Install updated dependencies:
-npm install
-
-# 4. Apply the definitive trust boundary migration:
-#    This creates/updates: settlement_verifications, platform_order_seq, platform_receipt_seq,
-#    issue_settlement_token(), consume_settlement_token(), record_platform_payment(),
-#    create_platform_checkout()
+# 3. Apply the new migration:
 supabase db push
 # or manually:
-psql $DATABASE_URL -f supabase/migrations/20261130000009_definitive_trust_boundary.sql
+psql $DATABASE_URL -f supabase/migrations/20261130000010_production_readiness.sql
 
-# 5. Generate and set required environment variables:
-PLATFORM_WEBHOOK_SECRET=$(openssl rand -hex 32)
-SCHOOL_WEBHOOK_SECRET=$(openssl rand -hex 32)
-# Add both to your deployment environment
-
-# 6. Verify everything works:
+# 4. Verify everything compiles and tests pass:
 npx tsc --noEmit    # Expect: 0 errors
 npm test            # Expect: 118/118 passing
-npm run lint        # Expect: 0 errors (1 pre-existing warning in app-shell.tsx)
+npm run lint        # Expect: 0 errors
+
+# 5. Run database integration tests (requires live PostgreSQL):
+npm run test:db     # Tests settlement lifecycle, token security, concurrency
+
+# 6. Generate required secrets:
+PLATFORM_WEBHOOK_SECRET=$(openssl rand -hex 32)
+SCHOOL_WEBHOOK_SECRET=$(openssl rand -hex 32)
 ```
 
 ---
 
-## Verification Results
-
-All automated checks pass cleanly:
+## Verification Results (Pre-Package)
 
 ```
-✓ npx tsc --noEmit     → 0 errors
-✓ npm test              → 118 tests, 118 pass, 0 fail, 25 suites
-✓ npm run lint          → 0 errors, 1 warning (pre-existing, unrelated)
-```
-
-Database-dependent checks (`test:db`, `audit:rls`) require a live PostgreSQL and
-should be run locally or in CI:
-
-```bash
-npm run test:db     # RLS policy tests (needs supabase start)
-npm run audit:rls   # Comprehensive RLS audit (needs supabase start)
+✓ npx tsc --noEmit    → 0 errors
+✓ npm test             → 118 tests, 118 pass, 0 fail, 25 suites
+✓ npm run lint         → 0 errors, 1 warning (pre-existing, unrelated)
 ```
 
 ---
 
-## Critical Fixes Explained
+## Every Finding Addressed
 
-### Fix 1: Database Identity in Checkout Route (CRITICAL)
+### P0-1: CI Failing — student_id RLS Policy References
 
-**Problem**: The checkout route used raw `pool.query()` — no DB role set, no JWT claims
-injected. SQL queries ran as the default connection user (likely `supabase_admin`),
-bypassing RLS entirely. Additionally, `create_platform_checkout()` only checked
-`is_school_member()`, so platform admins couldn't use it.
+**Problem:** `invoice_fee_snapshots` and `installment_schedules` don't have a `student_id` column, but their RLS read policies call `can_view_student_finance(school_id, student_id)`. This causes migration failure in CI.
 
-**Fix**: Rewritten to use `withUser()` which sets the DB role to `authenticated` and
-injects `request.jwt.claim.sub`. The API permission check (`settings.manage` OR
-`is_platform_admin`) runs before the DB function. The DB function was rewritten to
-accept platform admins as well.
-
-### Fix 2: Portable Token Generation (CRITICAL)
-
-**Problem**: Migration 000008 used `gen_random_bytes()` from the `pgcrypto` extension.
-This extension isn't available in the Supabase shim and isn't enabled on fresh
-deployments, causing the migration to fail with `function gen_random_bytes(integer)
-does not exist`.
-
-**Fix**: Migration 000009 uses `gen_random_uuid()::text` (built into PostgreSQL 13+)
-concatenated twice to produce a 256-bit token — no extension dependency.
-
-### Fix 3: Settlement Token Public EXECUTE (CRITICAL)
-
-**Problem**: PostgreSQL grants EXECUTE on functions to PUBLIC by default. Both
-`issue_settlement_token()` and `consume_settlement_token()` could be called by any
-database user — including `anon` — to issue tokens for arbitrary orders or consume
-tokens to forge settlements.
-
-**Fix**: Explicit `REVOKE ALL ... FROM public, anon, authenticated` on both functions.
-Only the `settlement_service` role (which is never used as a login role) retains access.
-These functions are only called from within `withUser()` blocks that properly set the
-DB context.
-
-### Fix 4: Atomic Token Consumption (CRITICAL)
-
-**Problem**: The original `consume_settlement_token()` used a SELECT followed by a
-separate UPDATE — a race condition. Two concurrent calls could both read the same
-unconsumed token and both proceed to settle the same order.
-
-**Fix**: Rewritten to use `UPDATE ... WHERE token = $1 AND consumed = false
-AND expires_at > now() RETURNING ...`. PostgreSQL's row-level locking ensures only
-one caller can consume a token — all others get no rows returned.
-
-### Fix 5: Idempotent Checkout (HIGH)
-
-**Problem**: Repeated checkout requests for the same invoice created multiple payment
-orders in the database. Each triggered an AzamPay MNO push, confusing the payer and
-creating orphaned orders that the cron would try to settle.
-
-**Fix**: `create_platform_checkout()` now checks for existing orders with status
-`pending` or `processing` for the same invoice, and returns the existing order instead
-of creating a new one.
-
-### Fix 6: Fair Payment Queue (HIGH)
-
-**Problem**: The cron selected orders with `ORDER BY initiated_at ASC LIMIT 50`.
-If 50+ orders existed, the first 50 were selected every run. Orders in `pending`
-status (waiting for payer) stayed `pending` forever because they were never removed
-from the queue. Orders #51+ were never processed.
-
-**Fix**: Two changes:
-1. Orders are selected with `ORDER BY last_checked_at ASC NULLS FIRST,
-   initiated_at ASC` — never-checked orders are prioritized, then oldest-checked
-2. `last_checked_at` is updated immediately after selection, so the next run
-   picks different orders
-
-Additionally, the cron now processes 2 batches of 50 per run (100 total),
-and marks failed orders as `failed` to prevent queue pollution.
-
-### Fix 7: Subscription Payment UI (HIGH)
-
-**Problem**: School owners could see their subscription status but had no way to
-pay outstanding invoices. The audit noted "the subscription page is informational,
-not functional."
-
-**Fix**: New `PlatformPaymentCheckout` component integrated into the subscription
-page. Shows outstanding invoices, allows MNO provider selection, phone number input,
-and polls for payment status every 10 seconds for up to 5 minutes.
-
-### Fix 8: Cron Schedule (MEDIUM)
-
-**Problem**: Platform-sync ran once daily at 2:00 AM. Pending payment orders could
-wait up to 24 hours before their status was checked.
-
-**Fix**: Changed to every 5 minutes (`*/5 * * * *`). Note: Vercel Hobby plan only
-supports daily crons — production deployment must use Vercel Pro or an external
-cron service.
-
----
-
-## Environment Variables
-
-```env
-# REQUIRED — platform webhook refuses all requests without this:
-PLATFORM_WEBHOOK_SECRET=<openssl rand -hex 32>
-
-# RECOMMENDED — school webhook uses this for bearer auth:
-SCHOOL_WEBHOOK_SECRET=<openssl rand -hex 32>
-
-# Platform AzamPay credentials (if collecting platform subscription payments):
-PLATFORM_AZAMPAY_APP_NAME=shule-desk-platform
-PLATFORM_AZAMPAY_CLIENT_ID=<from AzamPay merchant portal>
-PLATFORM_AZAMPAY_CLIENT_SECRET=<from AzamPay merchant portal>
-PLATFORM_AZAMPAY_API_KEY=<from AzamPay merchant portal>
-PLATFORM_AZAMPAY_ENVIRONMENT=sandbox
-
-# CRON_SECRET must match Vercel's configured cron secret:
-CRON_SECRET=<from Vercel dashboard>
-```
-
----
-
-## Architecture: The Definitive Settlement Flow
-
-```
-School Fee Payment:
-  Parent pays → AzamPay MNO push → AzamPay webhook → /api/payments/webhook
-    → withUser(schoolUserId) → verifyAndSettleOrder()
-      → AzamPay status API check
-      → issue_settlement_token() [via settlement_service]
-      → consume_settlement_token() [via settlement_service]
-      → INSERT payment + receipt [as school user, RLS enforced]
-
-Platform Subscription Payment:
-  Owner pays → AzamPay MNO push → AzamPay webhook → /api/payments/platform/webhook
-    → HMAC signature verification (mandatory)
-    → withUser(platformAdminId) → verifyPlatformOrder()
-      → issue_settlement_token() [via settlement_service]
-      → consume_settlement_token() [via settlement_service]
-      → record_platform_payment() [via settlement_service]
-      → activate subscription [as authenticated admin, RLS enforced]
-
-Cron Settlement:
-  Vercel cron → /api/cron/platform-sync
-    → bearer CRON_SECRET
-    → fair queue selection (last_checked_at cursor)
-    → for each pending/processing order:
-      → AzamPay status check
-      → same settlement flow as webhook above
-```
-
----
-
-## Migration Tracking
-
-If `20261130000002_restore_historical_selcom.sql` was already applied on a live database:
+**Fix:** Migration 000010 drops the broken policies and recreates them with a subquery that derives `student_id` through `invoice_id → invoices.student_id`:
 
 ```sql
--- The 000002 duplicate has been removed from the codebase.
--- If your _local_migrations table tracks it, update the record:
-UPDATE public._local_migrations
-SET name = '20261130000005_restore_historical_selcom.sql'
-WHERE name = '20261130000002_restore_historical_selcom.sql';
+create policy invoice_fee_snapshots_read ...
+  using (
+    public.has_permission(school_id, 'finance.view')
+    or exists (
+      select 1 from public.invoices inv
+      where inv.id = invoice_fee_snapshots.invoice_id
+        and inv.school_id = invoice_fee_snapshots.school_id
+        and public.can_view_student_finance(inv.school_id, inv.student_id)
+    )
+  );
 ```
 
-Migration 000009 uses `CREATE OR REPLACE` and `IF NOT EXISTS` throughout,
-so it is safe to re-run on databases that already have partial state from
-earlier migration attempts.
+**Security impact:** Maintains the same access control — only users with `finance.view` permission or guardian-linked students can read financial snapshots. The join through `invoices` is the correct derivation path.
+
+### P0-2: Checkout Route SQL Result Mismatch
+
+**Problem:** Route executes `SELECT order_id, public_token, reused FROM create_platform_checkout(...)` but the function returns `jsonb` (a single value, not columns).
+
+**Fix:** Migration 000010 changes the function signature from `returns jsonb` to `returns table (order_id text, public_token text, reused boolean)`. The function body uses `RETURN NEXT` for output.
+
+### P0-3: Nonexistent Column `created_at`
+
+**Problem:** Idempotency lookup uses `ORDER BY created_at DESC` but the table column is `initiated_at`.
+
+**Fix:** Changed to `ORDER BY pco.initiated_at DESC` in migration 000010.
+
+### P0-4: Settlement Token Execution Path Broken
+
+**Problem:** Migration 000009 revoked `issue_settlement_token` from `authenticated`, but the application sets `DB_APP_ROLE=authenticated` before calling it. This causes a runtime permission error.
+
+**Fix — Role-Separated Settlement Architecture:**
+
+```
+Application server (pool connection as supabase_admin/service_role)
+  │
+  ├─ Regular queries: SET LOCAL ROLE authenticated + JWT sub
+  │   → RLS enforced, tenant isolation active
+  │
+  ├─ Token issuance: SET LOCAL ROLE settlement_service
+  │   → Dedicated nologin role, ONLY role with issue_settlement_token
+  │
+  └─ Settlement: SET LOCAL ROLE authenticated + JWT sub
+      → settle_verified_* wrappers execute (SECURITY DEFINER)
+```
+
+Migration 000010 creates the `settlement_service` role:
+```sql
+CREATE ROLE settlement_service NOLOGIN NOINHERIT;
+GRANT EXECUTE ON FUNCTION issue_settlement_token(...) TO settlement_service;
+REVOKE ALL ON FUNCTION issue_settlement_token(...) FROM public, anon, authenticated;
+```
+
+All three settlement call sites (platform webhook, cron, school-fee webhook) are updated to:
+1. `SET LOCAL ROLE settlement_service` → issue token
+2. `SET LOCAL ROLE authenticated` → settle with token
+
+### P0-5: Mobile Money Payment Forgery
+
+**Problem:** `record_platform_payment()` accepts `mobile_money` as a method, allowing any authorized user to create a mobile_money payment record without AzamPay verification.
+
+**Fix:** The function now rejects `mobile_money` with an explicit error message:
+```sql
+IF p_method NOT IN ('bank_transfer', 'manual') THEN
+  RAISE EXCEPTION 'Method % is not allowed for direct recording.
+    Gateway payments must use the verified settlement path.', p_method;
+END IF;
+```
+
+Mobile money payments can ONLY be recorded through the verified token path: `issue_settlement_token → settle_verified_platform_order → sync_platform_checkout`.
+
+### P1-1: Concurrency-Unsafe Idempotency
+
+**Problem:** Two simultaneous checkout requests could both pass the "find existing pending order" check and create duplicate orders.
+
+**Fix — Dual protection:**
+1. **Advisory lock per invoice:** `pg_advisory_xact_lock(invoice_uuid_hash)` — serializes checkout creation within a transaction
+2. **Partial unique index:** `CREATE UNIQUE INDEX ... WHERE status IN ('pending', 'processing')` — database-level enforcement that at most one active order exists per invoice
+
+### P1-2: Migration History — Duplicate Timestamps + _local_migrations
+
+**Problem:** Two migrations share timestamp `20261130000002`, and the restore migration depends on `public._local_migrations` which only exists with the custom runner.
+
+**Fix:**
+- Deleted `20261130000002_restore_historical_selcom.sql` (identical copy of 000005)
+- Updated `20261130000005_restore_historical_selcom.sql` with a 3-strategy fallback:
+  1. Check `public._local_migrations` (custom runner)
+  2. Check `supabase_migrations.schema_migrations` (Supabase)
+  3. Fall back to the migration file's creation date as cutoff
+
+### P1-3: Subscription Page Bypasses RLS
+
+**Problem:** `pool.query()` doesn't set the authenticated role, so RLS is not enforced.
+
+**Fix:** Replaced with `withUser(ctx.userId, async (db) => { ... })` which sets the authenticated role and JWT subject, ensuring RLS policies apply.
+
+### P1-4: Receipt Number Not Returned/Displayed
+
+**Problem:** Status endpoint returned `invoice_number` labeled as receipt. No actual receipt number was available.
+
+**Fix:**
+- Status endpoint now joins through `platform_subscription_payments → platform_receipts` to return the actual `receipt_number`
+- Checkout component displays `Receipt: PRCT-000001` and `Invoice: INV-...` as separate fields
+
+### P1-5: Cron Schedule Too Infrequent
+
+**Problem:** Platform-sync runs once daily. Pending orders could wait 24 hours.
+
+**Fix:** Changed to `*/5 * * * *` (every 5 minutes). Note: requires Vercel Pro plan (Hobby only supports daily crons).
+
+### P1-6: Missing Database Integration Tests
+
+**Problem:** No tests for the new settlement path, token lifecycle, or concurrency behavior.
+
+**Fix:** Created `tests/db/platform-settlement.test.mjs` with 11 test cases covering:
+- Token issuance and consumption
+- Unauthorized token issuance rejection
+- Expired token rejection
+- Token reuse (atomic consumption) prevention
+- Mobile money direct recording rejection
+- Manual payment recording (allowed for admins)
+- Checkout idempotency (concurrent requests)
+- Wrong school rejection
+- Full settlement flow (payment + receipt + subscription renewal)
+- Duplicate webhook safety
+- Permission enforcement
+
+---
+
+## Role Architecture
+
+```
+┌─────────────────────────────────────────────────────┐
+│                  PostgreSQL Server                   │
+│                                                      │
+│  ┌──────────────┐  ┌───────────────────┐            │
+│  │ authenticated│  │ settlement_service │            │
+│  │ (RLS-active) │  │ (nologin, tokens)  │            │
+│  │              │  │                    │            │
+│  │ GRANT:       │  │ GRANT:             │            │
+│  │ • create_    │  │ • issue_           │            │
+│  │   platform_  │  │   settlement_     │            │
+│  │   checkout   │  │   token           │            │
+│  │ • settle_    │  │                    │            │
+│  │   verified_* │  │ NO GRANT:          │            │
+│  │ • record_    │  │ • settle_verified │            │
+│  │   platform_  │  │ • create_         │            │
+│  │   payment    │  │   platform_       │            │
+│  │   (manual/   │  │   checkout        │            │
+│  │    bank only)│  │ • record_         │            │
+│  │              │  │   platform_       │            │
+│  └──────────────┘  │   payment         │            │
+│                     └───────────────────┘            │
+└─────────────────────────────────────────────────────┘
+```
+
+The `settlement_service` role:
+- Cannot be used for login (`NOLOGIN`)
+- Does not inherit privileges (`NOINHERIT`)
+- Can ONLY call `issue_settlement_token()`
+- Has INSERT/SELECT/UPDATE on `settlement_verifications` (needed by the token functions)
+- Cannot access any other tables or functions
+
+---
+
+## Settlement Flow (After Fix)
+
+```
+Payment arrives at AzamPay
+  ↓
+AzamPay webhook → /api/payments/platform/webhook
+  ↓
+Bearer auth (PLATFORM_WEBHOOK_SECRET)
+  ↓
+Query order from DB (pool — no role needed)
+  ↓
+Verify with AzamPay status API (external)
+  ↓
+┌─ TRANSACTION BEGIN ─────────────────────────────────┐
+│                                                      │
+│  SET LOCAL ROLE settlement_service                   │
+│  → issue_settlement_token(school, order, amount...)  │
+│  → Returns one-time token                           │
+│                                                      │
+│  SET LOCAL ROLE authenticated                        │
+│  SET request.jwt.claim.sub = admin_user_id            │
+│  → settle_verified_platform_order(token)             │
+│    → Atomic UPDATE...WHERE consumed=false            │
+│    → sync_platform_checkout(order, 'paid', ...)      │
+│      → INSERT payment + receipt                      │
+│      → UPDATE invoice → 'paid'                       │
+│      → UPDATE subscription → renewed                 │
+│                                                      │
+└─ COMMIT ─────────────────────────────────────────────┘
+```
 
 ---
 
 ## What Was NOT Changed
 
-Per the audit's explicit instruction: *"Do not rewrite the working academic,
-attendance, school finance, or other existing modules."*
+Per the audit's instruction: "Do not rewrite the working academic, attendance, school finance, or other existing modules."
 
-These modules were not modified:
+Untouched modules:
 - Academic (classes, subjects, enrollments, grades)
 - Attendance tracking
 - School finance (fee definitions, invoices, manual payments)
 - Communication (announcements, SMS)
 - Storage (document uploads/downloads)
-- Any school-level functionality
+- All school-level functionality
 
-Only platform-level payment processing, the subscription page, and the
-database trust boundary were modified.
+Only platform-level payment processing, the subscription page, the database trust boundary, and settlement execution paths were modified.

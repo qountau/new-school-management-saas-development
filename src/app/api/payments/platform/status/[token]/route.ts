@@ -28,9 +28,15 @@ export async function GET(
   const order = (await pool.query<{
     order_id: string; status: string; amount: string; currency: string;
     mno_provider: string | null; invoice_number: string | null;
+    receipt_number: string | null;
   }>(
     `select o.order_id, o.status, o.amount::text, o.currency, o.mno_provider,
-            i.invoice_number
+            i.invoice_number,
+            (select pr.receipt_number
+             from public.platform_subscription_payments psp
+             join public.platform_receipts pr on pr.payment_id = psp.id
+             where psp.order_id = o.order_id
+             limit 1) as receipt_number
      from public.platform_checkout_orders o
      left join public.platform_subscription_invoices i on i.id = o.invoice_id
      where o.public_token = $1`,
@@ -46,6 +52,7 @@ export async function GET(
       status: order.status,
       order_id: order.order_id,
       invoice_number: order.invoice_number,
+      receipt_number: order.receipt_number,
       amount: order.amount,
       currency: order.currency,
       provider: order.mno_provider,

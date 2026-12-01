@@ -99,18 +99,12 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         return { ok: false, status: 502, message: "Amount not confirmed by gateway" };
       }
 
-      // Set auth context for the settlement
-      const appRole = process.env.DB_APP_ROLE;
+      // ROLE-SEPARATED SETTLEMENT
+      // Step 1: Issue token as settlement_service (dedicated nologin role)
       await client.query("begin");
-      if (appRole) {
-        await client.query(`set local role ${appRole}`);
-      }
-      if (config.initiated_by) {
-        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
-      }
+      await client.query("set local role settlement_service");
 
       try {
-        // Step 1: Issue a one-time verification token (server-only function)
         const tokenResult = await client.query<{ token: string }>(
           "select public.issue_settlement_token($1, $2, $3, $4, $5, 'school_fee') as token",
           [config.school_id, orderId, amount, transId, reference],
@@ -118,7 +112,13 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         const token = tokenResult.rows[0]?.token;
         if (!token) throw new Error("Failed to issue settlement token");
 
-        // Step 2: Settle using the verified token
+        // Step 2: Settle as authenticated with initiator identity (RLS-aware)
+        const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+        await client.query(`set local role ${appRole}`);
+        if (config.initiated_by) {
+          await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
+        }
+
         const r = (await client.query<{ r: unknown }>(
           "select public.settle_verified_gateway_order($1) as r",
           [token],

@@ -117,7 +117,22 @@ export async function POST(req: NextRequest) {
       const order = orderResult.rows[0];
       if (!order) return { error: "Failed to create checkout order", status: 500 } as const;
 
-      // Initiate AzamPay MNO checkout
+      // If the order was REUSED (already existed), do NOT re-initiate MNO checkout.
+      // The payer already received a payment prompt for the existing order.
+      // Return the existing order details so the UI can resume polling.
+      if (order.reused) {
+        return {
+          ok: true as const,
+          order_id: order.order_id,
+          public_token: order.public_token,
+          reused: true,
+          invoice: { id: inv.id, number: inv.invoice_number, amount: inv.total_amount, currency: inv.currency },
+          provider,
+          gateway_reference: null,
+        };
+      }
+
+      // NEW order — initiate AzamPay MNO checkout
       let resp;
       try {
         resp = await mnoCheckout(cfg, {
@@ -154,7 +169,7 @@ export async function POST(req: NextRequest) {
         ok: true as const,
         order_id: order.order_id,
         public_token: order.public_token,
-        reused: order.reused ?? false,
+        reused: false,
         invoice: { id: inv.id, number: inv.invoice_number, amount: inv.total_amount, currency: inv.currency },
         provider,
         gateway_reference: resp.transactionId ?? null,

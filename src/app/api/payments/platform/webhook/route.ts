@@ -17,12 +17,15 @@ const MAX_BODY_BYTES = 64 * 1024;
  * Platform subscription payment webhook.
  *
  * TRUSTED SETTLEMENT BOUNDARY:
- *   1. Authenticates with PLATFORM_WEBHOOK_SECRET (mandatory).
+ *   1. Authenticates with PLATFORM_WEBHOOK_SECRET (mandatory bearer check).
  *   2. Independently verifies payment via AzamPay status API.
- *   3. Issues a one-time settlement token.
- *   4. Calls settle_verified_platform_order(token).
+ *   3. Issues a one-time settlement token using the settlement_service role.
+ *   4. Calls settle_verified_platform_order(token) using authenticated role.
  *
- * Direct calls to sync_platform_checkout from authenticated users are revoked.
+ * ROLE SEPARATION:
+ *   - issue_settlement_token(): runs as settlement_service (dedicated, nologin)
+ *   - settle_verified_platform_order(): runs as authenticated (with JWT sub)
+ *   - This ensures token issuance is server-only while settlement respects RLS.
  */
 export async function POST(req: NextRequest) {
   const secret = process.env.PLATFORM_WEBHOOK_SECRET;
@@ -119,30 +122,31 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ result: "FAIL", message: "Amount mismatch" }, { status: 400 });
       }
 
-      // TRUSTED SETTLEMENT: issue token then settle
+      // TRUSTED SETTLEMENT with ROLE SEPARATION
       const client = await pool.connect();
       try {
         await client.query("begin");
 
-        // Set auth context (use the first platform admin's user_id)
-        const admin = (await client.query<{ user_id: string }>(
-          "select user_id from public.platform_admins order by created_at limit 1",
-        )).rows[0];
-        if (!admin) throw new Error("No platform admin configured");
-
-        const appRole = process.env.DB_APP_ROLE;
-        if (appRole) {
-          await client.query(`set local role ${appRole}`);
-        }
-        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [admin.user_id]);
-
-        // Issue verification token
+        // STEP 1: Issue token as settlement_service (dedicated nologin role)
+        // This is the ONLY role that can call issue_settlement_token.
+        await client.query("set local role settlement_service");
         const tokenResult = await client.query<{ token: string }>(
           "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
           [order.school_id, orderId, amount, transId, reference],
         );
         const token = tokenResult.rows[0]?.token;
         if (!token) throw new Error("Failed to issue settlement token");
+
+        // STEP 2: Settle as authenticated with platform admin identity
+        // This enables RLS-aware execution of the settlement wrapper.
+        const admin = (await client.query<{ user_id: string }>(
+          "select user_id from public.platform_admins order by created_at limit 1",
+        )).rows[0];
+        if (!admin) throw new Error("No platform admin configured");
+
+        const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+        await client.query(`set local role ${appRole}`);
+        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [admin.user_id]);
 
         // Settle using the verified token
         const result = await client.query<{ r: unknown }>(

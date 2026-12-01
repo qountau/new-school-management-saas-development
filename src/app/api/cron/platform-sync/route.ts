@@ -90,16 +90,20 @@ export async function GET(req: NextRequest) {
           const client = await pool.connect();
           try {
             await client.query("begin");
-            const appRole = process.env.DB_APP_ROLE;
-            if (appRole) await client.query(`set local role ${appRole}`);
-            await client.query("select set_config('request.jwt.claim.sub', $1, true)", [adminUserId]);
 
+            // STEP 1: Issue token as settlement_service (dedicated nologin role)
+            await client.query("set local role settlement_service");
             const tokenResult = await client.query<{ token: string }>(
               "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
               [order.school_id, order.order_id, amount, transId, reference],
             );
             const token = tokenResult.rows[0]?.token;
             if (!token) throw new Error("Failed to issue token");
+
+            // STEP 2: Settle as authenticated with platform admin identity
+            const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+            await client.query(`set local role ${appRole}`);
+            await client.query("select set_config('request.jwt.claim.sub', $1, true)", [adminUserId]);
 
             await client.query("select public.settle_verified_platform_order($1)", [token]);
             await client.query("commit");
