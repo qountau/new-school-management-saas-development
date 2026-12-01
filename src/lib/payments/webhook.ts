@@ -9,6 +9,13 @@
 //
 // Direct calls to sync_gateway_order from authenticated users are now
 // revoked — settlement can only happen through this verified path.
+//
+// LATE-PAYMENT POLICY (docs/finance/LATE_PAYMENT_POLICY.md): a genuine successful
+// charge that arrives after the order was cancelled / expired / failed is NEVER
+// settled automatically and NEVER discarded.  settle_verified_gateway_order()
+// records it in unmatched_payments (status 'pending_review') for finance staff.
+// Amount or currency that the PROVIDER did not confirm identically is handled
+// the same way.  A DB trigger guarantees a closed order can never become paid.
 
 import { decryptSecret } from "./secret-box";
 import "server-only";
@@ -21,6 +28,15 @@ import {
   extractAmount,
   extractReference,
 } from "./azampay/client";
+
+function sameAmount(a: string, b: string): boolean {
+  const norm = (v: string) => {
+    const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(v.trim());
+    return m ? BigInt(m[1]) * BigInt(100) + BigInt(((m[2] ?? "") + "00").slice(0, 2)) : null;
+  };
+  const x = norm(a), y = norm(b);
+  return x !== null && y !== null && x === y;
+}
 
 export const ORDER_ID_PATTERN = /^pay\d{6}-[0-9a-z]{4,16}$/;
 
@@ -53,6 +69,7 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       gateway_provider: string | null;
       mno_provider: string | null;
       initiated_by: string | null;
+      currency: string | null;
     };
 
     // PROVIDER VALIDATION: check gateway identity (azampay vs historical selcom)
@@ -99,33 +116,69 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         return { ok: false, status: 502, message: "Amount not confirmed by gateway" };
       }
 
+      // CURRENCY must be confirmed by the PROVIDER and equal the order's currency;
+      // amount must equal the order amount.  Anything else is a real charge we
+      // cannot settle blindly -> unmatched-payment review queue (never lost).
+      const providerCurrency = (statusResp.data?.[0]?.currency ?? "").trim().toUpperCase();
+      const orderCurrency = (config.currency ?? "").trim().toUpperCase();
+      const amountOk = sameAmount(amount, config.amount);
+      const currencyOk = providerCurrency !== "" && providerCurrency === orderCurrency;
+      if (!amountOk || !currencyOk || !(transId || reference)) {
+        await client.query("begin");
+        try {
+          await client.query("set local role settlement_service");
+          await client.query(
+            "select public.record_unmatched_payment('school_fee',$1,$2,null,$3,$4,$5,$6,$7,$8)",
+            [
+              config.school_id, orderId, amountOk ? config.amount : amount,
+              /^[A-Z]{3}$/.test(providerCurrency) ? providerCurrency : orderCurrency,
+              transId, reference, amountOk && currencyOk ? "amount_mismatch" : amountOk ? "currency_mismatch" : "amount_mismatch",
+              config.order_status,
+            ],
+          );
+          await client.query("commit");
+        } catch (e) {
+          await client.query("rollback").catch(() => undefined);
+          await log(client, config.school_id, orderId, "sync", { error: (e as Error).message }, "unmatched-error");
+          return { ok: false, status: 500, message: "Could not record payment for review" };
+        }
+        await log(client, config.school_id, orderId, "sync", { amount, providerCurrency }, "needs-review");
+        return { ok: true, status: 200, message: "Payment held for review" };
+      }
+
       // ROLE-SEPARATED SETTLEMENT
       // Step 1: Issue token as settlement_service (dedicated nologin role)
+      const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+      if (!/^[a-z_][a-z0-9_]{0,62}$/.test(appRole)) {
+        return { ok: false, status: 500, message: "Invalid application role configuration" };
+      }
       await client.query("begin");
-      await client.query("set local role settlement_service");
-
       try {
+        await client.query("set local role settlement_service");
         const tokenResult = await client.query<{ token: string }>(
-          "select public.issue_settlement_token($1, $2, $3, $4, $5, 'school_fee') as token",
-          [config.school_id, orderId, amount, transId, reference],
+          "select public.issue_settlement_token($1, $2, $3, $4, $5, $6, 'school_fee') as token",
+          [config.school_id, orderId, config.amount, providerCurrency, transId, reference],
         );
         const token = tokenResult.rows[0]?.token;
         if (!token) throw new Error("Failed to issue settlement token");
 
-        // Step 2: Settle as authenticated with initiator identity (RLS-aware)
-        const appRole = process.env.DB_APP_ROLE ?? "authenticated";
+        // Step 2: Settle as the application role with the initiator identity (RLS-aware)
+        await client.query("reset role");
         await client.query(`set local role ${appRole}`);
         if (config.initiated_by) {
           await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
         }
-
-        const r = (await client.query<{ r: unknown }>(
+        const r = (await client.query<{ r: { status?: string } }>(
           "select public.settle_verified_gateway_order($1) as r",
           [token],
         )).rows[0]?.r;
-
         await client.query("commit");
-        await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, typeof r === "object" ? "settled" : "sync-failed");
+
+        if (r?.status === "unmatched") {
+          await log(client, config.school_id, orderId, "sync", { order_status: (r as { order_status?: string }).order_status }, "unmatched-late-payment");
+          return { ok: true, status: 200, message: "Late payment held for staff review" };
+        }
+        await log(client, config.school_id, orderId, "sync", { amount, currency: providerCurrency }, "settled");
         return { ok: true, status: 200, message: "Settled" };
       } catch (e) {
         await client.query("rollback").catch(() => undefined);
@@ -147,7 +200,7 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       }
       try {
         await client.query(
-          "update public.gateway_orders set status = 'failed', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3",
+          "update public.gateway_orders set status = 'failed', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3 and status in ('pending', 'processing')",
           [statusResp.data?.[0]?.message ?? "gateway-failed", config.school_id, orderId],
         );
         await client.query("commit");

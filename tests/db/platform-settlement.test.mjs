@@ -1,14 +1,18 @@
+// Platform settlement contract, late-payment policy (P1-8), renewal cycles (P1-6),
+// invoice numbering (P1-7) and the reconciliation queue (P1-5).
+// Run with: tsx --test tests/db/platform-settlement.test.mjs
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { nextCheckDelaySeconds } from "../../src/lib/payments/platform-reconcile-core.ts";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const id = () => randomUUID();
 const tag = id().slice(0, 8);
 const U = {};
-let schoolA, invoiceA;
+let A, B, invA;          // schools A, B ; A's open invoice
 
 async function as(user, text, params = []) {
   await c.query("savepoint t");
@@ -26,7 +30,6 @@ async function as(user, text, params = []) {
     await c.query("select set_config('request.jwt.claim.sub', '', true)");
   }
 }
-
 async function asSettlement(text, params = []) {
   await c.query("savepoint t");
   try {
@@ -41,353 +44,317 @@ async function asSettlement(text, params = []) {
     await c.query("reset role");
   }
 }
-
-const root = (text, params = []) => c.query(text, params);
+let n = 0;
+const root = async (text, params = []) => {
+  const sp = `r${++n}`;
+  await c.query(`savepoint ${sp}`);
+  try { const r = await c.query(text, params); await c.query(`release savepoint ${sp}`); return r; }
+  catch (e) { await c.query(`rollback to savepoint ${sp}`); throw e; }
+};
+const q1 = async (t, p) => (await root(t, p)).rows[0];
 const denied = (p, re = /./) => assert.rejects(p, (e) => re.test(e.message));
-
-const newUser = async (n) => {
+const newUser = async (name) => {
   const uid = id();
-  await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${n}.${tag}@test.local`]);
+  await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${name}.${tag}@test.local`]);
   return uid;
 };
+const school = async (owner, label) => (await as(U.platform,
+  "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
+  [owner, `${label} ${tag}`, `${label.toLowerCase()}-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+const mkInvoice = async (sch, startOffset, cycle = "monthly") => (await as(U.platform,
+  "select public.create_platform_invoice($1,'standard',$2,current_date + $3::int, public.platform_period_end(current_date + $3::int, $2)) i",
+  [sch, cycle, startOffset])).rows[0].i;
+const checkout = async (user, sch, inv, provider = "Airtel") =>
+  (await as(user, "select * from public.create_platform_checkout($1,$2,$3)", [sch, inv, provider])).rows[0];
+const token = async (sch, order, amount, currency = "TZS", tx = "TX-" + id().slice(0, 8), domain = "platform_subscription") =>
+  (await asSettlement("select public.issue_settlement_token($1,$2,$3,$4,$5,$6,$7) t", [sch, order, amount, currency, tx, "REF-" + tx, domain])).rows[0].t;
+const settle = (tok) => as(U.platform, "select public.settle_verified_platform_order($1) r", [tok]);
 
 before(async () => {
   await c.connect();
   await c.query("begin");
-
-  for (const n of ["admin", "owner", "plain"]) U[n] = await newUser(n);
-  await root("insert into public.platform_admins (user_id) values ($1)", [U.admin]);
-
-  await root("update public.system_settings set value = 'on' where key = 'self_service_school_registration'");
-  
-  // FIXED: register_school returns a UUID scalar directly, not an object
-  schoolA = (await as(U.owner, "select public.register_school($1,$2,'primary')", [`Settlement Test ${tag}`, `settle-${tag}`])).rows[0].register_school;
-
-  // FIXED: status 'trial' is invalid. Use 'active'. Plan 'standard'.
-  await root(
-    `insert into public.school_subscriptions (school_id, status, plan_key, changed_at, changed_by)
-     values ($1, 'active', 'standard', now(), $2)
-     on conflict (school_id) do nothing`,
-    [schoolA, U.owner],
-  );
-
-  // FIXED: Include missing columns for platform invoice (invoice_number, plan_name, unit_price, subtotal, due_on)
-  invoiceA = (await root(
-    `insert into public.platform_subscription_invoices
-       (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-     values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 50000.00, 'TZS', 'issued', 'INV-${tag}', 'Standard Plan', 50000.00, 50000.00, now() + interval '30 days')
-     returning id`,
-    [schoolA],
-  )).rows[0].id;
+  for (const x of ["platform", "ownerA", "ownerB", "plain"]) U[x] = await newUser(x);
+  await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
+  await root("update public.system_settings set value='on' where key='platform_payments_enabled'");
+  A = await school(U.ownerA, "Alpha");
+  B = await school(U.ownerB, "Beta");
+  const ch = (await as(U.platform, "select public.platform_change_plan($1,'standard','quarterly','Upgrade for test') r", [A])).rows[0].r;
+  invA = ch.invoice_id;
 });
-
 after(async () => {
   await c.query("rollback");
   await c.end();
 });
 
-describe("Settlement token lifecycle", () => {
-  test("1. Valid token issuance via settlement_service role succeeds", async () => {
-    const token = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, `sub260101-${tag}`, 50000, `trans-${tag}`, `ref-${tag}`],
-    )).rows[0].token;
-
-    assert.ok(token, "Token should be returned");
-    
-    const row = (await root(
-      "select consumed, domain, verified_amount from public.settlement_verifications where token = $1",
-      [token],
-    )).rows[0];
-    assert.equal(row.consumed, false);
-    assert.equal(row.domain, "platform_subscription");
-    assert.equal(parseFloat(row.verified_amount), 50000);
+describe("settlement token contract", () => {
+  let ord;
+  before(async () => { ord = await checkout(U.ownerA, A, invA); });
+  test("settlement_service can issue; the token carries currency + domain; authenticated cannot issue", async () => {
+    const t = await token(A, ord.order_id, "71250");
+    const row = await q1("select consumed, domain, verified_currency, verified_amount::text a from public.settlement_verifications where token=$1", [t]);
+    assert.deepEqual([row.consumed, row.domain, row.verified_currency, row.a], [false, "platform_subscription", "TZS", "71250.00"]);
+    await denied(as(U.ownerA, "select public.issue_settlement_token($1,$2,71250,'TZS','x','y','platform_subscription')", [A, ord.order_id]), /permission denied/i);
+    await denied(as(U.platform, "select public.issue_settlement_token($1,$2,71250,'TZS','x','y','platform_subscription')", [A, ord.order_id]), /permission denied/i);
   });
-
-  test("5. Unauthorized token issuance via authenticated role is rejected", async () => {
-    await denied(
-      as(U.owner,
-        "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-        [schoolA, `sub260101-unauth`, 50000, `trans-x`, `ref-x`],
-      ),
-      /permission denied|not permitted|no function matches/i,
-    );
+  test("direct table access to tokens is closed for every application role", async () => {
+    await denied(as(U.platform, "select * from public.settlement_verifications"), /permission denied/i);
+    await denied(asSettlement("select * from public.settlement_verifications"), /permission denied/i);
   });
-
-  test("3. Expired token is rejected during settlement", async () => {
-    const token = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, `sub260101-exp-${tag}`, 50000, `trans-exp`, `ref-exp`],
-    )).rows[0].token;
-
-    await root("update public.settlement_verifications set expires_at = now() - interval '1 hour' where token = $1", [token]);
-
-    await denied(
-      as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
-      /invalid or expired/i,
-    );
+  test("domain binding: a platform order cannot be tokenised as school_fee and vice versa", async () => {
+    await denied(asSettlement("select public.issue_settlement_token($1,$2,71250,'TZS','x','y','school_fee')", [A, ord.order_id]), /violates check|does not exist in domain/);
+    await denied(token(A, "sub260101-doesnotexist", "71250"), /does not exist in domain/);
   });
-
-  test("4. Reused token is rejected (atomic consumption)", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 25000.00, 'TZS', 'issued', 'INV-R-${tag}', 'Standard Plan', 25000.00, 25000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    const orderResult = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Azampesa')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-    const orderId = orderResult.order_id;
-
-    const token = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, orderId, 25000, `trans-reuse-${tag}`, `ref-reuse`],
-    )).rows[0].token;
-
-    await as(U.admin, "select public.settle_verified_platform_order($1)", [token]);
-
-    await denied(
-      as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
-      /invalid or expired/i,
-    );
+  test("order validation at issue time: school, amount and currency must match the order", async () => {
+    await denied(token(B, ord.order_id, "71250"), /does not belong to this school/);
+    await denied(token(A, ord.order_id, "71249.99"), /amount does not match/);
+    await denied(token(A, ord.order_id, "71250", "USD"), /currency does not match/);
+    await denied(token(A, ord.order_id, "71250", "tz"), /currency is required/);
+    await denied(asSettlement("select public.issue_settlement_token($1,$2,71250,'TZS',null,null,'platform_subscription')", [A, ord.order_id]), /transaction identifier/);
+  });
+  test("expired and reused tokens are rejected (atomic single use)", async () => {
+    const t1 = await token(A, ord.order_id, "71250");
+    await root("update public.settlement_verifications set expires_at = now() - interval '1 minute' where token=$1", [t1]);
+    await denied(settle(t1), /Invalid or expired settlement token/);
+    const t2 = await token(A, ord.order_id, "71250");
+    await root("update public.settlement_verifications set consumed=true, consumed_at=now() where token=$1", [t2]);
+    await denied(settle(t2), /Invalid or expired settlement token/);
+  });
+  test("a platform token is useless for the school-fee settlement function", async () => {
+    const t = await token(A, ord.order_id, "71250");
+    await denied(as(U.platform, "select public.settle_verified_gateway_order($1)", [t]), /Invalid or expired settlement token/);
   });
 });
 
-describe("Payment recording restrictions", () => {
-  test("6. Direct mobile_money recording via record_platform_payment is rejected", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 10000.00, 'TZS', 'issued', 'INV-F-${tag}', 'Standard Plan', 10000.00, 10000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    await denied(
-      as(U.admin,
-        "select public.record_platform_payment($1, $2, $3, 'mobile_money', $4, $5)",
-        [schoolA, freshInvoice, 10000, `ref-forge-${tag}`, `idem-forge-${tag}`],
-      ),
-      /not allowed|mobile_money|verified settlement/i,
-    );
+describe("verified settlement: payment, receipt, invoice, renewal with the chosen cycle", () => {
+  test("pays the quarterly invoice; renews from period_end + 1; keeps the quarterly cycle", async () => {
+    const ord = (await q1("select order_id from public.platform_checkout_orders where invoice_id=$1 and status='pending'", [invA]));
+    const r = (await settle(await token(A, ord.order_id, "71250"))).rows[0].r;
+    assert.equal(r.status, "paid");
+    const inv = await q1("select status, period_end::text pe, billing_cycle from public.platform_subscription_invoices where id=$1", [invA]);
+    assert.deepEqual([inv.status, inv.billing_cycle], ["paid", "quarterly"]);
+    const sub = await q1("select renews_on::text r, billing_cycle, status from public.school_subscriptions where school_id=$1", [A]);
+    assert.equal(sub.billing_cycle, "quarterly");
+    assert.equal(sub.status, "active");
+    assert.equal(sub.r, (await q1("select ($1::date + 1)::text d", [inv.pe])).d);
+    assert.equal((await q1("select count(*)::int n from public.platform_receipts where payment_id=$1", [r.payment_id])).n, 1);
+    // never touches school-fee tables
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1", [A])).n, 0);
   });
-
-  test("Manual payment recording is allowed for platform admin", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 15000.00, 'TZS', 'issued', 'INV-M-${tag}', 'Standard Plan', 15000.00, 15000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    const paymentId = (await as(U.admin,
-      "select public.record_platform_payment($1, $2, $3, 'manual', $4, $5, 'Test Payer')",
-      [schoolA, freshInvoice, 15000, `ref-manual-${tag}`, `idem-manual-${tag}`],
-    )).rows[0].record_platform_payment;
-
-    assert.ok(paymentId, "Manual payment should succeed");
+  test("replaying a verified settlement is idempotent", async () => {
+    const ord = await q1("select order_id from public.platform_checkout_orders where invoice_id=$1 and status='paid'", [invA]);
+    const r = (await settle(await token(A, ord.order_id, "71250"))).rows[0].r;
+    assert.equal(r.already_settled, true);
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [invA])).n, 1);
   });
 });
 
-describe("Checkout idempotency and concurrency", () => {
-  test("8. Two simultaneous checkouts produce only one active order", async () => {
-    const setupClient = new pg.Client({ connectionString: process.env.DATABASE_URL });
+describe("P1-8 late-payment policy: a late success is queued for review, never auto-settled, never discarded", () => {
+  let inv, ord;
+  before(async () => {
+    inv = await mkInvoice(B, 0, "monthly");
+    ord = await checkout(U.ownerB, B, inv);
+    await root("update public.platform_checkout_orders set status='cancelled', closed_at=now(), close_reason='staff-cancelled' where order_id=$1", [ord.order_id]);
+  });
+  test("settling a cancelled order records an unmatched payment; invoice, order and subscription are untouched", async () => {
+    const r = (await settle(await token(B, ord.order_id, "25000", "TZS", "LATE-1"))).rows[0].r;
+    assert.equal(r.status, "unmatched");
+    assert.equal(r.policy, "late_payment_review");
+    assert.equal((await q1("select status from public.platform_checkout_orders where order_id=$1", [ord.order_id])).status, "cancelled");
+    assert.equal((await q1("select status from public.platform_subscription_invoices where id=$1", [inv])).status, "issued");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [inv])).n, 0);
+    const u = await q1("select status, reason, amount::text a, currency from public.unmatched_payments where order_id=$1", [ord.order_id]);
+    assert.deepEqual([u.status, u.reason, u.a, u.currency], ["pending_review", "late_after_closure", "25000.00", "TZS"]);
+  });
+  test("a repeated late notification does not create a second review row", async () => {
+    await settle(await token(B, ord.order_id, "25000", "TZS", "LATE-1"));
+    const u = await q1("select count(*)::int n, max(seen_count)::int s from public.unmatched_payments where order_id=$1", [ord.order_id]);
+    assert.deepEqual([u.n, u.s], [1, 2]);
+  });
+  test("database invariant: a closed order can never become paid (or re-open)", async () => {
+    await denied(root("update public.platform_checkout_orders set status='paid' where order_id=$1", [ord.order_id]), /cannot become paid/);
+    await denied(root("update public.platform_checkout_orders set status='pending' where order_id=$1", [ord.order_id]), /cannot become pending/);
+  });
+  test("members cannot write order, payment or receipt tables directly", async () => {
+    await denied(as(U.ownerB, "update public.platform_checkout_orders set status='paid' where school_id=$1", [B]), /permission denied/i);
+    await denied(as(U.ownerB, "insert into public.platform_subscription_payments (school_id,invoice_id,amount,currency,method,idempotency_key) values ($1,$2,25000,'TZS','manual','forged-key-1')", [B, inv]), /permission denied/i);
+  });
+  test("visibility: the school's settings manager and platform admin see the review row; others do not", async () => {
+    assert.equal((await as(U.ownerB, "select count(*)::int n from public.unmatched_payments where order_id=$1", [ord.order_id])).rows[0].n, 1);
+    assert.equal((await as(U.platform, "select count(*)::int n from public.unmatched_payments where order_id=$1", [ord.order_id])).rows[0].n, 1);
+    assert.equal((await as(U.ownerA, "select count(*)::int n from public.unmatched_payments where order_id=$1", [ord.order_id])).rows[0].n, 0);
+    assert.equal((await as(U.plain, "select count(*)::int n from public.unmatched_payments where order_id=$1", [ord.order_id])).rows[0].n, 0);
+  });
+  test("resolution: only a platform admin applies it; applying pays the invoice and renews once", async () => {
+    const u = await q1("select id from public.unmatched_payments where order_id=$1", [ord.order_id]);
+    await denied(as(U.ownerB, "select public.apply_unmatched_platform_payment($1,'owner trying to self-apply')", [u.id]), /Platform administrator/);
+    await denied(as(U.platform, "select public.apply_unmatched_platform_payment($1,'no')", [u.id]), /at least 5/);
+    const r = (await as(U.platform, "select public.apply_unmatched_platform_payment($1,'Verified with provider statement') r", [u.id])).rows[0].r;
+    assert.equal(r.status, "applied");
+    assert.equal((await q1("select status from public.platform_subscription_invoices where id=$1", [inv])).status, "paid");
+    assert.equal((await q1("select status from public.unmatched_payments where id=$1", [u.id])).status, "applied");
+    assert.equal((await q1("select count(*)::int n from public.platform_receipts r join public.platform_subscription_payments p on p.id=r.payment_id where p.invoice_id=$1", [inv])).n, 1);
+    await denied(as(U.platform, "select public.apply_unmatched_platform_payment($1,'applying twice')", [u.id]), /Already resolved/);
+  });
+  test("an unmatched payment whose invoice is no longer open can only be refunded/dismissed", async () => {
+    const inv2 = await mkInvoice(B, 40, "monthly");
+    const o2 = await checkout(U.ownerB, B, inv2);
+    await root("update public.platform_checkout_orders set status='expired', closed_at=now() where order_id=$1", [o2.order_id]);
+    await settle(await token(B, o2.order_id, "25000", "TZS", "LATE-2"));
+    await root("update public.platform_subscription_invoices set status='void', void_reason='Voided by admin' where id=$1", [inv2]);
+    const u = await q1("select id from public.unmatched_payments where order_id=$1", [o2.order_id]);
+    await denied(as(U.platform, "select public.apply_unmatched_platform_payment($1,'try to apply to void invoice')", [u.id]), /not open/);
+    assert.equal((await as(U.platform, "select public.resolve_unmatched_payment($1,'refund_required','Refund via AzamPay portal') r", [u.id])).rows[0].r.status, "refund_required");
+  });
+});
+
+describe("P1-6 renewal keeps the school's billing cycle", () => {
+  const cases = [["monthly", "25000.00", "1 month"], ["quarterly", "71250.00", "3 months"], ["annual", "270000.00", "1 year"]];
+  for (const [cycle, price, interval] of cases) {
+    test(`${cycle}: renewal invoice uses the ${cycle} price and period`, async () => {
+      const owner = await newUser(`own-${cycle}`);
+      const sch = await school(owner, `Ren${cycle}`);
+      await root("update public.school_subscriptions set plan_key='standard', status='active', billing_cycle=$2, renews_on=current_date+3 where school_id=$1", [sch, cycle]);
+      const r = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
+      assert.ok(r.renewals_created >= 1);
+      const inv = await q1("select billing_cycle, total_amount::text t, period_start::text s, period_end::text e, is_renewal from public.platform_subscription_invoices where school_id=$1 and is_renewal", [sch]);
+      assert.equal(inv.billing_cycle, cycle);
+      assert.equal(inv.t, price);
+      assert.equal(inv.is_renewal, true);
+      const exp = await q1("select ($1::date + $2::interval)::date - 1 e, (current_date + 3)::text s", [inv.s, interval]);
+      assert.equal(inv.e, exp.e.toISOString ? exp.e.toISOString().slice(0, 10) : String(exp.e));
+      assert.equal(inv.s, exp.s);
+    });
+  }
+  test("the renewal job is idempotent", async () => {
+    const before = (await q1("select count(*)::int n from public.platform_subscription_invoices where is_renewal")).n;
+    await as(U.platform, "select public.run_subscription_renewals()");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where is_renewal")).n, before);
+  });
+  test("an invalid cycle is rejected by the database (no silent monthly fallback)", async () => {
+    await denied(root("update public.school_subscriptions set billing_cycle='weekly' where school_id=$1", [A]), /violates check/);
+    await denied(as(U.platform, "select public.platform_change_plan($1,'standard','weekly','Bad cycle test')", [A]), /Invalid billing cycle/);
+  });
+});
+
+describe("P1-7 invoice numbers come from a sequence", () => {
+  test("generated numbers are unique and strictly increasing", async () => {
+    const nums = [];
+    for (let i = 0; i < 6; i++) {
+      const inv = await mkInvoice(B, 100 + i * 31);
+      nums.push((await q1("select invoice_number from public.platform_subscription_invoices where id=$1", [inv])).invoice_number);
+    }
+    assert.equal(new Set(nums).size, nums.length);
+    const ints = nums.map((x) => Number(x.slice(4)));
+    ints.slice(1).forEach((v, i) => assert.ok(v > ints[i]));
+  });
+  test("no read-then-increment pattern remains in the function", async () => {
+    const src = (await q1("select pg_get_functiondef('public.create_platform_invoice(uuid,text,text,date,date,boolean,boolean,uuid)'::regprocedure) d")).d;
+    assert.match(src, /nextval\('public\.platform_invoice_seq'/);
+    assert.doesNotMatch(src, /max\s*\(/i);
+  });
+  test("two concurrent sessions each get a distinct number without blocking", async () => {
     const c2 = new pg.Client({ connectionString: process.env.DATABASE_URL });
-    const c3 = new pg.Client({ connectionString: process.env.DATABASE_URL });
-    await setupClient.connect();
     await c2.connect();
-    await c3.connect();
-    
     try {
-      await setupClient.query("begin");
-      await setupClient.query("set local role authenticated");
-      await setupClient.query("select set_config('request.jwt.claim.sub', $1, true)", [U.owner]);
-      const freshInvoice = (await setupClient.query(
-        `insert into public.platform_subscription_invoices
-           (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-         values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 30000.00, 'TZS', 'issued', 'INV-C-${tag}', 'Standard Plan', 30000.00, 30000.00, now() + interval '30 days')
-         returning id`,
-        [schoolA],
-      )).rows[0].id;
-      await setupClient.query("commit");
-
-      const runCheckout = async (client, provider) => {
-        await client.query("begin");
-        await client.query("set local role authenticated");
-        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [U.owner]);
-        const res = await client.query(
-          "select * from public.create_platform_checkout($1, $2, $3)",
-          [schoolA, freshInvoice, provider]
-        );
-        await client.query("commit");
-        return res.rows[0];
-      };
-
-      const [res1, res2] = await Promise.all([
-        runCheckout(c2, 'Airtel'),
-        runCheckout(c3, 'Tigo')
-      ]);
-
-      assert.equal(res1.order_id, res2.order_id, "Both should return same order_id");
-      
-      const reusedCount = [res1.reused, res2.reused].filter(r => r === true).length;
-      assert.equal(reusedCount, 1, "Exactly one request should have reused=true");
-
-      await setupClient.query("delete from public.platform_checkout_events where order_id = $1", [res1.order_id]);
-      await setupClient.query("delete from public.platform_checkout_orders where invoice_id = $1", [freshInvoice]);
-      await setupClient.query("delete from public.platform_subscription_invoices where id = $1", [freshInvoice]);
-
+      await c2.query("begin");
+      const a = (await root("select nextval('public.platform_invoice_seq') v")).rows[0].v;   // uncommitted
+      const b = (await c2.query("select nextval('public.platform_invoice_seq') v")).rows[0].v; // other session
+      assert.notEqual(a, b);
     } finally {
-      await setupClient.end();
+      await c2.query("rollback");
       await c2.end();
-      await c3.end();
     }
   });
-
-  test("9. Checkout with wrong school is rejected", async () => {
-    const wrongSchool = id();
-    await denied(
-      as(U.owner,
-        "select * from public.create_platform_checkout($1, $2, 'Tigo')",
-        [wrongSchool, invoiceA],
-      ),
-      /permission denied|not found/i,
-    );
-  });
 });
 
-describe("Full settlement flow", () => {
-  test("10. Successful settlement: payment created, receipt issued, subscription renewed", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 40000.00, 'TZS', 'issued', 'INV-S-${tag}', 'Standard Plan', 40000.00, 40000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    const orderResult = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Halopesa')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-    const orderId = orderResult.order_id;
-
-    const token = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, orderId, 40000, `trans-settle-${tag}`, `ref-settle-${tag}`],
-    )).rows[0].token;
-
-    await as(U.admin, "select public.settle_verified_platform_order($1)", [token]);
-
-    const payments = (await root(
-      "select id, amount, method from public.platform_subscription_payments where invoice_id = $1",
-      [freshInvoice],
-    )).rows;
-    assert.equal(payments.length, 1, "Should have exactly 1 payment");
-
-    const receipts = (await root(
-      `select pr.receipt_number, pr.amount
-       from public.platform_receipts pr
-       join public.platform_subscription_payments psp on psp.id = pr.payment_id
-       where psp.invoice_id = $1`,
-      [freshInvoice],
-    )).rows;
-    assert.equal(receipts.length, 1, "Should have exactly 1 receipt");
+describe("P1-5 reconciliation queue: bounded, retried, fair, visible", () => {
+  const claim = (limit, per) => asSettlement("select * from public.claim_platform_orders_for_reconciliation($1,$2)", [limit, per]);
+  let orders = {};
+  before(async () => {
+    await root("update public.platform_checkout_orders set next_check_at = null, status = case when status in ('pending','processing') then 'cancelled' else status end, closed_at = coalesce(closed_at, now()) where status in ('pending','processing')");
+    orders.A = []; orders.B = [];
+    for (let i = 0; i < 4; i++) orders.A.push((await checkout(U.ownerA, A, await mkInvoice(A, 200 + i * 40))).order_id);
+    orders.B.push((await checkout(U.ownerB, B, await mkInvoice(B, 500))).order_id);
+    await root("update public.platform_checkout_orders set next_check_at = now() - interval '1 minute' where order_id = any($1)", [[...orders.A, ...orders.B]]);
   });
-
-  test("2. Settlement with incorrect amount is rejected", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 20000.00, 'TZS', 'issued', 'INV-W-${tag}', 'Standard Plan', 20000.00, 20000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    const orderResult = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Azampesa')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-
-    const token = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, orderResult.order_id, 15000, `trans-wrong-${tag}`, `ref-wrong`],
-    )).rows[0].token;
-
-    await denied(
-      as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
-      /Amount mismatch/i
-    );
+  test("claiming is FAIR across schools and bounded per school", async () => {
+    const r = (await claim(4, 2)).rows;
+    assert.equal(r.filter((x) => x.school_id === A).length, 2);
+    assert.equal(r.filter((x) => x.school_id === B).length, 1, "the small school is not starved by the large backlog");
+    assert.ok(r.every((x) => x.check_attempts === 1));
   });
-
-  test("7. Duplicate webhook handling: settling an already-paid order is safe", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status, invoice_number, plan_name, unit_price, subtotal, due_on)
-       values ($1, 'standard', 'monthly', now(), now() + interval '30 days', 35000.00, 'TZS', 'issued', 'INV-D-${tag}', 'Standard Plan', 35000.00, 35000.00, now() + interval '30 days')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
-
-    const orderResult = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Mpesa')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-
-    const token1 = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, orderResult.order_id, 35000, `trans-dup1-${tag}`, `ref-dup1`],
-    )).rows[0].token;
-    await as(U.admin, "select public.settle_verified_platform_order($1)", [token1]);
-
-    const token2 = (await asSettlement(
-      "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
-      [schoolA, orderResult.order_id, 35000, `trans-dup2-${tag}`, `ref-dup2`],
-    )).rows[0].token;
-
-    await as(U.admin, "select public.settle_verified_platform_order($1)", [token2]);
-
-    const paymentCount = (await root(
-      "select count(*)::int from public.platform_subscription_payments where invoice_id = $1",
-      [freshInvoice],
-    )).rows[0].count;
-    assert.equal(paymentCount, 1, "Should still have exactly 1 payment after duplicate webhook");
+  test("claimed orders are leased: an immediate second worker gets the remainder, a third gets nothing", async () => {
+    const second = (await claim(10, 10)).rows;
+    assert.equal(second.length, 2);
+    assert.equal((await claim(10, 10)).rows.length, 0);
   });
-});
-
-describe("Permission enforcement", () => {
-  test("Non-admin non-owner cannot create checkout", async () => {
-    await denied(
-      as(U.plain,
-        "select * from public.create_platform_checkout($1, $2, 'Airtel')",
-        [schoolA, invoiceA],
-      ),
-      /permission denied/i,
-    );
+  test("backoff schedule is stored, matches TypeScript, and is monotonic", async () => {
+    for (const [attempts, status] of [[0, "pending"], [2, "pending"], [3, "pending"], [7, "processing"], [12, "pending"], [30, "pending"], [5, "expired"]]) {
+      const s = (await q1("select extract(epoch from public.platform_next_check_delay($1,$2))::int s", [attempts, status])).s;
+      assert.equal(s, nextCheckDelaySeconds(attempts, status), `${status}/${attempts}`);
+    }
+    const o = orders.A[0];
+    await root("update public.platform_checkout_orders set check_attempts=7 where order_id=$1", [o]);
+    await asSettlement("select public.record_platform_reconcile_result($1,'pending','PENDING')", [o]);
+    const row = await q1("select extract(epoch from (next_check_at - now()))::int d, last_provider_status s from public.platform_checkout_orders where order_id=$1", [o]);
+    assert.ok(row.d > 100 && row.d <= 120, `next check in ${row.d}s`);
+    assert.equal(row.s, "PENDING");
   });
-
-  test("settlement_service role cannot call create_platform_checkout", async () => {
-    await denied(
-      asSettlement(
-        "select * from public.create_platform_checkout($1, $2, 'Airtel')",
-        [schoolA, invoiceA],
-      ),
-      /permission denied|not permitted/i,
-    );
+  test("an unpaid order is closed ONLY after the window elapsed AND the provider answered 'not paid'", async () => {
+    const o = orders.A[1];
+    await asSettlement("select public.record_platform_reconcile_result($1,'pending','PENDING')", [o]);
+    assert.equal((await q1("select status from public.platform_checkout_orders where order_id=$1", [o])).status, "pending", "window still open");
+    await root("update public.platform_checkout_orders set window_ends_at = now() - interval '1 minute' where order_id=$1", [o]);
+    await asSettlement("select public.record_platform_reconcile_result($1,'error',null,'provider-unreachable')", [o]);
+    assert.equal((await q1("select status from public.platform_checkout_orders where order_id=$1", [o])).status, "pending", "provider error alone must not expire a payer's order");
+    await asSettlement("select public.record_platform_reconcile_result($1,'pending','PENDING')", [o]);
+    const row = await q1("select status, close_reason, next_check_at is not null tail from public.platform_checkout_orders where order_id=$1", [o]);
+    assert.deepEqual([row.status, row.close_reason, row.tail], ["expired", "window-elapsed-unpaid-at-provider", true]);
   });
-
-  test("settlement_service role cannot call settle_verified_platform_order", async () => {
-    await denied(
-      asSettlement(
-        "select public.settle_verified_platform_order($1)",
-        ["fake-token-1234567890abcdef1234567890"],
-      ),
-      /permission denied|not permitted|invalid or expired/i,
-    );
+  test("a provider outage never strands an order forever: expired after window + 2h, tail checks continue", async () => {
+    const o = orders.A[2];
+    await root("update public.platform_checkout_orders set window_ends_at = now() - interval '3 hours' where order_id=$1", [o]);
+    await asSettlement("select public.record_platform_reconcile_result($1,'error',null,'timeout')", [o]);
+    assert.equal((await q1("select close_reason from public.platform_checkout_orders where order_id=$1", [o])).close_reason, "provider-unreachable-after-window");
+  });
+  test("expired orders keep being checked for 24h (late success is caught), then stop", async () => {
+    const o = orders.A[1];
+    await root("update public.platform_checkout_orders set next_check_at = now() - interval '1 second' where order_id=$1", [o]);
+    assert.ok((await claim(10, 10)).rows.some((x) => x.order_id === o && x.status === "expired"));
+    await root("update public.platform_checkout_orders set next_check_at = now() - interval '1 second', closed_at = now() - interval '25 hours' where order_id=$1", [o]);
+    assert.ok(!(await claim(10, 10)).rows.some((x) => x.order_id === o));
+    await asSettlement("select public.record_platform_reconcile_result($1,'pending','PENDING')", [o]);
+    assert.equal((await q1("select next_check_at from public.platform_checkout_orders where order_id=$1", [o])).next_check_at, null);
+  });
+  test("'done' closes an order whose money went to the review queue so it cannot be paid twice", async () => {
+    const o = orders.B[0];
+    await asSettlement("select public.record_platform_reconcile_result($1,'done','paid','payment-needs-review:amount-mismatch')", [o]);
+    const row = await q1("select status, close_reason, next_check_at from public.platform_checkout_orders where order_id=$1", [o]);
+    assert.deepEqual([row.status, row.close_reason, row.next_check_at], ["failed", "payment-needs-review:amount-mismatch", null]);
+  });
+  test("browser polling cooldown: one provider check per order per 8 seconds", async () => {
+    const o = orders.A[3];
+    await root("update public.platform_checkout_orders set last_checked_at = null where order_id=$1", [o]);
+    const gate = async () => (await asSettlement("select public.platform_poll_allowed($1, interval '8 seconds') a", [o])).rows[0].a;
+    assert.equal(await gate(), true);
+    assert.equal(await gate(), false);
+    await root("update public.platform_checkout_orders set last_checked_at = now() - interval '10 seconds' where order_id=$1", [o]);
+    assert.equal(await gate(), true);
+  });
+  test("worker functions are not callable by application users", async () => {
+    await denied(as(U.platform, "select * from public.claim_platform_orders_for_reconciliation(5,2)"), /permission denied/i);
+    await denied(as(U.platform, "select public.record_platform_reconcile_result('sub260101-abcd1234','done','x')"), /permission denied/i);
+  });
+  test("pending payments are visible to the school (and only to it)", async () => {
+    const mine = (await as(U.ownerA, "select count(*)::int n from public.platform_pending_payments")).rows[0].n;
+    const other = (await as(U.ownerA, "select count(*)::int n from public.platform_pending_payments where school_id=$1", [B])).rows[0].n;
+    assert.ok(mine >= 1);
+    assert.equal(other, 0);
+  });
+  test("checkout validates the provider and respects the kill switch", async () => {
+    await denied(checkout(U.ownerB, B, await mkInvoice(B, 900), "Bogus"), /Invalid MNO provider/);
+    await root("update public.system_settings set value='off' where key='platform_payments_enabled'");
+    await denied(checkout(U.ownerB, B, await mkInvoice(B, 940)), /disabled/);
+    await root("update public.system_settings set value='on' where key='platform_payments_enabled'");
   });
 });

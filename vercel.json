@@ -1,20 +1,10 @@
 {
   "crons": [
-    {
-      "path": "/api/cron/sms",
-      "schedule": "0 0 * * *"
-    },
-    {
-      "path": "/api/cron/invoices",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/cron/reminders",
-      "schedule": "30 3 * * *"
-    },
-    {
-      "path": "/api/cron/platform-sync",
-      "schedule": "0 2 * * *"
-    }
+    { "path": "/api/cron/sms", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/platform-sync", "schedule": "0 1 * * *" },
+    { "path": "/api/cron/invoices", "schedule": "0 2 * * *" },
+    { "path": "/api/cron/reminders", "schedule": "30 2 * * *" },
+    { "path": "/api/cron/platform-renewals", "schedule": "0 3 * * *" },
+    { "path": "/api/cron/late-fees", "schedule": "30 3 * * *" }
   ]
 }

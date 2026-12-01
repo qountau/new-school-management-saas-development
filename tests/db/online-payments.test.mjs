@@ -30,6 +30,29 @@ async function as(user, text, params = []) {
 }
 const root = (t, p = []) => c.query(t, p);
 const denied = (p, re = /./) => assert.rejects(p, (e) => re.test(e.message));
+
+// Direct sync_gateway_order calls are revoked from application roles.  The ONLY settlement path is:
+//   settlement_service issues a single-use token (verified amount + currency + order),
+//   then the application role consumes it in settle_verified_gateway_order().
+async function asSettlement(text, params = []) {
+  await c.query("savepoint s");
+  try {
+    await c.query("set local role settlement_service");
+    const r = await c.query(text, params);
+    await c.query("release savepoint s");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint s");
+    throw e;
+  } finally {
+    await c.query("reset role");
+  }
+}
+async function verifiedSettle(user, orderId, amount, transid, currency) {
+  const cur = currency ?? (await root("select currency from public.gateway_orders where school_id=$1 and order_id=$2", [S, orderId])).rows[0].currency;
+  const tok = (await asSettlement("select public.issue_settlement_token($1,$2,$3,$4,$5,$6,'school_fee') t", [S, orderId, amount, cur, transid, transid])).rows[0].t;
+  return (await as(user, "select public.settle_verified_gateway_order($1) r", [tok])).rows[0].r;
+}
 const newUser = async (n) => {
   const uid = id();
   await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${n}.${tag}@test.local`]);
@@ -85,9 +108,11 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 50000])).rows[0].r;
-    // FIXED: use as(U.bursar, ...) instead of root so auth.uid() is set
+    // a token for a different amount cannot even be issued
+    await denied(verifiedSettle(U.bursar, r.order_id, 49999, "TXN1"), /amount does not match/);
+    // and direct settlement is no longer callable by application users
     await denied(as(U.bursar,
-      "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',49999,'Buyer',null)", [S, r.order_id]), /does not match/);
+      "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',50000,'Buyer',null)", [S, r.order_id]), /permission denied/);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 0);
   });
 
@@ -95,12 +120,9 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 25000])).rows[0].r;
-    // FIXED: use as(U.bursar, ...)
-    const first = (await as(U.bursar,
-      "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
+    const first = await verifiedSettle(U.bursar, r.order_id, 25000, "TXN-DUP-1");
     assert.equal(first.status, "paid");
-    const second = (await as(U.bursar,
-      "select public.sync_gateway_order($1,$2,'paid',null,'TXN-DUP-1',25000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
+    const second = await verifiedSettle(U.bursar, r.order_id, 25000, "TXN-DUP-1");
     assert.equal(second.payment_id, first.payment_id);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 1);
     const o = (await root("select status, payment_id from public.gateway_orders where school_id=$1 and order_id=$2", [S, r.order_id])).rows[0];
@@ -113,7 +135,7 @@ describe("gateway credentials are not readable by finance.record_payment", () =>
   test("bursar sees zero credential rows; settings.manage sees them", async () => {
     await as(U.owner,
       `insert into public.payment_gateways (school_id, provider, base_url, vendor_id, api_key, api_secret, webhook_secret, is_active, updated_by)
-       values ($1, 'selcom', 'https://apigwtest.selcommobile.com', 'V-123', 'enc:v1:x:y:z', 'enc:v1:x:y:z', 'enc:v1:x:y:z', true, auth.uid())`,
+       values ($1, 'azampay', 'https://sandbox.azampay.co.tz', 'V-123', 'enc:v1:x:y:z', 'enc:v1:x:y:z', 'enc:v1:x:y:z', true, auth.uid())`,
       [S]);
     const bursarRows = (await as(U.bursar, "select count(*)::int n from public.payment_gateways where school_id=$1", [S])).rows[0].n;
     assert.equal(bursarRows, 0);
@@ -129,13 +151,43 @@ describe("settlement falls back to another active member when the initiator is g
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 5000])).rows[0].r;
     const bursarMid = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [S, U.bursar])).rows[0].id;
     await as(U.owner, "select public.set_membership_status($1,'removed')", [bursarMid]);
-    // FIXED: Use as(U.platform, ...) as platform admin to bypass permission check after bursar is removed
-    const settled = (await as(U.platform,
-      "select public.sync_gateway_order($1,$2,'paid',null,'TXN-FALLBACK',5000,'Buyer',null) r", [S, r.order_id])).rows[0].r;
+    // platform-admin identity settles after the bursar was removed (verified token still required)
+    const settled = await verifiedSettle(U.platform, r.order_id, 5000, "TXN-FALLBACK");
     assert.equal(settled.status, "paid");
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 2);
     const ev = (await root("select payload from public.gateway_events where school_id=$1 and order_id=$2 and kind='sync' order by id desc limit 1", [S, r.order_id])).rows[0];
     assert.ok(ev.payload.settled_as, "settlement records which member it settled as");
     await as(U.owner, "select public.set_membership_status($1,'active')", [bursarMid]);
+  });
+});
+
+describe("P1-8 school fees: a late success after local cancellation goes to the review queue", () => {
+  test("cancelled order + real charge => unmatched_payments, NO payment/receipt, order stays cancelled", async () => {
+    await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    const r = (await as(U.bursar,
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 7000])).rows[0].r;
+    await as(U.bursar, "select public.cancel_gateway_order($1,$2,'staff-cancelled')", [S, r.order_id]);
+    await denied(as(U.bursar, "select public.cancel_gateway_order($1,$2,'again')", [S, r.order_id]), /not open/);
+    const before = (await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n;
+    const out = await verifiedSettle(U.bursar, r.order_id, 7000, "TXN-LATE-1");
+    assert.equal(out.status, "unmatched");
+    assert.equal(out.policy, "late_payment_review");
+    assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, before);
+    assert.equal((await root("select status from public.gateway_orders where order_id=$1", [r.order_id])).rows[0].status, "cancelled");
+    const u = (await root("select status, reason, amount::text a from public.unmatched_payments where domain='school_fee' and order_id=$1", [r.order_id])).rows[0];
+    assert.deepEqual([u.status, u.reason, u.a], ["pending_review", "late_after_closure", "7000.00"]);
+    // bursar (finance.record_payment) can see and resolve it; the order can never be flipped to paid
+    assert.equal((await as(U.bursar, "select count(*)::int n from public.unmatched_payments where order_id=$1", [r.order_id])).rows[0].n, 1);
+    await c.query("savepoint inv");
+    await denied(root("update public.gateway_orders set status='paid' where order_id=$1", [r.order_id]), /cannot become paid/);
+    await c.query("rollback to savepoint inv");
+    const uid = (await root("select id from public.unmatched_payments where order_id=$1", [r.order_id])).rows[0].id;
+    await denied(as(U.bursar, "select public.resolve_unmatched_payment($1,'applied','Recorded manually',null)", [uid]), /confirmed payment/);
+    assert.equal((await as(U.bursar, "select public.resolve_unmatched_payment($1,'refund_required','Refund to payer via AzamPay') r", [uid])).rows[0].r.status, "refund_required");
+  });
+  test("a token with the wrong currency is never issued for a school-fee order", async () => {
+    const r = (await as(U.bursar,
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 3000])).rows[0].r;
+    await denied(verifiedSettle(U.bursar, r.order_id, 3000, "TXN-CUR", "USD"), /currency does not match/);
   });
 });

@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
     "test": "tsx --test tests/unit/*.test.mjs",
-    "test:db": "node --test tests/db/*.test.mjs",
+    "test:db": "tsx --test tests/db/*.test.mjs",
     "check:rls": "node scripts/check-rls.mjs",
     "audit:rls": "node scripts/audit-rls-writes.mjs --report",
     "bootstrap:owner": "node scripts/bootstrap-platform-owner.mjs",

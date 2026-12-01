@@ -30,6 +30,7 @@ export const NAV: NavGroup[] = [
       { href: "/finance", label: "nav.financeOverview", icon: "finance", perm: ["finance.view"] },
       { href: "/finance/fees", label: "nav.fees", icon: "fees", perm: ["finance.view", "finance.manage_fees"] },
       { href: "/finance/invoices", label: "nav.invoices", icon: "invoices", perm: ["finance.view"] },
+      { href: "/finance/installments", label: "nav.installments" as Key, icon: "invoices", perm: ["finance.view"] },
       { href: "/finance/payments", label: "nav.payments", icon: "payments", perm: ["finance.view", "finance.record_payment"] },
       { href: "/finance/payments/online", label: "nav.onlinePayments" as Key, icon: "payments", perm: ["finance.record_payment"] },
       { href: "/finance/balances", label: "nav.balances", icon: "balances", perm: ["finance.view"] },

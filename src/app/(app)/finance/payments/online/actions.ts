@@ -198,7 +198,10 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
     );
     if (!order) return failed("err.forbidden");
 
-    if (order.status === "paid" || order.status === "cancelled" || order.status === "expired") {
+    // Only a settled order is final.  Cancelled/expired/failed orders are STILL
+    // verified with the provider so that a late successful charge is detected and
+    // routed to the unmatched-payments review queue (LATE_PAYMENT_POLICY).
+    if (order.status === "paid") {
       return done("msg.saved");
     }
 
@@ -222,14 +225,14 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
 /**
  * Cancel an order locally.
  *
- * IMPORTANT: AzamPay does NOT provide a cancellation API. We can only
- * mark the order as cancelled locally. If the payer approves the USSD
- * prompt after local cancellation, the webhook/status sync will detect
- * the payment and the order's status will NOT regress from cancelled
- * (sync_gateway_order only settles if status != 'paid').
- *
- * Any payment that arrives after local cancellation will be recorded
- * as an unmatched payment for manual reconciliation.
+ * AzamPay has NO cancellation API, so this only closes the order on our side.
+ * LATE-PAYMENT POLICY (single rule, enforced in the database):
+ *   If the payer still approves the USSD prompt afterwards, the successful
+ *   charge is NOT settled against the invoice and NOT discarded.  It is recorded
+ *   in unmatched_payments (status 'pending_review') and finance staff decide:
+ *   applied (after recording the payment) / refund_required / dismissed.
+ *   A trigger on gateway_orders makes cancelled -> paid impossible.
+ * See docs/finance/LATE_PAYMENT_POLICY.md.
  */
 export async function cancelOnlineOrderAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -248,13 +251,10 @@ export async function cancelOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     if (!order) return failed("err.forbidden");
     if (order.status !== "pending" && order.status !== "processing") return failed("err.generic");
 
-    // Local cancellation only — AzamPay has no cancel API.
-    // Direct order status update (sync_gateway_order is no longer callable from authenticated).
+    // Local cancellation only — AzamPay has no cancel API.  Done through a permission-checked
+    // SECURITY DEFINER function: the application role has no UPDATE on gateway_orders.
     await withUser(ctx.userId, (db) =>
-      db.query(
-        "update public.gateway_orders set status = 'cancelled', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3 and status in ('pending', 'processing')",
-        [p.data.reason ?? "staff-cancelled", ctx.schoolId, order.order_id],
-      ),
+      db.query("select public.cancel_gateway_order($1,$2,$3)", [ctx.schoolId, order.order_id, p.data.reason ?? null]),
     );
 
     revalidatePath(`/finance/payments/online/${order.order_id}`);
