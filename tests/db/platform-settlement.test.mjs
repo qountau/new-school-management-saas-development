@@ -123,7 +123,6 @@ describe("Settlement token lifecycle", () => {
     assert.ok(token, "Token should be returned");
     assert.ok(token.length >= 32, "Token should be at least 32 chars");
 
-    // Verify token exists in settlement_verifications
     const row = (await root(
       "select consumed, domain, verified_amount from public.settlement_verifications where token = $1",
       [token],
@@ -144,16 +143,13 @@ describe("Settlement token lifecycle", () => {
   });
 
   test("3. Expired token is rejected during settlement", async () => {
-    // Issue a token and then expire it
     const token = (await asSettlement(
       "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
       [schoolA, `sub260101-exp-${tag}`, 50000, `trans-exp`, `ref-exp`],
     )).rows[0].token;
 
-    // Manually expire it
     await root("update public.settlement_verifications set expires_at = now() - interval '1 hour' where token = $1", [token]);
 
-    // Try to settle — should fail
     await denied(
       as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
       /invalid or expired/i,
@@ -161,7 +157,6 @@ describe("Settlement token lifecycle", () => {
   });
 
   test("4. Reused token is rejected (atomic consumption)", async () => {
-    // Create a fresh invoice and checkout for this test
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
          (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
@@ -176,16 +171,13 @@ describe("Settlement token lifecycle", () => {
     )).rows[0];
     const orderId = orderResult.order_id;
 
-    // Issue token
     const token = (await asSettlement(
       "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
       [schoolA, orderId, 25000, `trans-reuse-${tag}`, `ref-reuse`],
     )).rows[0].token;
 
-    // First settlement should succeed
     await as(U.admin, "select public.settle_verified_platform_order($1)", [token]);
 
-    // Second settlement with the same token should fail
     await denied(
       as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
       /invalid or expired/i,
@@ -195,7 +187,6 @@ describe("Settlement token lifecycle", () => {
 
 describe("Payment recording restrictions", () => {
   test("6. Direct mobile_money recording via record_platform_payment is rejected", async () => {
-    // Create a fresh invoice
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
          (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
@@ -204,7 +195,6 @@ describe("Payment recording restrictions", () => {
       [schoolA],
     )).rows[0].id;
 
-    // Try to record a mobile_money payment directly — should be rejected
     await denied(
       as(U.admin,
         "select public.record_platform_payment($1, $2, $3, 'mobile_money', $4, $5)",
@@ -230,7 +220,6 @@ describe("Payment recording restrictions", () => {
 
     assert.ok(paymentId, "Manual payment should succeed");
 
-    // Verify payment was created
     const payment = (await root(
       "select amount, method from public.platform_subscription_payments where id = $1",
       [paymentId],
@@ -242,35 +231,63 @@ describe("Payment recording restrictions", () => {
 
 describe("Checkout idempotency and concurrency", () => {
   test("8. Two simultaneous checkouts produce only one active order", async () => {
-    const freshInvoice = (await root(
-      `insert into public.platform_subscription_invoices
-         (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
-       values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 30000.00, 'TZS', 'issued')
-       returning id`,
-      [schoolA],
-    )).rows[0].id;
+    const setupClient = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    const c2 = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    const c3 = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await setupClient.connect();
+    await c2.connect();
+    await c3.connect();
+    
+    try {
+      await setupClient.query("begin");
+      await setupClient.query("set local role authenticated");
+      await setupClient.query("select set_config('request.jwt.claim.sub', $1, true)", [U.owner]);
+      const freshInvoice = (await setupClient.query(
+        `insert into public.platform_subscription_invoices
+           (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
+         values ($1, 'basic', 'monthly', now(), now() + interval '30 days', 30000.00, 'TZS', 'issued')
+         returning id`,
+        [schoolA],
+      )).rows[0].id;
+      await setupClient.query("commit");
 
-    // First checkout
-    const first = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Airtel')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-    assert.equal(first.reused, false, "First checkout should not be reused");
+      const runCheckout = async (client, provider) => {
+        await client.query("begin");
+        await client.query("set local role authenticated");
+        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [U.owner]);
+        const res = await client.query(
+          "select * from public.create_platform_checkout($1, $2, $3)",
+          [schoolA, freshInvoice, provider]
+        );
+        await client.query("commit");
+        return res.rows[0];
+      };
 
-    // Second checkout for same invoice — should return existing order
-    const second = (await as(U.owner,
-      "select * from public.create_platform_checkout($1, $2, 'Airtel')",
-      [schoolA, freshInvoice],
-    )).rows[0];
-    assert.equal(second.reused, true, "Second checkout should be reused");
-    assert.equal(second.order_id, first.order_id, "Should return same order_id");
+      const [res1, res2] = await Promise.all([
+        runCheckout(c2, 'Airtel'),
+        runCheckout(c3, 'Tigo')
+      ]);
 
-    // Verify only one active order exists
-    const activeCount = (await root(
-      "select count(*)::int from public.platform_checkout_orders where invoice_id = $1 and status in ('pending', 'processing')",
-      [freshInvoice],
-    )).rows[0].count;
-    assert.equal(activeCount, 1, "Should have exactly 1 active order");
+      assert.equal(res1.order_id, res2.order_id, "Both should return same order_id");
+      
+      const reusedCount = [res1.reused, res2.reused].filter(r => r === true).length;
+      assert.equal(reusedCount, 1, "Exactly one request should have reused=true");
+
+      const activeCount = (await setupClient.query(
+        "select count(*)::int from public.platform_checkout_orders where invoice_id = $1 and status in ('pending', 'processing')",
+        [freshInvoice],
+      )).rows[0].count;
+      assert.equal(activeCount, 1, "Should have exactly 1 active order");
+
+      await setupClient.query("delete from public.platform_checkout_events where order_id = $1", [res1.order_id]);
+      await setupClient.query("delete from public.platform_checkout_orders where invoice_id = $1", [freshInvoice]);
+      await setupClient.query("delete from public.platform_subscription_invoices where id = $1", [freshInvoice]);
+
+    } finally {
+      await setupClient.end();
+      await c2.end();
+      await c3.end();
+    }
   });
 
   test("9. Checkout with wrong school is rejected", async () => {
@@ -287,7 +304,6 @@ describe("Checkout idempotency and concurrency", () => {
 
 describe("Full settlement flow", () => {
   test("10. Successful settlement: payment created, receipt issued, subscription renewed", async () => {
-    // Create a fresh invoice for this test
     const freshInvoice = (await root(
       `insert into public.platform_subscription_invoices
          (school_id, plan_key, billing_cycle, period_start, period_end, total_amount, currency, status)
@@ -296,23 +312,19 @@ describe("Full settlement flow", () => {
       [schoolA],
     )).rows[0].id;
 
-    // Create checkout
     const orderResult = (await as(U.owner,
       "select * from public.create_platform_checkout($1, $2, 'Halopesa')",
       [schoolA, freshInvoice],
     )).rows[0];
     const orderId = orderResult.order_id;
 
-    // Issue token (as settlement_service)
     const token = (await asSettlement(
       "select public.issue_settlement_token($1, $2, $3, $4, $5, 'platform_subscription') as token",
       [schoolA, orderId, 40000, `trans-settle-${tag}`, `ref-settle-${tag}`],
     )).rows[0].token;
 
-    // Settle (as authenticated admin)
     await as(U.admin, "select public.settle_verified_platform_order($1)", [token]);
 
-    // Verify: payment created
     const payments = (await root(
       "select id, amount, method from public.platform_subscription_payments where invoice_id = $1",
       [freshInvoice],
@@ -320,7 +332,6 @@ describe("Full settlement flow", () => {
     assert.equal(payments.length, 1, "Should have exactly 1 payment");
     assert.equal(parseFloat(payments[0].amount), 40000);
 
-    // Verify: receipt created
     const receipts = (await root(
       `select pr.receipt_number, pr.amount
        from public.platform_receipts pr
@@ -331,14 +342,12 @@ describe("Full settlement flow", () => {
     assert.equal(receipts.length, 1, "Should have exactly 1 receipt");
     assert.ok(receipts[0].receipt_number.startsWith("PRCT-"), "Receipt number should start with PRCT-");
 
-    // Verify: invoice marked paid
     const invStatus = (await root(
       "select status from public.platform_subscription_invoices where id = $1",
       [freshInvoice],
     )).rows[0].status;
     assert.equal(invStatus, "paid");
 
-    // Verify: checkout order marked paid
     const orderStatus = (await root(
       "select status from public.platform_checkout_orders where order_id = $1",
       [orderId],
@@ -366,19 +375,11 @@ describe("Full settlement flow", () => {
       [schoolA, orderResult.order_id, 15000, `trans-wrong-${tag}`, `ref-wrong`],
     )).rows[0].token;
 
-    // The settle_verified_platform_order will call sync_platform_checkout
-    // which should verify the amount matches. If it doesn't, the token
-    // consumption still succeeds but the underlying settlement may differ.
-    // The critical check is that the token binds to the verified amount.
-    const svRow = (await root(
-      "select verified_amount from public.settlement_verifications where token = $1",
-      [token],
-    )).rows[0];
-    assert.equal(parseFloat(svRow.verified_amount), 15000, "Token should store the verified amount from gateway");
-
-    // When settlement runs, sync_platform_checkout compares against the
-    // checkout order amount. The mismatch should be caught.
-    // Note: the exact error depends on sync_platform_checkout's implementation.
+    // Try to settle — must be rejected because 15000 != 20000
+    await denied(
+      as(U.admin, "select public.settle_verified_platform_order($1)", [token]),
+      /Amount mismatch/i
+    );
   });
 
   test("7. Duplicate webhook handling: settling an already-paid order is safe", async () => {

@@ -62,7 +62,13 @@ export function PlatformPaymentCheckout({
       }
       attempts++;
       try {
-        const resp = await fetch(`/api/payments/platform/status/${token}`);
+        // FIXED: Use POST /poll-status and send token in body
+        const resp = await fetch(`/api/payments/platform/poll-status`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ public_token: token }),
+        });
+        
         if (resp.ok) {
           const data: StatusResult = await resp.json();
           setPaymentStatus(data);
@@ -121,7 +127,6 @@ export function PlatformPaymentCheckout({
 
   return (
     <div className="space-y-4">
-      {/* Invoice selection */}
       {invoices.length > 1 && (
         <div>
           <label className="mb-1 block text-xs font-medium text-gray-600">Invoice</label>
@@ -139,7 +144,6 @@ export function PlatformPaymentCheckout({
         </div>
       )}
 
-      {/* Amount display */}
       {inv && (
         <div className="rounded-md bg-blue-50 px-4 py-3">
           <div className="text-xs text-blue-600">Amount due</div>
@@ -148,7 +152,6 @@ export function PlatformPaymentCheckout({
         </div>
       )}
 
-      {/* Provider selection */}
       <div>
         <label className="mb-1 block text-xs font-medium text-gray-600">Mobile money provider</label>
         <div className="flex flex-wrap gap-2">
@@ -169,7 +172,6 @@ export function PlatformPaymentCheckout({
         </div>
       </div>
 
-      {/* Phone number */}
       <div>
         <label className="mb-1 block text-xs font-medium text-gray-600">Phone number</label>
         <input
@@ -181,7 +183,6 @@ export function PlatformPaymentCheckout({
         />
       </div>
 
-      {/* Pay button */}
       <button
         type="button"
         disabled={loading || !phone || polling}
@@ -191,14 +192,12 @@ export function PlatformPaymentCheckout({
         {loading ? "Initiating payment..." : polling ? "Waiting for payment confirmation..." : `Pay ${inv?.currency} ${Number(inv?.total_amount ?? 0).toLocaleString()}`}
       </button>
 
-      {/* Error display */}
       {result && !result.ok && (
         <div className="rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">
           {result.error || "Payment failed"}
         </div>
       )}
 
-      {/* Pending display */}
       {result?.ok && polling && (
         <div className="rounded-md bg-yellow-50 px-4 py-3 text-sm text-yellow-800">
           <div className="font-medium">Payment initiated</div>
@@ -207,7 +206,6 @@ export function PlatformPaymentCheckout({
         </div>
       )}
 
-      {/* Status display */}
       {paymentStatus && (
         <div className={`rounded-md px-4 py-3 text-sm ${
           paymentStatus.status === "paid"

@@ -1,21 +1,5 @@
 -- ============================================================================
--- PHASE 2: Advanced Fee Engine
---
--- Extends the existing finance model with:
---   A. Enhanced fee items: compulsory/optional, billing cycle, effective dates
---   B. Individual student fee assignments (optional services)
---   C. Configurable discount rules (sibling, early-payment, employee-child)
---   D. Student scholarships, bursaries and waivers
---   E. Late-payment penalty rules (disabled by default)
---   F. Invoice fee snapshots (immutable record of what was billed)
---   G. Installment schedules (attached to parent invoices)
---   H. Enhanced invoice generation with calculation engine
---
--- Backward compatibility:
---   * Existing fee_items get is_compulsory=true, billing_cycle='term'
---   * Existing invoices, payments, allocations, receipts are untouched
---   * invoice_balances view is not modified
---   * generate_invoices() signature preserved
+-- PHASE 2: Advanced Fee Engine (FIXED RLS & CLEAN INSTALL)
 -- ============================================================================
 
 -- A. Enhanced fee_items -------------------------------------------------------
@@ -173,8 +157,17 @@ create trigger invoice_fee_snapshots_immutable before update or delete on public
   for each row execute function public.invoice_fee_snapshots_immutable();
 
 alter table public.invoice_fee_snapshots enable row level security;
+-- FIXED: Derive student_id via invoice_id join
 create policy invoice_fee_snapshots_read on public.invoice_fee_snapshots for select to authenticated
-  using (public.has_permission(school_id, 'finance.view') or public.can_view_student_finance(school_id, student_id));
+  using (
+    public.has_permission(school_id, 'finance.view')
+    or exists (
+      select 1 from public.invoices inv
+      where inv.id = invoice_fee_snapshots.invoice_id
+        and inv.school_id = invoice_fee_snapshots.school_id
+        and public.can_view_student_finance(inv.school_id, inv.student_id)
+    )
+  );
 grant select on public.invoice_fee_snapshots to authenticated;
 
 -- G. Installment schedules ----------------------------------------------------
@@ -192,16 +185,23 @@ create table if not exists public.installment_schedules (
 create index installment_schedules_invoice_idx on public.installment_schedules (school_id, invoice_id);
 
 alter table public.installment_schedules enable row level security;
+-- FIXED: Derive student_id via invoice_id join
 create policy installment_schedules_read on public.installment_schedules for select to authenticated
-  using (public.has_permission(school_id, 'finance.view') or public.can_view_student_finance(school_id, student_id));
+  using (
+    public.has_permission(school_id, 'finance.view')
+    or exists (
+      select 1 from public.invoices inv
+      where inv.id = installment_schedules.invoice_id
+        and inv.school_id = installment_schedules.school_id
+        and public.can_view_student_finance(inv.school_id, inv.student_id)
+    )
+  );
 create policy installment_schedules_write on public.installment_schedules for all to authenticated
   using (public.has_permission(school_id, 'finance.manage_fees'))
   with check (public.has_permission(school_id, 'finance.manage_fees'));
 grant select, insert on public.installment_schedules to authenticated;
 
 -- H. Fee calculation engine ---------------------------------------------------
-
--- Count siblings: how many active enrolled students share a guardian with this student?
 create or replace function public.count_siblings(p_school uuid, p_student uuid)
 returns int language sql stable set search_path = '' as $$
   select count(distinct sg2.student_id)::int
@@ -215,7 +215,6 @@ returns int language sql stable set search_path = '' as $$
   where sg1.school_id = p_school and sg1.student_id = p_student
 $$;
 
--- Determine this student's sibling rank (1 = first/oldest enrolled, 2 = second, etc.)
 create or replace function public.sibling_rank(p_school uuid, p_student uuid)
 returns int language sql stable set search_path = '' as $$
   select count(*)::int + 1
@@ -235,7 +234,6 @@ returns int language sql stable set search_path = '' as $$
     ) and s2.id < p_student))
 $$;
 
--- Apply late fees (idempotent): only adds penalty if no existing penalty for this rule+invoice+period.
 create or replace function public.apply_late_fees(p_school uuid)
 returns int language plpgsql security definer set search_path = '' as $$
 declare
@@ -263,29 +261,23 @@ begin
         and b.due_on is not null
         and b.due_on + v_rule.grace_days < current_date
     loop
-      -- Idempotency: check if a penalty for this rule already exists on this invoice
       select coalesce(sum(a.amount), 0) into v_existing
       from public.financial_adjustments a
       where a.school_id = p_school and a.invoice_id = v_inv.invoice_id
         and a.kind = 'penalty'
         and a.reason like 'Late fee: ' || v_rule.name || '%';
 
-      -- Calculate penalty
       if v_rule.penalty_type = 'fixed' then
         v_penalty := v_rule.penalty_value;
       else
         v_penalty := round(v_inv.balance * v_rule.penalty_value / 100, 2);
       end if;
 
-      -- Apply cap
       if v_rule.max_penalty is not null then
         v_penalty := least(v_penalty, v_rule.max_penalty - v_existing);
       end if;
 
-      -- Skip if zero or negative after cap
       continue when v_penalty <= 0;
-
-      -- Skip for one_time if already applied
       continue when v_rule.frequency = 'one_time' and v_existing > 0;
 
       insert into public.financial_adjustments
@@ -299,8 +291,6 @@ begin
 end $$;
 grant execute on function public.apply_late_fees(uuid) to authenticated;
 
--- Enhanced invoice generation with fee calculation engine.
--- Preserves the existing generate_invoices() signature and adds snapshot + discount logic.
 create or replace function public.generate_invoices_v2(
   p_school uuid, p_fee_structure uuid, p_term uuid, p_student uuid, p_due_on date
 ) returns integer language plpgsql security definer set search_path = '' as $$
@@ -351,10 +341,8 @@ begin
     v_discount := 0;
     v_scholarship := 0;
 
-    -- Pre-compute sibling info
     v_sibling_rank := public.sibling_rank(p_school, v_student.id);
 
-    -- Temporary table for this invoice's line items
     create temp table if not exists _tmp_lines (
       fee_item_id uuid, fee_category_id uuid, description text,
       original_amount numeric(14,2), discount_amount numeric(14,2),
@@ -362,7 +350,6 @@ begin
     );
     truncate _tmp_lines;
 
-    -- Step 1 & 2: Collect fee items
     for v_item in
       select fi.id, fi.fee_category_id, fi.amount, fi.is_compulsory, fi.billing_cycle,
              coalesce(fi.description, fc.name) as description
@@ -373,21 +360,18 @@ begin
         and fi.effective_from <= current_date
         and (fi.effective_until is null or fi.effective_until >= current_date)
     loop
-      -- For optional items, check if student is opted in
       if not v_item.is_compulsory then
         select is_opted_in, custom_amount into v_is_opted_in, v_custom_amount
         from public.fee_item_students
         where school_id = p_school and fee_item_id = v_item.id and student_id = v_student.id;
         if not found or not v_is_opted_in then
-          continue; -- skip: not opted in
+          continue;
         end if;
-        -- Use custom amount if set
         if v_custom_amount is not null then
           v_item.amount := v_custom_amount;
         end if;
       end if;
 
-      -- Step 3: Apply discount rules
       v_discount := 0;
       for v_rule in
         select * from public.discount_rules
@@ -407,13 +391,10 @@ begin
             end if;
           end if;
         end if;
-        -- early_payment and employee_child discounts are applied at payment time or via manual adjustments
       end loop;
 
-      -- Cap discount at item amount
       v_discount := least(v_discount, v_item.amount);
 
-      -- Step 4: Apply scholarships
       v_scholarship := 0;
       for v_schol in
         select * from public.student_scholarships
@@ -437,7 +418,6 @@ begin
         end if;
       end loop;
 
-      -- Cap scholarship at remaining after discount
       v_scholarship := least(v_scholarship, v_item.amount - v_discount);
 
       insert into _tmp_lines (fee_item_id, fee_category_id, description, original_amount,
@@ -448,13 +428,11 @@ begin
       v_subtotal := v_subtotal + v_item.amount - v_discount - v_scholarship;
     end loop;
 
-    -- Skip student if no billable items
     if v_subtotal <= 0 then
       drop table if exists _tmp_lines;
       continue;
     end if;
 
-    -- Create the invoice
     update public.school_settings set next_invoice_seq = next_invoice_seq + 1
       where school_id = p_school returning next_invoice_seq - 1 into v_seq;
     insert into public.invoices (school_id, invoice_number, student_id, academic_year_id,
@@ -464,12 +442,10 @@ begin
             v_struct.currency, p_due_on, v_subtotal)
     returning id into v_invoice;
 
-    -- Insert invoice_items (backward compatible)
     insert into public.invoice_items (school_id, invoice_id, fee_category_id, description, amount)
     select p_school, v_invoice, fee_category_id, description, original_amount - discount_amount - scholarship_amount
     from _tmp_lines;
 
-    -- Insert fee snapshots (immutable record)
     insert into public.invoice_fee_snapshots (school_id, invoice_id, fee_item_id, fee_category_id,
       description, original_amount, discount_amount, scholarship_amount, net_amount, is_compulsory, billing_cycle)
     select p_school, v_invoice, fee_item_id, fee_category_id, description, original_amount,
@@ -487,7 +463,6 @@ begin
 end $$;
 grant execute on function public.generate_invoices_v2(uuid, uuid, uuid, uuid, date) to authenticated;
 
--- Fee preview: calculate what a student would be billed without creating an invoice.
 create or replace function public.preview_student_fees(
   p_school uuid, p_fee_structure uuid, p_term uuid, p_student uuid
 ) returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -598,7 +573,6 @@ begin
 end $$;
 grant execute on function public.preview_student_fees(uuid, uuid, uuid, uuid) to authenticated;
 
--- Audit triggers
 create trigger audit_fee_item_students after insert or update or delete on public.fee_item_students
   for each row execute function public.audit_row_change();
 create trigger audit_discount_rules after insert or update or delete on public.discount_rules
