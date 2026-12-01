@@ -75,8 +75,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // AUTHORIZED DB PATH: withUser sets role + JWT subject so auth.uid() works
-    const result = await withUser(userId, async (db) => {
+    // PHASE 1: Create order in DB transaction (commit before calling AzamPay)
+    // P2-A: External calls must happen outside DB transactions to avoid holding connections
+    const phase1Result = await withUser(userId, async (db) => {
       // Verify authorization (platform admin OR school member with settings.manage)
       const authCheck = (await db.query<{ is_admin: boolean; has_perm: boolean }>(
         `select
@@ -117,70 +118,132 @@ export async function POST(req: NextRequest) {
       const order = orderResult.rows[0];
       if (!order) return { error: "Failed to create checkout order", status: 500 } as const;
 
-      // If the order was REUSED (already existed), do NOT re-initiate MNO checkout.
-      // The payer already received a payment prompt for the existing order.
-      // Return the existing order details so the UI can resume polling.
-      if (order.reused) {
-        return {
-          ok: true as const,
-          order_id: order.order_id,
-          public_token: order.public_token,
-          reused: true,
-          invoice: { id: inv.id, number: inv.invoice_number, amount: inv.total_amount, currency: inv.currency },
+      // Return order details (transaction will commit here)
+      return {
+        ok: true as const,
+        order_id: order.order_id,
+        public_token: order.public_token,
+        reused: order.reused,
+        invoice: inv,
+      };
+    });
+
+    if ("error" in phase1Result) {
+      return NextResponse.json({ ok: false, error: phase1Result.error }, { status: phase1Result.status });
+    }
+
+    // If the order was REUSED (already existed), do NOT re-initiate MNO checkout.
+    if (phase1Result.reused) {
+      return NextResponse.json({
+        ok: true,
+        order_id: phase1Result.order_id,
+        public_token: phase1Result.public_token,
+        reused: true,
+        invoice: {
+          id: phase1Result.invoice.id,
+          number: phase1Result.invoice.invoice_number,
+          amount: phase1Result.invoice.total_amount,
+          currency: phase1Result.invoice.currency,
+        },
+        provider,
+        gateway_reference: null,
+      });
+    }
+
+    // PHASE 2: Call AzamPay (outside DB transaction)
+    let resp;
+    try {
+      resp = await mnoCheckout(cfg, {
+        amount: Math.round(parseFloat(phase1Result.invoice.total_amount)),
+        currency: phase1Result.invoice.currency,
+        externalId: phase1Result.order_id,
+        provider,
+        accountNumber: azamPhone,
+      });
+    } catch (azErr) {
+      // P0-E: Distinguish between confirmed rejections and ambiguous errors
+      const errMsg = (azErr as AzamPayError).message || "";
+      const errCode = (azErr as AzamPayError).code || "";
+
+      const isExplicitRejection =
+        errCode === "INVALID_PHONE" ||
+        errCode === "INSUFFICIENT_FUNDS" ||
+        errCode === "INVALID_AMOUNT" ||
+        errCode === "PROVIDER_UNAVAILABLE" ||
+        errMsg.includes("Invalid phone") ||
+        errMsg.includes("Insufficient funds") ||
+        errMsg.includes("Invalid amount");
+
+      // PHASE 3: Update order status in separate DB transaction
+      await withUser(userId, async (db) => {
+        if (isExplicitRejection) {
+          // Confirmed rejection - mark as failed
+          await db.query(
+            "update public.platform_checkout_orders set status = 'failed', closed_at = now(), close_reason = $1 where order_id = $2 and status = 'pending'",
+            [`mno-rejected-${errCode || "unknown"}`, phase1Result.order_id],
+          );
+        } else {
+          // Ambiguous error - keep in pending for reconciliation
+          await db.query(
+            "update public.platform_checkout_orders set last_checked_at = now() where order_id = $1",
+            [phase1Result.order_id],
+          );
+        }
+      });
+
+      if (isExplicitRejection) {
+        return NextResponse.json({ ok: false, error: errMsg || "Payment rejected" }, { status: 400 });
+      } else {
+        // Return success but with warning - order remains active for reconciliation
+        return NextResponse.json({
+          ok: true,
+          order_id: phase1Result.order_id,
+          public_token: phase1Result.public_token,
+          reused: false,
+          invoice: {
+            id: phase1Result.invoice.id,
+            number: phase1Result.invoice.invoice_number,
+            amount: phase1Result.invoice.total_amount,
+            currency: phase1Result.invoice.currency,
+          },
           provider,
           gateway_reference: null,
-        };
-      }
-
-      // NEW order — initiate AzamPay MNO checkout
-      let resp;
-      try {
-        resp = await mnoCheckout(cfg, {
-          amount: Math.round(parseFloat(inv.total_amount)),
-          currency: inv.currency,
-          externalId: order.order_id,
-          provider,
-          accountNumber: azamPhone,
+          warning: "Payment initiation may be delayed. Check status in a few minutes.",
         });
-      } catch (azErr) {
-        // Mark order as failed so it doesn't occupy the cron queue
-        await db.query(
-          "update public.platform_checkout_orders set status = 'failed', closed_at = now(), close_reason = 'mno-checkout-failed' where order_id = $1 and status = 'pending'",
-          [order.order_id],
-        );
-        return { error: (azErr as AzamPayError).message || "Payment provider error", status: 400 } as const;
       }
+    }
 
+    // PHASE 3: Update order with AzamPay response (separate DB transaction)
+    await withUser(userId, async (db) => {
       // Audit log
       await db.query(
         "insert into public.platform_checkout_events (order_id, kind, payload, result) values ($1, 'checkout', $2, $3)",
-        [order.order_id, JSON.stringify({ initiated_by: userId, provider, phone_last4: azamPhone.slice(-4) }), resp.success ? "initiated" : "failed"],
+        [phase1Result.order_id, JSON.stringify({ initiated_by: userId, provider, phone_last4: azamPhone.slice(-4) }), resp.success ? "initiated" : "failed"],
       );
 
       // Update order with gateway transaction ID
       if (resp.transactionId) {
         await db.query(
           "update public.platform_checkout_orders set gateway_transid = $1, status = 'processing' where order_id = $2",
-          [resp.transactionId, order.order_id],
+          [resp.transactionId, phase1Result.order_id],
         );
       }
-
-      return {
-        ok: true as const,
-        order_id: order.order_id,
-        public_token: order.public_token,
-        reused: false,
-        invoice: { id: inv.id, number: inv.invoice_number, amount: inv.total_amount, currency: inv.currency },
-        provider,
-        gateway_reference: resp.transactionId ?? null,
-      };
     });
 
-    if ("error" in result) {
-      return NextResponse.json({ ok: false, error: result.error }, { status: result.status });
-    }
-
-    return NextResponse.json(result);
+    return NextResponse.json({
+      ok: true,
+      order_id: phase1Result.order_id,
+      public_token: phase1Result.public_token,
+      reused: false,
+      invoice: {
+        id: phase1Result.invoice.id,
+        number: phase1Result.invoice.invoice_number,
+        amount: phase1Result.invoice.total_amount,
+        currency: phase1Result.invoice.currency,
+      },
+      provider,
+      gateway_reference: resp.transactionId ?? null,
+    });
   } catch (e) {
     if (e instanceof AzamPayError) {
       return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 400 });
