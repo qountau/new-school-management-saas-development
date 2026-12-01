@@ -1,13 +1,46 @@
+# ==========================================
+# 1. Dependencies & Build Artifacts
+# ==========================================
 node_modules/
 .next/
-# sandbox file uploads (Batch 12 local storage)
-uploads/
-
-# secrets: NEVER commit real environment files
-.env
-.env.*
-!.env.example
-*.pem
-`n# Secrets and credentials`n*CREDENTIALS*`n.env*`n_dump/
-tsconfig.tsbuildinfo
+out/
+build/
+dist/
 *.tsbuildinfo
+
+# ==========================================
+# 2. Environment Variables & Secrets
+# (NEVER COMMIT REAL CREDENTIALS)
+# ==========================================
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+.env.*.local
+*.pem
+*.key
+*CREDENTIALS*
+_dump/
+
+# Ensure the example file is ALWAYS tracked
+!.env.example
+
+# ==========================================
+# 3. OS & Editor Files
+# ==========================================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ==========================================
+# 4. Logs & Temp Files
+# ==========================================
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+uploads/
+tmp/
+temp/
