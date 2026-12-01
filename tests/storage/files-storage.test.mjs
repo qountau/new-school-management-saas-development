@@ -1,0 +1,121 @@
+// End-to-end test of the file module (permissions, signed upload receipt, school isolation, delete) against a real
+// database and a local S3-compatible server (s3rver). It exercises the same signing code used for Cloudflare R2.
+// Run:  npm run test:storage      (needs DATABASE_URL, a migrated database and AUTH_SECRET)
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import pg from "pg";
+import S3rver from "s3rver";
+
+process.env.R2_ENDPOINT = "http://127.0.0.1:4569";
+process.env.R2_BUCKET = "test-bucket";
+process.env.R2_ACCESS_KEY_ID = "S3RVER";
+process.env.R2_SECRET_ACCESS_KEY = "S3RVER";
+process.env.AUTH_SECRET ||= "t".repeat(40);
+
+const { prepareUpload, confirmUpload, downloadUrl, deleteFile, filesOverview } = await import("../../src/dal/files.ts");
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const server = new S3rver({ port: 4569, address: "127.0.0.1", silent: true, directory: mkdtempSync(join(tmpdir(), "s3-")), configureBuckets: [{ name: "test-bucket", configs: [] }] });
+const tag = randomUUID().slice(0, 8);
+let A, B, ownerA, ownerB, staffA;
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+const ctxOf = (userId, schoolId, perms) => ({ userId, schoolId, perms: new Set(perms), school: {}, settings: {} });
+const ALL = ["documents.manage", "documents.view"];
+const put = (p, body) => fetch(p.url, { method: "PUT", headers: p.headers, body });
+const rejected = (p, re = /./) => assert.rejects(p, (e) => re.test(e.message) || re.test(String(e.digest ?? "")) || re.test(String(e)));
+
+before(async () => {
+  await server.run();
+  await c.connect();
+  await c.query("update public.system_settings set value = 'on' where key = 'self_service_school_registration'");
+  const mk = async (n) => (await c.query("insert into auth.users (id,email) values (gen_random_uuid(),$1) returning id", [`${n}.${tag}@t.local`])).rows[0].id;
+  [ownerA, ownerB, staffA] = [await mk("a"), await mk("b"), await mk("s")];
+  const reg = async (u, slug) => {
+    await c.query("begin");
+    await c.query("select set_config('request.jwt.claim.sub',$1,true)", [u]);
+    const id = (await c.query("select public.register_school($1,$2,'primary') s", [`School ${slug}`, `${slug}-${tag}`])).rows[0].s;
+    await c.query("commit");
+    return id;
+  };
+  A = await reg(ownerA, "alpha"); B = await reg(ownerB, "bravo");
+});
+after(async () => {
+  await c.query("update public.system_settings set value = 'off' where key = 'self_service_school_registration'").catch(() => undefined);
+  await c.end(); await server.close();
+});
+
+describe("private file storage", () => {
+  const body = Buffer.from("%PDF-1.4 certificate of Amina");
+  let fileId;
+  const input = (over = {}) => ({ studentId: null, docType: "birth_certificate", name: "Cheti.pdf", mime: "application/pdf", size: body.length, sha256: sha(body), ...over });
+
+  test("approved upload is stored, verified and recorded", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const p = await prepareUpload(ctx, input());
+    assert.equal((await put(p, body)).status, 200);
+    fileId = await confirmUpload(ctx, p.token);
+    assert.ok(fileId);
+    assert.equal(await confirmUpload(ctx, p.token), fileId);                    // confirming twice is harmless
+    const { list } = await filesOverview(ctx, {});
+    assert.ok(list.some((f) => f.id === fileId && f.file_name === "Cheti.pdf"));
+  });
+
+  test("owner downloads the exact bytes through a short-lived link", async () => {
+    const url = await downloadUrl(ctxOf(ownerA, A, ALL), fileId, false);
+    const r = await fetch(url);
+    assert.equal(r.status, 200);
+    assert.ok(Buffer.from(await r.arrayBuffer()).equals(body));
+  });
+
+  test("another school cannot download or even learn about the file", async () => {
+    assert.equal(await downloadUrl(ctxOf(ownerB, B, ALL), fileId, false), null);
+    assert.equal((await filesOverview(ctxOf(ownerB, B, ALL), {})).list.length, 0);
+  });
+
+  test("a receipt is bound to the user who prepared it, and cannot be altered", async () => {
+    const p = await prepareUpload(ctxOf(ownerA, A, ALL), input({ name: "Second.pdf" }));
+    await put(p, body);
+    await rejected(confirmUpload(ctxOf(staffA, A, ALL), p.token), /expired/i);             // different user
+    await rejected(confirmUpload(ctxOf(ownerB, B, ALL), p.token), /expired/i);             // different school
+    await rejected(confirmUpload(ctxOf(ownerA, A, ALL), p.token.replace(/.$/, "x")), /expired/i); // tampered
+  });
+
+  test("confirm fails if nothing was uploaded, and a wrong-size object is removed", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const none = await prepareUpload(ctx, input({ name: "None.pdf" }));
+    await rejected(confirmUpload(ctx, none.token), /did not finish/);
+    const liar = await prepareUpload(ctx, input({ name: "Liar.pdf", size: 5000 })); // claims 5000 bytes, uploads fewer
+    await put(liar, body);
+    await rejected(confirmUpload(ctx, liar.token), /did not match/);
+    await rejected(confirmUpload(ctx, liar.token), /did not finish/);               // the bad object was deleted
+  });
+
+  test("type, size, student and permission rules", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    await rejected(prepareUpload(ctx, input({ mime: "text/html" })), /Unsupported file type/);
+    await rejected(prepareUpload(ctx, input({ mime: "image/svg+xml" })), /Unsupported file type/);
+    await rejected(prepareUpload(ctx, input({ size: 11 * 1024 * 1024 })), /File must be/);
+    await rejected(prepareUpload(ctx, input({ studentId: randomUUID() })), /Student not found/);
+    await rejected(prepareUpload(ctxOf(staffA, A, ["documents.view"]), input()));     // view-only users cannot upload (redirect)
+    await rejected(downloadUrl(ctxOf(staffA, A, []), fileId, false));                 // no permission at all
+  });
+
+  test("delete removes the record and the stored object", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const url = await downloadUrl(ctx, fileId, false);
+    assert.equal(await deleteFile(ctx, fileId), true);
+    assert.equal(await downloadUrl(ctx, fileId, false), null);
+    assert.notEqual((await fetch(url)).status, 200);                                  // object itself is gone
+    assert.equal(await deleteFile(ctxOf(ownerB, B, ALL), fileId), false);
+  });
+
+  test("when storage is not configured, uploads are refused (nothing is silently lost)", async () => {
+    const saved = process.env.R2_BUCKET;
+    delete process.env.R2_BUCKET;
+    await rejected(prepareUpload(ctxOf(ownerA, A, ALL), input()), /not configured/);
+    process.env.R2_BUCKET = saved;
+  });
+});

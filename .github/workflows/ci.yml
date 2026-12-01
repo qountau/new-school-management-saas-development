@@ -1,0 +1,36 @@
+name: CI
+on:
+  push: { branches: [main, master] }
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: shuledesk_test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run migrate
+      - run: npm run test:db
+      - run: npm run test:storage   # signed uploads, school isolation (local S3-compatible server)
+      - name: Row-level security gate (role the app will use)
+        run: DB_APP_ROLE=authenticated npm run check:rls
+      - run: npm run build
+      # Secret scan: fails the build if a credential-looking value is committed.
+      - name: Block committed secrets
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then echo "An environment file is tracked"; exit 1; fi
+          if git grep -nE '(postgres(ql)?://[^:@/ ]+:[^@ ]{6,}@[a-z0-9.-]+\.(neon\.tech|supabase\.co|aws))|napi_[a-z0-9]{20,}' -- . ':!*.md' ':!.env.example'; then echo "Credential-looking value found"; exit 1; fi

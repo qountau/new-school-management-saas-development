@@ -1,0 +1,13 @@
+node_modules/
+.next/
+# sandbox file uploads (Batch 12 local storage)
+uploads/
+
+# secrets: NEVER commit real environment files
+.env
+.env.*
+!.env.example
+*.pem
+`n# Secrets and credentials`n*CREDENTIALS*`n.env*`n_dump/
+tsconfig.tsbuildinfo
+*.tsbuildinfo

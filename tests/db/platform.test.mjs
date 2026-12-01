@@ -1,0 +1,145 @@
+// Platform administration: boundary, KPIs, directory, detail, validated status changes, audit.
+// Runs inside ONE transaction that is rolled back (no data is left behind).
+import "dotenv/config";
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const id = () => randomUUID();
+const tag = id().slice(0, 8);
+const U = {};
+let A, B;
+
+async function as(user, text, params = []) {
+  await c.query("savepoint t");
+  try {
+    await c.query("set local role authenticated");
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [user ?? ""]);
+    const r = await c.query(text, params);
+    await c.query("release savepoint t");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint t");
+    throw e;
+  } finally {
+    await c.query("reset role");
+    await c.query("select set_config('request.jwt.claim.sub', '', true)");
+  }
+}
+const root = (text, params = []) => c.query(text, params);
+const denied = (p, re = /./) => assert.rejects(p, (e) => re.test(e.message));
+const newUser = async (n) => {
+  const uid = id();
+  await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${n}.${tag}@test.local`]);
+  return uid;
+};
+const overview = async () => (await as(U.platform, "select public.platform_overview() o")).rows[0].o;
+const dir = async (args) =>
+  (await as(U.platform, "select * from public.platform_directory($1,$2,$3,$4,$5,$6,$7,$8)", args)).rows;
+
+before(async () => {
+  await c.connect();
+  await c.query("begin");
+  await c.query("update public.system_settings set value = 'on' where key = 'self_service_school_registration'"); // tests create schools through register_school
+  for (const n of ["platform", "ownerA", "ownerB", "plain"]) U[n] = await newUser(n);
+  await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
+  A = (await as(U.ownerA, "select public.register_school($1,$2,'primary')", [`Alpha ${tag}`, `alpha-${tag}`])).rows[0].register_school;
+  B = (await as(U.ownerB, "select public.register_school($1,$2,'secondary')", [`Bravo ${tag}`, `bravo-${tag}`])).rows[0].register_school;
+  for (const n of ["Amina", "Baraka"]) {
+    await as(U.ownerA, "insert into public.students (school_id,first_name,last_name,gender,date_of_birth) values ($1,$2,'Test','female','2018-05-05')", [A, n]);
+  }
+});
+after(async () => {
+  await c.query("rollback");
+  await c.end();
+});
+
+describe("platform boundary", () => {
+  test("every platform function refuses non-admins", async () => {
+    for (const sql of [
+      "select public.platform_overview()",
+      "select * from public.platform_directory()",
+      `select public.platform_school_detail('${A}')`,
+      "select * from public.platform_audit_feed()",
+      `select public.platform_transition_school('${A}','suspended','nonpayment')`,
+    ]) {
+      await denied(as(U.ownerA, sql), /Platform administrator/);
+      await denied(as(U.plain, sql), /Platform administrator/);
+    }
+  });
+});
+
+describe("overview and directory", () => {
+  test("overview counts live schools and exposes no student-level data", async () => {
+    const o = await overview();
+    assert.ok(o.schools_live >= 2 && o.students >= 2);
+    assert.ok(Number(o.mrr) >= 0);
+    assert.ok(!JSON.stringify(o).includes("Amina"));
+  });
+  test("directory: search, status filter, sort and pagination", async () => {
+    let r = await dir([tag, null, null, null, "name", "asc", 20, 0]);
+    assert.deepEqual(r.map((x) => x.slug), [`alpha-${tag}`, `bravo-${tag}`]);
+    assert.equal(Number(r[0].total_count), 2);
+    assert.equal(r[0].students, 2);
+    r = await dir([tag, "active", null, null, "name", "desc", 1, 1]);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].slug, `alpha-${tag}`);
+    assert.equal(Number(r[0].total_count), 2);
+    r = await dir([`%${tag}`, null, null, null, "created", "desc", 20, 0]); // wildcard is escaped, so no match
+    assert.equal(r.length, 0);
+  });
+  test("subscription filters: none -> plan change -> expiring/overdue", async () => {
+    assert.equal((await dir([tag, null, "none", null, "name", "asc", 20, 0])).length, 2);
+    await as(U.platform, "select public.platform_set_school_plan($1,'standard','Upgrade requested')", [A]);
+    assert.equal((await dir([tag, null, "none", null, "name", "asc", 20, 0])).length, 1);
+    await root("update public.school_subscriptions set renews_on = current_date + 5 where school_id=$1", [A]);
+    assert.equal((await dir([tag, null, "expiring", null, "name", "asc", 20, 0])).length, 1);
+    await root("update public.school_subscriptions set renews_on = current_date - 2 where school_id=$1", [A]);
+    assert.equal((await dir([tag, null, "overdue", null, "name", "asc", 20, 0])).length, 1);
+    assert.equal((await dir([tag, null, null, "trial", "name", "asc", 20, 0])).length, 0);
+  });
+});
+
+describe("school detail", () => {
+  test("returns subscription, usage, owner contact; null for unknown school", async () => {
+    const d = (await as(U.platform, "select public.platform_school_detail($1) d", [A])).rows[0].d;
+    assert.equal(d.school.slug, `alpha-${tag}`);
+    assert.equal(d.subscription.plan_key, "standard");
+    assert.equal(d.usage.students, 2);
+    assert.equal(d.owners[0].email, `ownerA.${tag}@test.local`);
+    assert.equal((await as(U.platform, "select public.platform_school_detail($1) d", [id()])).rows[0].d, null);
+  });
+});
+
+describe("status transitions", () => {
+  test("suspend needs a reason, follows the state machine and is audited", async () => {
+    await denied(as(U.platform, "select public.platform_transition_school($1,'suspended','')", [A]), /reason/);
+    await as(U.platform, "select public.platform_transition_school($1,'suspended','Non-payment of fees')", [A]);
+    assert.equal((await root("select status from public.schools where id=$1", [A])).rows[0].status, "suspended");
+    await denied(as(U.platform, "select public.platform_transition_school($1,'suspended','again please')", [A]), /cannot be changed/);
+    await as(U.platform, "select public.platform_transition_school($1,'active','')", [A]);
+    const feed = (await as(U.platform, "select * from public.platform_audit_feed($1)", [A])).rows;
+    const e = feed.find((x) => x.action === "platform.school_status_changed" && x.metadata.to === "suspended");
+    assert.ok(e && e.metadata.from === "active" && e.metadata.reason === "Non-payment of fees");
+  });
+  test("closing is an archive: data stays, restore goes to suspended first", async () => {
+    await as(U.platform, "select public.platform_transition_school($1,'closed','Contract ended')", [B]);
+    assert.equal((await root("select count(*)::int n from public.schools where id=$1", [B])).rows[0].n, 1);
+    assert.equal((await dir([tag, null, null, null, "name", "asc", 20, 0])).length, 1); // hidden from the live list
+    assert.equal((await dir([tag, "all", null, null, "name", "asc", 20, 0])).length, 2);
+    await denied(as(U.platform, "select public.platform_transition_school($1,'active','')", [B]), /cannot be changed/);
+    await as(U.platform, "select public.platform_transition_school($1,'suspended','Restored for review')", [B]);
+    await denied(as(U.platform, "select public.platform_transition_school($1,'bogus','xxxxxx')", [B]), /Invalid target/);
+  });
+});
+
+describe("check_school_subscription", () => {
+  test("marks long-overdue active subscriptions past_due and never raises", async () => {
+    await root("update public.school_subscriptions set status='active', renews_on = current_date - 30 where school_id=$1", [A]);
+    const r = await as(U.ownerA, "select public.check_school_subscription($1) s", [A]);
+    assert.equal(r.rows[0].s, "past_due");
+    assert.equal((await as(U.ownerB, "select public.check_school_subscription($1) s", [B])).rows[0].s, "none");
+  });
+});
