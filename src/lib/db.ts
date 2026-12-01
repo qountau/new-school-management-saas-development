@@ -16,7 +16,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 const APP_ROLE = process.env.DB_APP_ROLE && /^[a-z_][a-z0-9_]{0,62}$/.test(process.env.DB_APP_ROLE) ? process.env.DB_APP_ROLE : null;
 if (!APP_ROLE && process.env.NODE_ENV === "production") {
-  console.warn("[security] DB_APP_ROLE is not set: row-level security is NOT enforced for application queries.");
+  // FAIL CLOSED: In production, if DB_APP_ROLE is not set, the application
+  // runs as the database owner which BYPASSES all RLS policies. This would
+  // allow any authenticated user to read/modify any school's data.
+  // We must refuse to start rather than run without tenant isolation.
+  throw new Error(
+    "[FATAL] DB_APP_ROLE is not set or invalid. " +
+    "Row-level security cannot be bypassed in production. " +
+    "Set DB_APP_ROLE=authenticated in your Vercel environment variables."
+  );
 }
 
 /**

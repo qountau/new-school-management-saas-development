@@ -3,11 +3,16 @@
 // IMPORTANT: AzamPay MNO checkout does NOT support webhook callbacks.
 // Payment status must be verified by polling the transaction status API.
 // This module provides the server-side verification logic that both the
-// manual "sync" action and any future hosted-checkout callback will use.
+// manual "sync" action and the background status poller use.
 //
 // Rule: the order outcome is ALWAYS re-confirmed against AzamPay's own
 // transaction-status API, and the amount must match our stored order,
 // before sync_gateway_order() records anything.
+//
+// SECURITY: This function sets a synthetic auth context (the order initiator's
+// user ID) so that sync_gateway_order()'s caller permission check passes.
+// This is the trusted server-side path — it independently verifies with
+// AzamPay before calling settlement.
 
 import { decryptSecret } from "./secret-box";
 import "server-only";
@@ -57,7 +62,16 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       vendor_id: string | null; api_key: string | null; api_secret: string | null;
       webhook_secret: string | null; is_active: boolean | null;
       gateway_transid: string | null;
+      order_provider: string | null;
+      initiated_by: string | null;
     };
+
+    // PROVIDER VALIDATION: If the stored order was placed through a different
+    // provider (e.g. historical Selcom), refuse to verify with current AzamPay
+    // credentials. Historical orders should remain historical records.
+    if (config.order_provider && config.order_provider !== "azampay" && config.order_provider !== provider) {
+      return { ok: false, status: 409, message: `Order was placed via ${config.order_provider}, cannot verify with ${provider}` };
+    }
 
     let apiKey = config.api_key, apiSecret = config.api_secret;
     try {
@@ -71,10 +85,21 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       return { ok: false, status: 503, message: "Gateway not configured" };
     }
 
-    // Query AzamPay's transaction status API.
-    // CRITICAL FIX: Use gateway_transid (AzamPay's own transactionId from checkout)
-    // as pgReferenceId, NOT our internal orderId. Falls back to orderId only
-    // if the checkout response did not return a transactionId.
+    // Set synthetic auth context so sync_gateway_order's permission check passes.
+    // We use the order initiator's user ID — they already had finance.record_payment
+    // when they created the order. If they've since lost it, sync_gateway_order
+    // will fall back to another active member with the permission.
+    const appRole = process.env.DB_APP_ROLE;
+    await client.query("begin");
+    if (appRole) {
+      await client.query(`set local role ${appRole}`);
+    }
+    if (config.initiated_by) {
+      await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
+    }
+
+    // Use gateway_transid (AzamPay's transactionId) for status lookup.
+    // Falls back to order_id if checkout didn't return one.
     const pgRef = config.gateway_transid || orderId;
     const azConfig = toAzamPayConfig({ base_url: null, vendor_id: config.vendor_id, api_key: apiKey, api_secret: apiSecret });
     let statusResp;
@@ -84,6 +109,7 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         bankName: provider || "Azampesa",
       });
     } catch (e) {
+      await client.query("rollback").catch(() => undefined);
       const azErr = e as AzamPayError;
       await log(client, config.school_id, orderId, "sync", {
         error: azErr.message, code: azErr.code,
@@ -98,33 +124,51 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
     if (outcome === "paid") {
       if (amount === null) {
+        await client.query("rollback").catch(() => undefined);
         await log(client, config.school_id, orderId, "sync", { status: statusResp }, "no-amount");
         return { ok: false, status: 502, message: "Amount not confirmed by gateway" };
       }
-      const r = (await client.query<{ r: unknown }>(
-        "select public.sync_gateway_order($1,$2,'paid',$3,$4,$5,null,null) as r",
-        [config.school_id, orderId, reference, transId, amount],
-      )).rows[0]?.r;
-      await log(client, config.school_id, orderId, "sync", {
-        gateway: statusResp,
-      }, typeof r === "object" ? "settled" : "sync-failed");
-      return { ok: true, status: 200, message: "Settled" };
+      try {
+        const r = (await client.query<{ r: unknown }>(
+          "select public.sync_gateway_order($1,$2,'paid',$3,$4,$5,null,null) as r",
+          [config.school_id, orderId, reference, transId, amount],
+        )).rows[0]?.r;
+        await client.query("commit");
+        await log(client, config.school_id, orderId, "sync", {
+          gateway: statusResp,
+        }, typeof r === "object" ? "settled" : "sync-failed");
+        return { ok: true, status: 200, message: "Settled" };
+      } catch (e) {
+        await client.query("rollback").catch(() => undefined);
+        await log(client, config.school_id, orderId, "sync", { error: (e as Error).message }, "settle-error");
+        return { ok: false, status: 500, message: "Settlement failed" };
+      }
     }
 
     if (outcome === "failed") {
-      await client.query(
-        "select public.sync_gateway_order($1,$2,'failed',$3,$4,null,null,$5)",
-        [config.school_id, orderId, reference, transId, statusResp.data?.[0]?.message ?? null],
-      );
+      try {
+        await client.query(
+          "select public.sync_gateway_order($1,$2,'failed',$3,$4,null,null,$5)",
+          [config.school_id, orderId, reference, transId, statusResp.data?.[0]?.message ?? null],
+        );
+        await client.query("commit");
+      } catch {
+        await client.query("rollback").catch(() => undefined);
+      }
       await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, "failed");
       return { ok: true, status: 200, message: "Failed" };
     }
 
     // Still processing/unknown
-    await client.query(
-      "select public.sync_gateway_order($1,$2,'processing',$3,$4,null,null,null)",
-      [config.school_id, orderId, reference, transId],
-    );
+    try {
+      await client.query(
+        "select public.sync_gateway_order($1,$2,'processing',$3,$4,null,null,null)",
+        [config.school_id, orderId, reference, transId],
+      );
+      await client.query("commit");
+    } catch {
+      await client.query("rollback").catch(() => undefined);
+    }
     await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, outcome);
     return { ok: true, status: 200, message: outcome };
   } finally {
