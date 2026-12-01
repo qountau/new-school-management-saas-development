@@ -1,7 +1,9 @@
 import { EmptyState, Metric, PageHeader, Section } from "@/components/ui/Blocks";
 import { ProgressBar } from "@/components/ui/charts";
+import { PlatformPaymentCheckout } from "@/components/subscription/platform-payment-checkout";
 import { planOverview } from "@/dal/subscription";
 import { getT, requireSchool } from "@/lib/context";
+import { pool } from "@/db";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import type { Key } from "@/lib/i18n";
 
@@ -9,6 +11,19 @@ export default async function SubscriptionPage() {
   const ctx = await requireSchool();
   const t = await getT();
   const { plan, usage, sub } = await planOverview(ctx);
+
+  // Fetch outstanding platform subscription invoices for this school
+  const outstandingInvoices = (await pool.query<{
+    id: string; invoice_number: string; total_amount: string; currency: string;
+    period_start: string; period_end: string; plan_key: string; billing_cycle: string;
+  }>(
+    `select id, invoice_number, total_amount::text, currency,
+            period_start::text, period_end::text, plan_key, billing_cycle
+     from public.platform_subscription_invoices
+     where school_id = $1 and status = 'issued'
+     order by period_start asc`,
+    [ctx.schoolId],
+  )).rows;
 
   if (!plan) {
     return (
@@ -50,7 +65,33 @@ export default async function SubscriptionPage() {
           </dl>
         </Section>
       )}
+
+      {/* Platform subscription payment section */}
+      {(outstandingInvoices.length > 0 || sub) && (
+        <Section
+          title={outstandingInvoices.length > 0 ? "Subscription Payment" : "Subscription"}
+          description={outstandingInvoices.length > 0
+            ? "You have outstanding subscription invoices. Pay using mobile money below."
+            : "Your subscription is current. No payment needed."}
+          className="mt-6"
+        >
+          <div className="p-5">
+            <PlatformPaymentCheckout
+              invoices={outstandingInvoices.map((i) => ({
+                id: i.id,
+                invoice_number: i.invoice_number,
+                total_amount: i.total_amount,
+                currency: i.currency,
+                period_start: i.period_start,
+                period_end: i.period_end,
+                plan_key: i.plan_key,
+                billing_cycle: i.billing_cycle,
+              }))}
+              schoolId={ctx.schoolId}
+            />
+          </div>
+        </Section>
+      )}
     </>
   );
 }
-
