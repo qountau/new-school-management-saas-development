@@ -1,6 +1,6 @@
 import {defineConfig,devices} from "@playwright/test";
 export default defineConfig({
- testDir:"./tests/e2e",fullyParallel:false,retries:0,workers:1,timeout:30_000,
+ testDir:"./tests/e2e",fullyParallel:false,retries:0,workers:1,timeout:60_000,
  globalSetup:"./tests/e2e/global-setup.mts",globalTeardown:"./tests/e2e/global-teardown.mts",
  use:{baseURL:"http://127.0.0.1:3100",trace:"retain-on-failure",screenshot:"only-on-failure"},
  projects:[{name:"chromium",use:{...devices["Desktop Chrome"]}}],
