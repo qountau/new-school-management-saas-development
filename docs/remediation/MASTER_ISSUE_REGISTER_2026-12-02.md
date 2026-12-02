@@ -33,7 +33,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 27 | DEBUG-001 | P2 | Production debug context exposure | RESOLVED | RESOLVED |
 | 28 | DEBUG-002 | P2 | Staff-request application-layer authorization | RESOLVED | RESOLVED |
 | 29 | NAV-001 | P1 | Staff Requests navigation used obsolete `users.manage` | RESOLVED | RESOLVED |
-| 30 | STAFF-UI-001 | P1 | Rejection reason UI/action disagreed with SQL 3–300 contract | RESOLVED | RESOLVED |
+| 30 | STAFF-UI-001 | P1 | Rejection reason UI/action disagreed with SQL 3–300 contract | OPEN | RESOLVED |
 | 31 | SUB-UI-001 | P1 | Unauthorized members saw platform checkout controls | RESOLVED | RESOLVED |
 | 32 | DOC-003 | P1 | Post-PR #7 engineering reports and evidence were stale | RESOLVED | RESOLVED |
 

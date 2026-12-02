@@ -585,11 +585,11 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Implementation:** Required labelled form with min/max attributes, shared UUID/reason validation and trimming, safe errors, preserved input on validation failure and revalidation of request/member pages.
 - **Tests:** Application boundaries empty/whitespace/1/2/3/300/301; direct SQL boundaries same; focused DB 7/7; browser form attributes and successful review journey added.
 - **Expected assertions:** Only trimmed 3–300 reasons reach SQL; invalid UUID/reasons return safe structured state; no raw driver errors escape.
-- **Actual result:** Focused unit and DB passed at `7e8a5bc`; full unit 205/205 and DB 182/182 passed; hosted Chromium pending.
+- **Actual result:** Focused unit and DB passed at `7e8a5bc`; full unit 205/205 and DB 182/182 passed. Hosted runs through `46960589432` pass 7/8 journeys but the browser approval action leaves the request pending, so end-to-end review is not accepted.
 - **Regression/security review:** Authorization still occurs before validation; SQL keeps row locking, tenant permission and integrity enforcement.
 - **External verification:** None required.
 - **Owner action:** None after hosted CI passes.
-- **Status:** RESOLVED
+- **Status:** OPEN
 
 ## SUB-UI-001
 - **Priority:** P1
