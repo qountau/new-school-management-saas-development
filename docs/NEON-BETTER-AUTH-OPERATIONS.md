@@ -4,7 +4,9 @@
 
 Use Neon's pooled connection string as `DATABASE_URL` for the Next.js runtime. Use the direct connection string as `DATABASE_URL_UNPOOLED` only in migration/admin jobs. The migration command refuses the pooled-only configuration.
 
-Create separate secret values for Preview and Production. The runtime connection role must be able to operate Better Auth's isolated schema and assume only the narrowly granted application service roles. Business DAL queries explicitly enter the RLS application role with `SET LOCAL` inside a transaction. Never place an owner/direct URL in browser-visible variables.
+Create separate secret values for Preview and Production. `AUTH_DATABASE_URL` must connect as `AUTH_DB_ROLE` (default `better_auth_runtime`), not as the application or owner login. Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates this privilege role as `NOLOGIN`; an authorized Neon/operator procedure must configure that exact role as a login without exposing its password. Business DAL queries explicitly enter the RLS application role with `SET LOCAL` inside a transaction. Never place an owner/direct URL in browser-visible variables.
+
+Use `sslmode=verify-full` when supported by the Neon connection and trusted CA configuration; test it in Preview before changing Production. `sslmode=require` encrypts but does not provide the same hostname verification guarantee. Node.js 22.x is pinned in `package.json` and CI and must also be selected in Vercel.
 
 ## Initial migration
 
@@ -16,6 +18,21 @@ Create separate secret values for Preview and Production. The runtime connection
 6. Rehearse recovery for representative owner, staff, guardian and platform-admin accounts.
 
 Legacy hashes are not migrated. Users establish a Better Auth password through mailed recovery. UUIDs do not change.
+
+Before migration, record the intended Neon project, branch and database in the change ticket without copying credentials. After migration run `npm run auth:preflight` with the pooled app/auth URLs. An authorized SQL operator may additionally run these read-only checks through the auth connection:
+
+```sql
+select current_database(), current_user;
+select n.nspname, c.relname
+from pg_class c join pg_namespace n on n.oid=c.relnamespace
+where n.nspname='better_auth' and c.relname in ('user','session','account','verification','twoFactor','rateLimit')
+order by c.relname;
+select has_schema_privilege(current_user,'better_auth','USAGE');
+select relname, has_table_privilege(current_user,format('better_auth.%I',relname),'SELECT,INSERT,UPDATE,DELETE')
+from unnest(array['user','session','account','verification','twoFactor','rateLimit']) relname;
+```
+
+Expect six tables, schema usage, and all table checks true. `/api/health` must report both database checks `ok`; it intentionally suppresses SQL/provider details. If preflight fails, stop deployment: confirm URLs target the same Preview branch/database, restore from the verified backup if a migration damaged data, and correct role grants through a reviewed forward migration. Never delete migration history or auto-run migrations at startup.
 
 ## Mail
 
@@ -30,6 +47,12 @@ If all factors are lost, use an audited operator procedure: verify identity out 
 ## Secret rotation
 
 Rotate one environment at a time in Preview first. `BETTER_AUTH_SECRET` rotation invalidates or makes encrypted material unreadable unless versioned-secret migration is configured and rehearsed; do not rotate it casually. Rotate database, SMTP and R2 credentials at the providers, update Vercel/GitHub, redeploy, verify, then revoke old credentials. Record actor, time and evidence in the operational audit.
+
+## Vercel and public access
+
+In Vercel Project Settings → Deployment Protection, keep Preview deployments protected, but ensure the Production domain intended for customers does not require Vercel-team SSO. Review this setting manually; repository automation must not change it. Confirm the Production alias points to the approved commit and inspect the GitHub deployment/check record. An inaccessible Preview URL does not prove Production is down.
+
+`DATABASE_URL_UNPOOLED` is needed only by explicit operator/CI migration commands and must not be required by runtime routes. Configure SMTP, Beem, R2, AzamPay and cron variables by the names in `.env.example`; inherited/team variables may satisfy them, so verify scope and presence without displaying values.
 
 ## Incident response
 

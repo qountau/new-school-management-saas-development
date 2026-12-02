@@ -53,7 +53,8 @@ export const auth = betterAuth({
     },
   },
   emailVerification: {
-    sendOnSignUp: true,
+    // Registration explicitly invokes sendVerificationEmail so delivery failure is observable.
+    sendOnSignUp: false,
     sendOnSignIn: true,
     autoSignInAfterVerification: false,
     expiresIn: 60 * 60,

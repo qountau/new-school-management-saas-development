@@ -6,7 +6,9 @@ if(process.env.NODE_ENV==="production"){
   const app=process.env.DATABASE_URL?.trim();
   if(!app) throw new Error("DATABASE_URL is required");
   const appUser=new URL(app).username; const authUser=new URL(authUrl).username;
+  const expectedRole=process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime";
   if(!appUser||!authUser||appUser===authUser) throw new Error("AUTH_DATABASE_URL must use a dedicated database role in production");
+  if(authUser!==expectedRole) throw new Error("AUTH_DATABASE_URL username does not match AUTH_DB_ROLE");
 }
 const globalAuth=globalThis as typeof globalThis&{__shuledeskAuthPool?:Pool};
 export const authPool=globalAuth.__shuledeskAuthPool??new Pool({

@@ -1,62 +1,31 @@
-# Cloudflare R2 file storage: setup (about 15 minutes)
+# Cloudflare R2 private file storage
 
-Student documents (birth certificates, admission forms, photos) are stored in a **private** Cloudflare R2 bucket.
-Browsers upload straight to R2 with a one-time signed link, and open files through the app, which first checks the
-user belongs to the school that owns the file. The bucket is never public.
+ShuleDesk stores documents only in a private Cloudflare R2 bucket. Browsers use short-lived constrained upload/download signatures after tenant authorization; no object URL is public.
 
-Check Cloudflare's current pricing and free allowance on their site before you commit; R2 has historically charged
-no fee for data leaving the bucket.
+## Configuration
 
-## 1. Create the bucket
-Cloudflare dashboard → **R2 Object Storage** → **Create bucket**. Name: `shuledesk-files` (any name; use it as
-`R2_BUCKET`). Keep it **private**: do not enable "Public access" or the `r2.dev` URL. Pick the location closest to
-your users (or leave automatic).
+1. Create a private bucket. Do not enable `r2.dev` or public access.
+2. Create a bucket-scoped Object Read & Write token.
+3. Set server-only `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`.
+4. Allow `PUT` from the exact application origins with headers `content-type` and `x-amz-checksum-sha256`. Do not use wildcard Production origins.
+5. Run `npm run r2:selftest` only against an approved non-Production bucket, then test an authorized upload/download in Preview.
 
-## 2. Create an API token (the app's credentials)
-R2 → **Manage R2 API Tokens** → **Create API token** → permission **Object Read & Write** → limit it to the
-`shuledesk-files` bucket only. Copy the **Access Key ID** and **Secret Access Key** (shown once). Your **Account ID** is on
-the R2 overview page.
+## Upload and quota lifecycle
 
-## 3. Allow browser uploads (CORS)
-Bucket → **Settings** → **CORS Policy** → add (replace the origin with your real app address; add your preview domain
-too if you test on one):
-```json
-[
-  {
-    "AllowedOrigins": ["https://app.yourdomain.com"],
-    "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
-```
-Downloads do not need CORS because the browser is redirected to the file.
+Before signing an upload, PostgreSQL atomically reserves the declared byte count for the school. Concurrent requests therefore cannot bypass quota. The reservation binds school, actor, object key, MIME type, size and SHA-256 and expires if unused. Confirmation verifies R2 metadata/checksum where available and atomically creates the file record; retries are idempotent. A rejected or expired upload releases its reservation. Objects remain under `uploads/<school-id>/`.
 
-## 4. Set the environment variables (Vercel → Settings → Environment Variables)
-`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Redeploy. Until all four are set, the Files page
-shows "File storage is not set up yet" and uploads are off.
+## Deletion lifecycle
 
-## 5. Prove it works
-```bash
-R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... R2_SECRET_ACCESS_KEY=... R2_BUCKET=shuledesk-files \
-APP_URL=https://app.yourdomain.com npm run r2:selftest
-```
-It uploads and deletes a tiny test image and checks: approved upload works, the bucket is private, a tampered upload
-(different type, different bytes, longer file) is refused, and CORS allows your app. Every line must say PASS.
-Then upload a real file in the app and open it from the Files page.
+Deletion immediately changes metadata from `active` to `pending`, so the document disappears from lists/downloads. Metadata is retained for audit/retry. Successful R2 removal marks it `deleted`; failures become `failed` and a bounded worker retries them. The app never treats a failed object deletion as a successful metadata purge.
 
-## How it protects files
-- The server decides the allowed type (PDF/JPG/PNG), size (10 MB) and SHA-256 **before** the browser may upload; R2
-  refuses anything different. After the upload the server re-checks the object and only then records it.
-- File names are cleaned and every object lives under `uploads/<school id>/`, which the database also enforces.
-- A download needs a signed-in user of that school with the "view documents" permission; the link works for 60 seconds.
-- Deleting a file deletes the record and the object.
+## Cleanup cron
 
-## Good to know
-- Files uploaded before this change were written to the server's temporary disk and are gone on serverless hosting;
-  there is nothing to migrate on a fresh start.
-- Not yet included: virus scanning, image resizing/thumbnails, and per-school storage quotas tied to the plan.
-- Optional housekeeping: if an upload is interrupted after the file reached R2 but before it was recorded, an unused
-  object stays behind. A lifecycle rule on the `uploads/` prefix is not suitable (it would also delete real files), so
-  if this ever matters, ask for a small cleanup job that removes objects with no database record.
+`/api/cron/r2-cleanup` is authenticated with `CRON_SECRET`, lease-guarded and bounded to one R2 page (maximum 500 objects) plus 20 deletion retries per normal run. It deletes only old, unreferenced objects under `uploads/` after the configured grace period and persists a continuation cursor.
+
+`?dry_run=true` is strictly read-only: it does not acquire/release a lease, write an audit run, claim/finalize deletion jobs, delete objects, or advance a cursor. It reports orphan and retryable-job counts from read-only queries. Regression coverage is in `tests/unit/storage-cleanup-runner.test.mjs`.
+
+Never use a broad bucket lifecycle rule for `uploads/`; it could delete referenced documents. Never test destructive cleanup against Production.
+
+## Current limitations
+
+Virus scanning and image transformations are not included. Live CORS, checksum support and multi-page cleanup must be verified against the selected non-Production R2 bucket before release.

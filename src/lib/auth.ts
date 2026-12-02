@@ -3,23 +3,33 @@ import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
 import { authPool } from "@/db/auth";
+import { classifyAuthFailure } from "@/lib/auth-errors";
 
 export type DeliveryResult={accepted:boolean;delivery:"sent"|"failed";detail?:"configuration"|"transport"|"database"};
 export type OwnerActivationResult={userId:string;account:"created"|"legacy"|"existing";credential:"active"|"activation_pending";delivery:"not_needed"|"sent"|"failed"};
+export type RegistrationResult={status:"created";userId:string}|{status:"accepted_existing"}|{status:"delivery_failed"}|{status:"unavailable"};
 const normalized=(email:string)=>email.trim().toLowerCase();
 const errorKind=(error:unknown):DeliveryResult["detail"]=>{
-  const message=error instanceof Error?error.message:"";
-  return /SMTP_|MAIL_FROM|unavailable|configured/i.test(message)?"configuration":/database|relation|connect|timeout/i.test(message)?"database":"transport";
+  const category=classifyAuthFailure(error);return category==="mail_configuration"||category==="configuration"?"configuration":category==="database_schema"?"database":"transport";
 };
 
-/** Better Auth is the only production authentication protocol. */
-export async function registerUser(input:{email:string;password:string;fullName:string}):Promise<string|null>{
+/** Better Auth is the only production authentication protocol. Duplicate outcomes remain non-enumerating. */
+export async function registerUser(input:{email:string;password:string;fullName:string}):Promise<RegistrationResult>{
+  const email=normalized(input.email);const requestHeaders=await headers();let outcome:RegistrationResult;
   try{
-    const result=await auth.api.signUpEmail({body:{email:normalized(input.email),password:input.password,name:input.fullName.trim(),callbackURL:"/login?verified=1"},headers:await headers()});
-    return result.user.id;
+    const result=await auth.api.signUpEmail({body:{email,password:input.password,name:input.fullName.trim(),callbackURL:"/login?verified=1"},headers:requestHeaders});
+    outcome={status:"created",userId:result.user.id};
   }catch(error){
-    console.error("[auth] registration rejected",error instanceof Error?error.name:"auth-error");
-    return null;
+    const category=classifyAuthFailure(error);console.error("[auth] registration failed",{category});
+    if(category!=="duplicate")return{status:"unavailable"};
+    outcome={status:"accepted_existing"};
+  }
+  try{
+    // Better Auth keeps unknown/already-verified addresses non-enumerating and applies a timing floor.
+    await auth.api.sendVerificationEmail({body:{email,callbackURL:"/login?verified=1"},headers:requestHeaders});return outcome;
+  }catch(error){
+    const category=classifyAuthFailure(error);console.error("[auth] registration verification delivery failed",{category});
+    return category==="mail_configuration"||category==="mail_transport"?{status:"delivery_failed"}:{status:"unavailable"};
   }
 }
 export async function verifyLogin(email:string,password:string):Promise<string|null>{
@@ -44,7 +54,7 @@ export async function requestPasswordReset(email:string):Promise<DeliveryResult>
   try{
     await auth.api.requestPasswordReset({body:{email:normalized(email),redirectTo:"/reset"},headers:await headers()});
     return{accepted:true,delivery:"sent"};
-  }catch(error){return{accepted:false,delivery:"failed",detail:errorKind(error)};}
+  }catch(error){const detail=errorKind(error);console.error("[auth] password-reset delivery failed",{category:detail});return{accepted:false,delivery:"failed",detail};}
 }
 export async function resetPassword(token:string,newPassword:string):Promise<boolean>{
   try{await auth.api.resetPassword({body:{token:token.trim(),newPassword}});return true;}catch{return false;}
@@ -78,4 +88,3 @@ export async function requestOwnerActivation(email:string):Promise<DeliveryResul
   if(!exists)return{accepted:true,delivery:"sent"}; // non-enumerating result
   return requestPasswordReset(email);
 }
-export async function isRateLimited(_email:string):Promise<boolean>{return false;}

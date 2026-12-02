@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen, Bell, CalendarCheck, ChevronDown, ChevronsLeft, ChevronsRight, CreditCard, ClipboardList, FileText, Files, FolderOpen, GraduationCap, Landmark,
@@ -169,6 +169,7 @@ function Breadcrumbs() {
 export function AppShell(props: Props) {
   const t = useT();
   const path = usePathname();
+  const router = useRouter();
   const isActive = useActive();
   const [collapsed, setCollapsed] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -203,7 +204,8 @@ export function AppShell(props: Props) {
     } else {
       document.cookie = "view_mode=parent; path=/; max-age=31536000";
     }
-    window.location.href = "/dashboard"; // Redirect to dashboard to apply the new view
+    router.push("/dashboard");
+    router.refresh();
   };
 
   const flat = props.nav.flatMap((g) => g.items);
