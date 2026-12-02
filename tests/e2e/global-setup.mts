@@ -1,7 +1,7 @@
 import pg from "pg";
 import {hashPassword} from "@better-auth/utils/password";
 import {createHash,randomUUID} from "node:crypto";
-import {E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_SCHOOL} from "./fixture";
+import {E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_SCHOOL} from "./fixture";
 export default async function setup(){
  const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
  try{
