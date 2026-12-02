@@ -17,6 +17,7 @@ import {
   AzamPayError,
 } from "@/lib/payments/azampay/client";
 import { verifyAndSettleOrder } from "@/lib/payments/webhook";
+import { toSafeWholeAmount } from "@/lib/fees/money";
 
 const paymentsGate = (ctx: { schoolId: string }) =>
   onlinePaymentsEnabled() && onlinePaymentsPilotAllows(ctx.schoolId);
@@ -31,8 +32,9 @@ const disabled = (): ActionState => ({ ok: false, messageKey: "err.paymentsDisab
  * pipeline (order → checkout → settlement) must handle it consistently.
  * Until then, rejecting fractional amounts is the safest policy.
  */
-const amountSchema = z.coerce.number({ message: "v.amount" }).positive({ message: "v.amount" })
-  .refine((v) => Number.isInteger(v), { message: "v.amount" });
+const amountSchema = z.string({ message: "v.amount" }).trim()
+  .regex(/^[1-9]\d{0,11}$/, { message: "v.amount" })
+  .transform((value) => toSafeWholeAmount(value));
 
 const createSchema = z.object({
   student_id: uuid,
@@ -96,18 +98,25 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     );
     if (!order) return failed("err.generic");
 
-    // Initiate AzamPay MNO checkout.
-    // Amount is integer TZS (validated above), so Math.round is a no-op but
-    // kept as a safety net. The stored amount and sent amount are identical.
+    // Initiate AzamPay MNO checkout. Convert the database NUMERIC string with
+    // exact minor-unit parsing; rounding a financial value is forbidden.
     try {
       const res = await mnoCheckout(toAzamPayConfig(secrets), {
         accountNumber: toAzamPayPhone(buyerPhone),
-        amount: Math.round(parseFloat(order.amount)),
+        amount: toSafeWholeAmount(order.amount),
         currency: order.currency.trim(),
         provider,
         externalId: order.order_id,
         additionalProperties: { school_id: ctx.schoolId },
       });
+
+      if (!res.success) {
+        await withUser(ctx.userId, (db) => db.query(
+          "select public.record_gateway_checkout_rejection($1,$2,$3)",
+          [ctx.schoolId, order.order_id, res.message ?? "provider-rejected"],
+        ));
+        return { ok: false, messageKey: "err.gateway", ts: Date.now() };
+      }
 
       // Store the MNO provider name in gateway_reference (used as bankName for status lookups)
       // and the AzamPay transactionId in gateway_transid (used as pgReferenceId for status lookups).
@@ -161,7 +170,7 @@ export async function sendUssdPromptAction(_p: ActionState, fd: FormData): Promi
       // Re-send with the same externalId — AzamPay de-duplicates
       await mnoCheckout(toAzamPayConfig(secrets), {
         accountNumber: toAzamPayPhone(phone),
-        amount: Math.round(parseFloat(order.amount)),
+        amount: toSafeWholeAmount(order.amount),
         currency: order.currency.trim(),
         provider,
         externalId: order.order_id, // same externalId = no duplicate charge

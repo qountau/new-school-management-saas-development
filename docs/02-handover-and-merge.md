@@ -1,5 +1,7 @@
 # 02 — Handover and merging with the other project
 
+> **2026-12-02 update:** Supabase SSR authentication is now implemented in `src/lib/auth.ts`, `src/proxy.ts`, and `/auth/callback`. Production refuses `AUTH_PROVIDER=local`. Older instructions below that say to replace or remove `src/lib/auth.ts` are superseded; live provider configuration and authorized Preview verification remain owner actions.
+
 ## Important: what this repository is
 
 The other AI's work was **not present** in this workspace. I started from an empty Next.js + Drizzle template, so nothing here was built "on top of" it. This repository is therefore an **independent, verified implementation of the same specification**, built so its parts can be compared with and moved into the other project.

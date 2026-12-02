@@ -1,20 +1,39 @@
-# Platform payment reconciliation (P1-5)
+# Platform payment reconciliation
 
-MNO checkout has **no callback**, so settlement is completed by a server worker, never by the browser.
+AzamPay MNO checkout is treated as **polling-only**: settlement is completed by a server worker after independent provider verification, never by a browser redirect or an unverified callback.
+
+## Effective schedule
+
+The observed Vercel team is on the Hobby plan, where this repository keeps only a **daily** safety invocation in `vercel.json` (`0 1 * * *`). Daily execution is not frequent enough for payment reconciliation and is not represented as such.
+
+The supported high-frequency scheduler is `.github/workflows/reconcile-payments.yml`:
+
+- GitHub Actions schedule: every 5 minutes (`*/5 * * * *`), plus manual dispatch.
+- Endpoint: `GET /api/cron/platform-sync`.
+- Authentication: `Authorization: Bearer <CRON_SECRET>`.
+- Required GitHub Actions secrets: `RECONCILIATION_APP_URL` (HTTPS Preview/production URL selected by the owner) and `CRON_SECRET` (same value configured on that deployment).
+- Concurrency group prevents overlapping workflow jobs; the database also uses leases and `FOR UPDATE SKIP LOCKED`.
+- The workflow fails on HTTP errors or a nonzero worker `errors` count.
+
+GitHub scheduled workflows run only from the default branch and can be delayed by the platform. The owner must configure the two secrets, enable scheduled Actions, and monitor run history before enabling platform payments. If an infrastructure scheduler with a stronger SLA is adopted later, it can call the same authenticated/idempotent endpoint every 1–2 minutes.
+
+## Worker behavior
 
 | Property | Implementation |
 |---|---|
-| Worker | `GET /api/cron/platform-sync` (bearer `CRON_SECRET`), every 2 minutes (`vercel.json`, Vercel Pro) or every 5 minutes via `.github/workflows/reconcile-payments.yml` (Hobby). |
-| Bounded frequency | Each order has `next_check_at`; schedule 30s ×3 → 1m ×3 → 2m ×4 → 5m ×5 → 15m (`platform_next_check_delay`). |
-| Retry policy | Provider errors reschedule with the same backoff; an outage never expires an order before *window + 2h*. |
-| Rate limiting | ≤ `RECONCILE_MAX_ORDERS` (40) provider calls per run, ≥ 250 ms apart, 45 s budget; browser polls are gated to one provider call / 8 s / order. |
-| Fair processing | `claim_platform_orders_for_reconciliation`: `FOR UPDATE SKIP LOCKED`, round-robin per school (`RECONCILE_PER_SCHOOL`=3), oldest due first. |
-| Crash safety | 90-second lease; an interrupted run's orders become due again. |
-| Window | Orders live 30 min. They close only after the **provider** says "not paid"; checks continue 24 h so a late success lands in `unmatched_payments` (see `docs/finance/LATE_PAYMENT_POLICY.md`). |
-| Visibility | `platform_pending_payments` view, status API fields `reconciling / next_check_at / check_attempts`, and the checkout panel (survives reloads). |
+| Bounded frequency | Each order has `next_check_at`; backoff is 30 s → 1 m → 2 m → 5 m → 15 m (`platform_next_check_delay`). A five-minute external schedule is the current lower bound in practice. |
+| Retry policy | Provider errors reschedule with backoff; an outage does not expire an order before *window + 2 h*. |
+| Rate limiting | At most `RECONCILE_MAX_ORDERS` (default 40) provider calls per run, at least 250 ms apart, with a 45 s budget. |
+| Fair processing | `claim_platform_orders_for_reconciliation`: `FOR UPDATE SKIP LOCKED`, per-school cap (`RECONCILE_PER_SCHOOL`, default 3), oldest due first. |
+| Crash safety | 90-second database lease; interrupted work becomes claimable again. |
+| Payment window | Orders live 30 minutes. They close only after the provider reports unpaid; tail checks continue for 24 hours so a late success enters `unmatched_payments`. |
+| Visibility | `platform_pending_payments`, status API reconciliation fields, checkout UI, database events, and GitHub Actions run history. |
 
 ## Runbook
-* Pending too long: `select * from platform_pending_payments order by initiated_at;` check `last_check_error`.
-* Provider outage: nothing to do – orders retry; after recovery run the worker once manually: `curl -H "Authorization: Bearer $CRON_SECRET" $APP/api/cron/platform-sync`.
-* Review queue: `select * from unmatched_payments where status='pending_review';` then resolve per the policy document.
-* Keep `platform_payments_enabled = off` until the sandbox AzamPay end-to-end test (including a **currency field in the status response**) has passed.
+
+1. Keep `platform_payments_enabled=off` until AzamPay sandbox verification, currency reporting, and the scheduled worker are proven.
+2. Review pending work: `select * from platform_pending_payments order by initiated_at;`.
+3. Inspect `last_check_error` without copying provider payloads into tickets or chat.
+4. After a provider outage, manually dispatch **Reconcile platform payments** or call the endpoint once with the bearer secret.
+5. Review `unmatched_payments where status='pending_review'` under the documented late-payment policy.
+6. Alert on failed or missing scheduled runs; the daily Vercel invocation is only a fallback, not the operational SLA.

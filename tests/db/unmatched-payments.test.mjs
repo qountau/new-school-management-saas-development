@@ -11,7 +11,7 @@ const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const id = () => randomUUID();
 const tag = id().slice(0, 8);
 const U = {};
-let schoolA, invoiceA, unmatchedPaymentId, validPaymentId;
+let schoolA, studentA, yearA, invoiceA, unmatchedPaymentId, validPaymentId;
 
 async function as(user, text, params = []) {
   await c.query("savepoint t");
@@ -39,6 +39,23 @@ const newUser = async (n) => {
   return uid;
 };
 
+let paymentSeq = 0;
+async function createAllocatedPayment(invoiceId, amount, currency = "TZS") {
+  paymentSeq += 1;
+  const paymentId = (await root(
+    `insert into public.payments
+       (school_id, student_id, amount, currency, method, status, reference, idempotency_key, recorded_by)
+     values ($1, $2, $3, $4, 'mobile_money', 'confirmed', $5, $6, $7)
+     returning id`,
+    [schoolA, studentA, amount, currency, `TX-${tag}-${paymentSeq}`, `unmatched-${tag}-${paymentSeq}`, U.finance]
+  )).rows[0].id;
+  await root(
+    "insert into public.payment_allocations (school_id, payment_id, invoice_id, amount) values ($1, $2, $3, $4)",
+    [schoolA, paymentId, invoiceId, amount]
+  );
+  return paymentId;
+}
+
 before(async () => {
   await c.connect();
   await c.query("begin");
@@ -51,8 +68,7 @@ before(async () => {
 
   // Register a school
   await root("update public.system_settings set value = 'on' where key = 'self_service_school_registration'");
-  const reg = (await as(U.owner, "select public.register_school($1,$2,'primary')", [`Test School ${tag}`, `test-${tag}`])).rows[0].register_school;
-  schoolA = reg.school_id;
+  schoolA = (await as(U.owner, "select public.register_school($1,$2,'primary')", [`Test School ${tag}`, `test-${tag}`])).rows[0].register_school;
 
   // Grant finance permission
   await root(
@@ -60,14 +76,24 @@ before(async () => {
     [schoolA, U.finance]
   );
   await root(
-    "insert into public.membership_roles (membership_id, role_id, school_id) select m.id, r.id, $1 from public.school_memberships m cross join public.roles r where m.school_id = $1 and m.user_id = $2 and r.name = 'finance'",
+    "insert into public.membership_roles (membership_id, role_id, school_id) select m.id, r.id, $1 from public.school_memberships m cross join public.roles r where m.school_id = $1 and m.user_id = $2 and r.school_id = $1 and r.key = 'accountant'",
     [schoolA, U.finance]
   );
 
+  studentA = (await as(U.owner,
+    "insert into public.students (school_id, first_name, last_name, gender, date_of_birth) values ($1, 'Test', 'Student', 'female', '2018-05-05') returning id",
+    [schoolA]
+  )).rows[0].id;
+
+  yearA = (await as(U.owner,
+    "insert into public.academic_years (school_id, name, starts_on, ends_on, is_current) values ($1, '2026', '2026-01-01', '2026-12-31', true) returning id",
+    [schoolA]
+  )).rows[0].id;
+
   // Create an invoice
   invoiceA = (await root(
-    "insert into public.invoices (school_id, student_id, invoice_number, total_amount, currency, status, due_on) values ($1, $2, $3, 50000, 'TZS', 'issued', now() + interval '30 days') returning id",
-    [schoolA, id(), `INV-${tag}-001`]
+    "insert into public.invoices (school_id, student_id, academic_year_id, invoice_number, total_amount, currency, status, due_on) values ($1, $2, $3, $4, 50000, 'TZS', 'issued', now() + interval '30 days') returning id",
+    [schoolA, studentA, yearA, `INV-${tag}-001`]
   )).rows[0].id;
 
   // Create an unmatched payment
@@ -77,10 +103,7 @@ before(async () => {
   )).rows[0].id;
 
   // Create a valid payment for the invoice
-  validPaymentId = (await root(
-    "insert into public.payments (school_id, invoice_id, amount, currency, method, status, recorded_by) values ($1, $2, 50000, 'TZS', 'mobile_money', 'confirmed', $3) returning id",
-    [schoolA, invoiceA, U.finance]
-  )).rows[0].id;
+  validPaymentId = await createAllocatedPayment(invoiceA, 50000);
 });
 
 after(async () => {
@@ -92,14 +115,11 @@ describe("Unmatched Payment Resolution Validation", () => {
   test("Rejects payment from different invoice", async () => {
     // Create payment for different invoice
     const otherInvoice = (await root(
-      "insert into public.invoices (school_id, student_id, invoice_number, total_amount, currency, status, due_on) values ($1, $2, $3, 30000, 'TZS', 'issued', now() + interval '30 days') returning id",
-      [schoolA, id(), `INV-${tag}-002`]
+      "insert into public.invoices (school_id, student_id, academic_year_id, invoice_number, total_amount, currency, status, due_on) values ($1, $2, $3, $4, 50000, 'TZS', 'issued', now() + interval '30 days') returning id",
+      [schoolA, studentA, yearA, `INV-${tag}-002`]
     )).rows[0].id;
 
-    const wrongPayment = (await root(
-      "insert into public.payments (school_id, invoice_id, amount, currency, method, status, recorded_by) values ($1, $2, 50000, 'TZS', 'mobile_money', 'confirmed', $3) returning id",
-      [schoolA, otherInvoice, U.finance]
-    )).rows[0].id;
+    const wrongPayment = await createAllocatedPayment(otherInvoice, 50000);
 
     await denied(
       as(U.finance,
@@ -111,10 +131,7 @@ describe("Unmatched Payment Resolution Validation", () => {
   });
 
   test("Rejects payment with wrong amount", async () => {
-    const wrongAmountPayment = (await root(
-      "insert into public.payments (school_id, invoice_id, amount, currency, method, status, recorded_by) values ($1, $2, 40000, 'TZS', 'mobile_money', 'confirmed', $3) returning id",
-      [schoolA, invoiceA, U.finance]
-    )).rows[0].id;
+    const wrongAmountPayment = await createAllocatedPayment(invoiceA, 40000);
 
     await denied(
       as(U.finance,
@@ -126,10 +143,7 @@ describe("Unmatched Payment Resolution Validation", () => {
   });
 
   test("Rejects payment with wrong currency", async () => {
-    const wrongCurrencyPayment = (await root(
-      "insert into public.payments (school_id, invoice_id, amount, currency, method, status, recorded_by) values ($1, $2, 50000, 'USD', 'mobile_money', 'confirmed', $3) returning id",
-      [schoolA, invoiceA, U.finance]
-    )).rows[0].id;
+    const wrongCurrencyPayment = await createAllocatedPayment(invoiceA, 50000, "USD");
 
     await denied(
       as(U.finance,
@@ -170,10 +184,7 @@ describe("Unmatched Payment Resolution Validation", () => {
       [schoolA, `pay260101-${tag}-3`, invoiceA]
     )).rows[0].id;
 
-    const validPayment2 = (await root(
-      "insert into public.payments (school_id, invoice_id, amount, currency, method, status, recorded_by) values ($1, $2, 50000, 'TZS', 'mobile_money', 'confirmed', $3) returning id",
-      [schoolA, invoiceA, U.finance]
-    )).rows[0].id;
+    const validPayment2 = await createAllocatedPayment(invoiceA, 50000);
 
     const result = (await as(U.finance,
       "select public.resolve_unmatched_payment($1, 'applied', 'Valid resolution note', $2)",
@@ -195,7 +206,7 @@ describe("Unmatched Payment Resolution Validation", () => {
   test("Requires minimum note length", async () => {
     await denied(
       as(U.finance,
-        "select public.resolve_unmatched_payment($1, 'dismissed', 'Short', null)",
+        "select public.resolve_unmatched_payment($1, 'dismissed', 'No', null)",
         [unmatchedPaymentId]
       ),
       /at least 5 characters/i

@@ -24,21 +24,28 @@ do $$ begin
   end if;
 end $$;
 
--- Grant to postgres (production DB connection user)
-grant settlement_service to postgres;
+-- Grant only to the migration/connection role (portable to hosted Supabase).
+do $$ begin
+  execute format('grant settlement_service to %I', current_user);
+exception when duplicate_object then null;
+end $$;
 
 -- ============================================================================
 -- PHASE 2: Settlement Verifications Schema
 -- ============================================================================
 
--- Add missing columns with standardized types
-alter table public.settlement_verifications 
+-- Verification rows are ephemeral (10-minute lifetime), not financial history.
+-- Clear them before converging installations where the former 000012 migration
+-- created verified_currency as text or left NULL rows behind.
+delete from public.settlement_verifications;
+
+alter table public.settlement_verifications
   add column if not exists consumed_at timestamptz,
   add column if not exists verified_currency char(3),
   add column if not exists issued_by name not null default current_user;
 
--- Ensure verified_currency is NOT NULL
-alter table public.settlement_verifications 
+alter table public.settlement_verifications
+  alter column verified_currency type char(3) using upper(btrim(verified_currency))::char(3),
   alter column verified_currency set not null;
 
 -- Add constraints
@@ -256,6 +263,10 @@ grant execute on function public.issue_settlement_token(uuid, text, numeric, tex
 
 -- ============================================================================
 -- PHASE 7: Shared Platform Payment Application Helper
+--
+-- Identical to the 000014 definition (which this file previously regressed):
+-- the paid invoice's billing_cycle is persisted on the subscription so the
+-- next renewal is billed on the cycle the school actually paid for.
 -- ============================================================================
 
 create or replace function public._platform_apply_payment(
@@ -268,7 +279,7 @@ declare
 begin
   select * into v_inv from public.platform_subscription_invoices
     where id = p_invoice and school_id = p_school for update;
-    
+
   if not found or v_inv.status <> 'issued' then
     raise exception 'Platform invoice is not open' using errcode = 'P0001';
   end if;
@@ -288,17 +299,18 @@ begin
           'PRCT-' || lpad(nextval('public.platform_receipt_seq'::regclass)::text, 6, '0'),
           p_amount, p_currency, now(), p_actor);
 
-  update public.platform_subscription_invoices 
-    set status = 'paid', paid_at = now() 
+  update public.platform_subscription_invoices
+    set status = 'paid', paid_at = now()
     where id = p_invoice;
 
-  -- Next period starts the day AFTER the paid period ends
+  -- Next period starts the day AFTER the paid period ends; keep the paid cycle.
   update public.school_subscriptions
      set status = 'active',
          renews_on = v_inv.period_end + 1,
+         billing_cycle = v_inv.billing_cycle,
          changed_at = now(), changed_by = p_actor
    where school_id = p_school;
-   
+
   return v_payment;
 end $$;
 
@@ -508,8 +520,16 @@ begin
         raise exception 'Payment not found or not confirmed' using errcode = 'P0002';
       end if;
       
-      -- Validate payment belongs to the correct invoice
-      if v_payment.invoice_id is distinct from v_u.invoice_id then
+      -- Payments and invoices are related through payment_allocations (payments
+      -- deliberately have no invoice_id because one payment can cover several
+      -- invoices). First establish invoice ownership; amount/currency diagnostics
+      -- below remain precise rather than being masked as an ownership error.
+      if not exists (
+        select 1 from public.payment_allocations a
+         where a.school_id = v_u.school_id
+           and a.payment_id = p_payment_id
+           and a.invoice_id = v_u.invoice_id
+      ) then
         raise exception 'Payment does not belong to this invoice' using errcode = '22023';
       end if;
       
@@ -521,6 +541,13 @@ begin
       -- Validate currency matches
       if v_payment.currency <> v_u.currency then
         raise exception 'Payment currency does not match unmatched payment currency' using errcode = '22023';
+      end if;
+
+      if (select coalesce(sum(a.amount), 0) from public.payment_allocations a
+           where a.school_id = v_u.school_id
+             and a.payment_id = p_payment_id
+             and a.invoice_id = v_u.invoice_id) <> v_u.amount then
+        raise exception 'Payment allocation does not match unmatched payment amount' using errcode = '22023';
       end if;
       
       -- Prevent double-resolution: ensure payment not already used
@@ -667,211 +694,203 @@ revoke all on function public.cancel_gateway_order(uuid, text, text) from public
 grant execute on function public.cancel_gateway_order(uuid, text, text) to authenticated;
 
 -- ============================================================================
--- PHASE 14: Create Platform Checkout (Enhanced with Provider Validation)
+-- PHASE 14: Create Platform Checkout
+--
+-- Identical to the 000014 definition (which this file previously regressed):
+-- a new order is seeded into the server-side reconciliation queue
+-- (window_ends_at + next_check_at) so a payment is never lost if the browser
+-- closes.  A school may START a checkout for its own invoice; it can never
+-- mark it paid (see PHASE 15).
 -- ============================================================================
 
 -- Drop existing version to change signature
 drop function if exists public.create_platform_checkout(uuid, uuid, text);
 
 create or replace function public.create_platform_checkout(
-  p_school uuid, 
-  p_invoice uuid, 
+  p_school uuid,
+  p_invoice uuid,
   p_mno_provider text
 ) returns table (order_id text, public_token text, reused boolean)
 language plpgsql security definer set search_path = '' as $$
 declare
-  v_inv record; 
-  v_new_order text; 
-  v_new_token text; 
-  v_id uuid; 
-  v_existing record; 
-  v_lock_key bigint; 
+  v_inv record;
+  v_new_order text;
+  v_new_token text;
+  v_existing record;
   v_enabled text;
 begin
   -- Check kill switch
   select value into v_enabled from public.system_settings where key = 'platform_payments_enabled';
-  if v_enabled <> 'on' then 
-    raise exception 'Platform payments are disabled' using errcode = '55000'; 
+  if v_enabled is distinct from 'on' then
+    raise exception 'Platform payments are disabled' using errcode = '55000';
   end if;
 
   -- Authorization check
-  if not public.is_platform_admin() 
+  if not public.is_platform_admin()
      and not (public.is_school_member(p_school) and public.has_permission(p_school, 'settings.manage')) then
     raise exception 'Permission denied' using errcode = '42501';
   end if;
 
   -- Validate provider
-  if p_mno_provider not in ('Airtel', 'Tigo', 'Halopesa', 'Azampesa', 'Mpesa') then
+  if p_mno_provider is null or p_mno_provider not in ('Airtel', 'Tigo', 'Halopesa', 'Azampesa', 'Mpesa') then
     raise exception 'Invalid MNO provider' using errcode = '22023';
   end if;
 
   -- Validate invoice
-  select * into v_inv from public.platform_subscription_invoices 
+  select * into v_inv from public.platform_subscription_invoices
     where id = p_invoice and school_id = p_school and status = 'issued' and total_amount > 0;
-  if not found then 
-    raise exception 'Invoice not found' using errcode = 'P0002'; 
+  if not found then
+    raise exception 'Invoice not found' using errcode = 'P0002';
   end if;
 
   -- Advisory lock per invoice (concurrency safety)
-  v_lock_key := ('x' || substr(replace(p_invoice::text, '-', ''), 1, 15))::bit(60)::bigint;
-  perform pg_advisory_xact_lock(v_lock_key);
+  perform pg_advisory_xact_lock(hashtextextended('platform-checkout:' || p_invoice::text, 0));
 
   -- Idempotency: check for existing pending/processing order
-  select pco.id, pco.order_id, pco.public_token into v_existing
+  select pco.order_id, pco.public_token into v_existing
     from public.platform_checkout_orders pco
-    where pco.invoice_id = p_invoice 
+    where pco.invoice_id = p_invoice
       and pco.status in ('pending', 'processing')
-    order by pco.initiated_at desc 
+    order by pco.initiated_at desc
     limit 1;
 
   if found then
-    order_id := v_existing.order_id; 
-    public_token := v_existing.public_token; 
-    reused := true; 
-    return next; 
+    order_id := v_existing.order_id;
+    public_token := v_existing.public_token;
+    reused := true;
+    return next;
     return;
   end if;
 
-  -- Create new order
+  -- Create new order and seed the reconciliation queue
   v_new_order := 'sub' || to_char(now(), 'YYMMDD') || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8);
   v_new_token := replace(gen_random_uuid()::text, '-', '');
 
   insert into public.platform_checkout_orders
-    (school_id, invoice_id, order_id, public_token, amount, currency, mno_provider, initiated_by)
-  values (p_school, p_invoice, v_new_order, v_new_token, v_inv.total_amount, v_inv.currency, p_mno_provider, auth.uid())
-  returning id into v_id;
+    (school_id, invoice_id, order_id, public_token, amount, currency, mno_provider, initiated_by,
+     window_ends_at, next_check_at)
+  values (p_school, p_invoice, v_new_order, v_new_token, v_inv.total_amount, v_inv.currency, p_mno_provider,
+          auth.uid(), now() + interval '30 minutes', now() + interval '45 seconds');
 
-  order_id := v_new_order; 
-  public_token := v_new_token; 
-  reused := false; 
+  order_id := v_new_order;
+  public_token := v_new_token;
+  reused := false;
   return next;
 end $$;
 
+revoke all on function public.create_platform_checkout(uuid, uuid, text) from public, anon;
 grant execute on function public.create_platform_checkout(uuid, uuid, text) to authenticated;
 
 -- ============================================================================
--- PHASE 15: Record Platform Payment (Enhanced Idempotency)
+-- PHASE 15: Record Platform Payment (manual / bank transfer)
+--
+-- Identical to the 000014 definition (which this file previously regressed).
+-- SEPARATION OF DUTIES: only a PLATFORM ADMINISTRATOR may record a manual
+-- platform payment.  The earlier version also accepted a school member with
+-- settings.manage, which let a school mark its own SaaS invoice as paid and
+-- extend its own subscription.  Mobile money can only be settled through the
+-- provider-verified token path (PHASE 8).
 -- ============================================================================
 
 create or replace function public.record_platform_payment(
-  p_school uuid, 
-  p_invoice uuid, 
-  p_amount numeric, 
+  p_school uuid,
+  p_invoice uuid,
+  p_amount numeric,
   p_method text,
-  p_reference text, 
-  p_idempotency_key text, 
+  p_reference text,
+  p_idempotency_key text,
   p_payer_name text default null,
-  p_order_id text default null, 
-  p_provider_ref text default null, 
+  p_order_id text default null,
+  p_provider_ref text default null,
   p_transid text default null
 ) returns uuid language plpgsql security definer set search_path = '' as $$
 declare
-  v_inv record; 
-  v_payment uuid; 
-  v_receipt uuid; 
-  v_caller uuid; 
-  v_existing record; 
-  v_receipt_num text; 
-  v_order_check record;
+  v_inv public.platform_subscription_invoices%rowtype;
+  v_payment uuid;
+  v_caller uuid;
+  v_existing record;
+  v_order public.platform_checkout_orders%rowtype;
 begin
   v_caller := auth.uid();
-  
-  if v_caller is null then 
-    raise exception 'Authentication required' using errcode = '28000'; 
+  if v_caller is null then
+    raise exception 'Authentication required' using errcode = '28000';
   end if;
-  
-  if not public.is_platform_admin() 
-     and not (public.is_school_member(p_school) and public.has_permission(p_school, 'settings.manage')) then
-    raise exception 'Permission denied' using errcode = '42501';
+  if not public.is_platform_admin() then
+    raise exception 'Only a platform administrator can record manual platform payments' using errcode = '42501';
   end if;
-  
-  -- Restrict methods
   if p_method not in ('bank_transfer', 'manual') then
-    raise exception 'Method not allowed' using errcode = '22023';
+    raise exception 'Method not allowed. Mobile money settles through the verified path.' using errcode = '22023';
   end if;
 
-  -- ENHANCED IDEMPOTENCY: Validate key reuse matches original payment
-  select id, school_id, invoice_id, amount, currency, method into v_existing 
-    from public.platform_subscription_payments 
+  -- ENHANCED IDEMPOTENCY: a reused key must describe the same payment.
+  select id, school_id, invoice_id, amount, method into v_existing
+    from public.platform_subscription_payments
     where idempotency_key = p_idempotency_key;
-    
-  if found then 
-    -- Validate all immutable fields match
-    if v_existing.school_id <> p_school 
-       or v_existing.invoice_id <> p_invoice 
+  if found then
+    if v_existing.school_id <> p_school
+       or v_existing.invoice_id <> p_invoice
        or v_existing.amount <> p_amount
-       or v_existing.currency <> (select currency from public.platform_subscription_invoices where id = p_invoice)
        or v_existing.method <> p_method then
       raise exception 'Idempotency key collision: request does not match original payment' using errcode = '22023';
     end if;
-    return v_existing.id; 
+    return v_existing.id;
   end if;
 
-  -- Order validation (if provided)
+  -- Order validation (if provided): must belong to this school + invoice and
+  -- must not already be settled (it would then be settled twice).
   if p_order_id is not null then
-    select * into v_order_check from public.platform_checkout_orders 
-      where order_id = p_order_id 
-        and school_id = p_school 
-        and invoice_id = p_invoice;
-        
-    if not found then 
-      raise exception 'Order does not match school and invoice' using errcode = '42501'; 
+    select * into v_order from public.platform_checkout_orders
+      where order_id = p_order_id and school_id = p_school and invoice_id = p_invoice for update;
+    if not found then
+      raise exception 'Order does not match school and invoice' using errcode = '42501';
     end if;
-    
-    if v_order_check.status not in ('pending', 'processing') then
-      raise exception 'Order is already in a terminal state' using errcode = '22023';
+    if v_order.status not in ('pending', 'processing', 'expired', 'cancelled', 'failed') then
+      raise exception 'Order is already settled' using errcode = '55000';
     end if;
   end if;
 
-  -- Validate invoice
-  select * into v_inv from public.platform_subscription_invoices 
-    where id = p_invoice and school_id = p_school and status = 'issued';
-  if not found then 
-    raise exception 'Invoice not found' using errcode = 'P0002'; 
+  select * into v_inv from public.platform_subscription_invoices
+    where id = p_invoice and school_id = p_school and status = 'issued' for update;
+  if not found then
+    raise exception 'Invoice not found' using errcode = 'P0002';
   end if;
-  
-  if p_amount <> v_inv.total_amount then 
-    raise exception 'Amount mismatch' using errcode = '22023'; 
+  if p_amount <> v_inv.total_amount then
+    raise exception 'Amount mismatch' using errcode = '22023';
   end if;
 
-  -- Insert payment
   insert into public.platform_subscription_payments
-    (school_id, invoice_id, amount, currency, method, provider_reference, 
+    (school_id, invoice_id, amount, currency, method, provider_reference,
      gateway_transid, payer_name, idempotency_key, order_id, recorded_by)
-  values (p_school, p_invoice, p_amount, v_inv.currency, p_method, p_provider_ref, 
-          p_transid, p_payer_name, p_idempotency_key, p_order_id, v_caller)
+  values (p_school, p_invoice, p_amount, v_inv.currency, p_method,
+          coalesce(p_provider_ref, p_reference), p_transid, p_payer_name,
+          p_idempotency_key, null, v_caller)
   returning id into v_payment;
 
-  -- Mark invoice paid
-  update public.platform_subscription_invoices 
-    set status = 'paid', paid_at = now() 
+  insert into public.platform_receipts
+    (school_id, payment_id, receipt_number, amount, currency, issued_at, issued_by)
+  values (p_school, v_payment,
+          'PRCT-' || lpad(nextval('public.platform_receipt_seq'::regclass)::text, 6, '0'),
+          p_amount, v_inv.currency, now(), v_caller);
+
+  update public.platform_subscription_invoices
+    set status = 'paid', paid_at = now()
     where id = p_invoice;
 
-  -- Mark order paid (if provided)
-  if p_order_id is not null then
-    update public.platform_checkout_orders 
-      set status = 'paid', settled_at = now() 
-      where order_id = p_order_id and status IN ('pending', 'processing');
-  end if;
+  -- A still-open checkout for this invoice is now moot: close it so it cannot
+  -- be paid a second time through the gateway.
+  update public.platform_checkout_orders
+     set status = 'cancelled', closed_at = now(), close_reason = 'invoice-paid-manually', next_check_at = null
+   where invoice_id = p_invoice and status in ('pending', 'processing');
 
-  -- Issue receipt
-  v_receipt_num := 'PRCT-' || lpad(nextval('public.platform_receipt_seq'::regclass)::text, 6, '0');
-  insert into public.platform_receipts 
-    (school_id, payment_id, receipt_number, amount, currency, issued_at, issued_by)
-  values (p_school, v_payment, v_receipt_num, p_amount, v_inv.currency, now(), v_caller) 
-    returning id into v_receipt;
+  update public.school_subscriptions
+     set status = 'active', renews_on = v_inv.period_end + 1, billing_cycle = v_inv.billing_cycle,
+         changed_at = now(), changed_by = v_caller
+   where school_id = p_school;
 
-  -- Renew subscription
-  update public.school_subscriptions 
-    set status = 'active', 
-        renews_on = v_inv.period_end, 
-        changed_at = now(), 
-        changed_by = v_caller 
-    where school_id = p_school;
-    
   return v_payment;
 end $$;
 
+revoke all on function public.record_platform_payment(uuid, uuid, numeric, text, text, text, text, text, text, text) from public, anon;
 grant execute on function public.record_platform_payment(uuid, uuid, numeric, text, text, text, text, text, text, text) to authenticated;
 
 -- ============================================================================

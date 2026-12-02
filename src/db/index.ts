@@ -1,4 +1,3 @@
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -23,5 +22,3 @@ export const pool =
 
 pool.on("error", (err) => console.error("[db] idle client error", err.message));
 if (process.env.NODE_ENV !== "production") globalForDb.__shuledeskPool = pool;
-
-export const db = drizzle(pool);

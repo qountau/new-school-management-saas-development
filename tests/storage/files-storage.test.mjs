@@ -1,14 +1,11 @@
 // End-to-end test of the file module (permissions, signed upload receipt, school isolation, delete) against a real
-// database and a local S3-compatible server (s3rver). It exercises the same signing code used for Cloudflare R2.
+// database and a minimal local S3-compatible HTTP fixture. It exercises the same AWS signing code used for Cloudflare R2.
 // Run:  npm run test:storage      (needs DATABASE_URL, a migrated database and AUTH_SECRET)
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import S3rver from "s3rver";
+import { createS3TestServer } from "./s3-test-server.mjs";
 
 process.env.R2_ENDPOINT = "http://127.0.0.1:4569";
 process.env.R2_BUCKET = "test-bucket";
@@ -18,7 +15,7 @@ process.env.AUTH_SECRET ||= "t".repeat(40);
 
 const { prepareUpload, confirmUpload, downloadUrl, deleteFile, filesOverview } = await import("../../src/dal/files.ts");
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
-const server = new S3rver({ port: 4569, address: "127.0.0.1", silent: true, directory: mkdtempSync(join(tmpdir(), "s3-")), configureBuckets: [{ name: "test-bucket", configs: [] }] });
+const server = createS3TestServer({ port: 4569, bucket: "test-bucket" });
 const tag = randomUUID().slice(0, 8);
 let A, B, ownerA, ownerB, staffA;
 const sha = (b) => createHash("sha256").update(b).digest("hex");

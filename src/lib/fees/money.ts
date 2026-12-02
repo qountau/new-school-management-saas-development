@@ -32,6 +32,22 @@ export function fromCents(cents: bigint): string {
   return `${negative ? "-" : ""}${abs / 100n}.${String(abs % 100n).padStart(2, "0")}`;
 }
 
+/**
+ * Convert an exact decimal database value to the integer amount required by
+ * AzamPay MNO checkout. This deliberately rejects fractional minor units,
+ * non-positive values, and integers that JavaScript cannot represent exactly.
+ * It must be used instead of parseFloat()/Math.round(), which can silently
+ * alter a financial amount.
+ */
+export function toSafeWholeAmount(value: string): number {
+  const cents = toCents(value);
+  if (cents <= 0n) throw new FeeInputError("Payment amount must be positive");
+  if (cents % 100n !== 0n) throw new FeeInputError("Payment amount must be a whole currency unit");
+  const units = cents / 100n;
+  if (units > BigInt(Number.MAX_SAFE_INTEGER)) throw new FeeInputError("Payment amount is too large");
+  return Number(units);
+}
+
 export function minCents(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
 }

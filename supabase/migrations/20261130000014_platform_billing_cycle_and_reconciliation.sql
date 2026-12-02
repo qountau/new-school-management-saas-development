@@ -12,6 +12,12 @@
 --        and persists the cycle; settlement (000012) does the same.
 -- ============================================================================
 
+-- A0. Reconciliation queue column (normally added by 000012).  Declared here as
+--     well so this migration is self-sufficient on an installation whose
+--     20261130000012 history entry was written by the superseded audit file.
+alter table public.platform_checkout_orders
+  add column if not exists next_check_at timestamptz;
+
 -- A. Persisted billing cycle ----------------------------------------------------
 alter table public.school_subscriptions
   add column if not exists billing_cycle text not null default 'monthly'

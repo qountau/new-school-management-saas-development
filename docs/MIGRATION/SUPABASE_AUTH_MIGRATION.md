@@ -1,5 +1,7 @@
 # Supabase Auth Migration Guide
 
+> **Implementation status (2026-12-02):** The production adapter, SSR cookies, PKCE callback, email recovery, owner provisioning, and fail-closed provider selection are implemented. This document is retained as migration/rollback background. Live Supabase configuration, user migration, MFA policy, email delivery, and Preview verification are **not verified** and remain release blockers.
+
 ## Overview
 
 This guide describes the migration from the sandbox authentication implementation to Supabase Auth for production use.
