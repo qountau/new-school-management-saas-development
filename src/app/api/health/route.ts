@@ -3,6 +3,7 @@ import { pool } from "@/db";
 import { authPool } from "@/db/auth";
 import { checkAuthDatabaseReadiness,publicReadiness } from "@/lib/auth-db-readiness";
 import {checkDatabaseTargets} from "@/lib/database-target";
+import {mailConfigurationReadiness} from "@/lib/mail-config";
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string};
@@ -22,12 +23,13 @@ export async function GET(){
 
   const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","APP_URL"]);
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
-  checks.mail=configured(["SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASSWORD","MAIL_FROM"])?{status:"ok"}:{status:"warning",code:"not_configured"};
+  const mail=mailConfigurationReadiness();
+  checks.mail=mail.ok?{status:"ok"}:{status:"error",code:mail.code};
   checks.payment_provider=configured(["AZAMPAY_APP_NAME","AZAMPAY_CLIENT_ID","AZAMPAY_CLIENT_SECRET","AZAMPAY_API_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
   checks.storage=configured(["R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET"])?{status:"ok"}:{status:"warning",code:"not_configured"};
   checks.sms_provider=configured(["BEEM_API_KEY","BEEM_SECRET_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
 
-  const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration].some((c)=>c.status==="error");
+  const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration,checks.mail].some((c)=>c.status==="error");
   const warning=Object.values(checks).some((c)=>c.status==="warning");
   const status=requiredFailed?"unhealthy":warning?"degraded":"healthy";
   return NextResponse.json({status,checks,timestamp:new Date().toISOString()},{status:requiredFailed?503:200,headers:{"Cache-Control":"no-store","X-Health-Status":status}});
