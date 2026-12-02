@@ -14,7 +14,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * applies to the app itself, so a forgotten `where school_id = ...` cannot leak another school's data.
  * Leave unset ONLY while the write paths listed by `npm run audit:rls` are being migrated (docs/SECURITY-ROLLOUT.md).
  */
-const APP_ROLE = process.env.DB_APP_ROLE && /^[a-z_][a-z0-9_]{0,62}$/.test(process.env.DB_APP_ROLE) ? process.env.DB_APP_ROLE : null;
+const configuredRole = process.env.DB_APP_ROLE?.trim() || null;
+if (configuredRole && !/^[a-z_][a-z0-9_]{0,62}$/.test(configuredRole)) {
+  throw new Error("[FATAL] DB_APP_ROLE is not a valid unquoted PostgreSQL role name");
+}
+const APP_ROLE = configuredRole;
 if (!APP_ROLE && process.env.NODE_ENV === "production") {
   // FAIL CLOSED: In production, if DB_APP_ROLE is not set, the application
   // runs as the database owner which BYPASSES all RLS policies. This would
@@ -27,20 +31,43 @@ if (!APP_ROLE && process.env.NODE_ENV === "production") {
   );
 }
 
+let roleValidated = false;
+async function validateAppRole(client: PoolClient) {
+  if (!APP_ROLE || roleValidated) return;
+  const r = (await client.query<{
+    rolsuper: boolean; rolbypassrls: boolean; can_assume: boolean;
+  }>(
+    `select r.rolsuper, r.rolbypassrls,
+            pg_has_role(current_user, r.oid, 'MEMBER') as can_assume
+       from pg_roles r where r.rolname = $1`,
+    [APP_ROLE],
+  )).rows[0];
+  if (!r) throw new Error(`[FATAL] DB_APP_ROLE "${APP_ROLE}" does not exist`);
+  if (r.rolsuper || r.rolbypassrls) {
+    throw new Error(`[FATAL] DB_APP_ROLE "${APP_ROLE}" can bypass row-level security`);
+  }
+  if (!r.can_assume) {
+    throw new Error(`[FATAL] Database connection role cannot assume DB_APP_ROLE "${APP_ROLE}"`);
+  }
+  roleValidated = true;
+}
+
 /**
- * Run work as an authenticated end user. 
- * Sets the JWT subject so RLS policies and auth.uid() resolve to this user, and (when DB_APP_ROLE is set)
- * drops to the non-owner role so those policies are actually enforced.
+ * Run work as an authenticated end user.
+ * Role and JWT settings are transaction-local, so pooled connections can never
+ * retain one request's identity. The role itself is validated before first use.
  */
 export async function withUser<T>(userId: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  if (!UUID.test(userId)) throw new Error("withUser requires a user id (uuid)");
   const client = await pool.connect();
   try {
+    await validateAppRole(client);
     await client.query("begin");
-    
-    if (!UUID.test(userId)) throw new Error("withUser requires a user id (uuid)");
+
     if (APP_ROLE) await client.query(`set local role ${APP_ROLE}`); // identifier validated above
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [userId]);
-    
+    await client.query("select set_config('request.jwt.claim.role', 'authenticated', true)");
+
     const result = await fn(client);
     await client.query("commit");
     return result;

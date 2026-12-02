@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pool } from "@/db";
 import { bearerMatches } from "@/lib/payments/bearer";
 
 export const dynamic = "force-dynamic";
@@ -55,24 +54,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ result: "FAIL", message: "Payload too large" }, { status: 413 });
   }
 
-  // Log the receipt for future callback integration.
-  // Truncate to prevent log bloat; never log credentials or full tokens.
-  try {
-    const truncated = rawText.slice(0, 500);
-    console.log("[school-webhook] received (reserved for future AzamPay callbacks):", truncated);
-
-    // Persist the event for audit trail
-    await pool.query(
-      `insert into public.gateway_events (school_id, order_id, kind, payload, result)
-       select null, 'webhook-receipt', 'school_webhook', $1::jsonb, 'received'
-       where exists (select 1 from public.gateway_events limit 1)`,
-      [JSON.stringify({ body: truncated, received_at: new Date().toISOString() })],
-    ).catch(() => {
-      // Best-effort logging; don't fail the response if the audit insert fails
-    });
-  } catch {
-    // ignore logging failures
-  }
-
-  return NextResponse.json({ result: "OK", message: "Received" }, { status: 200 });
+  // MNO checkout currently has no verified callback contract. Do not persist or
+  // act on an unverified body and never log provider payloads (they may contain
+  // phone numbers or transaction identifiers). Server-side polling remains the
+  // only settlement path.
+  console.info("[school-webhook] authenticated callback ignored; polling verification is authoritative", {
+    bytes: Buffer.byteLength(rawText, "utf8"),
+  });
+  return NextResponse.json(
+    { result: "IGNORED", message: "Callbacks are not enabled; payment status is verified server-side" },
+    { status: 202 },
+  );
 }

@@ -15,8 +15,12 @@ export async function asPlatformAdmin<T>(fn: (c: PoolClient) => Promise<T>): Pro
   const client = await pool.connect();
   try {
     await client.query("begin");
-    const admin = (await client.query<{ user_id: string }>("select user_id from public.platform_admins order by created_at limit 1")).rows[0];
-    if (!admin) throw new Error("No platform administrator is configured");
+    await client.query("set local role maintenance_service");
+    const admin = (await client.query<{ user_id: string | null }>(
+      "select public.platform_automation_actor() as user_id",
+    )).rows[0];
+    if (!admin?.user_id) throw new Error("No platform administrator is configured");
+    await client.query("reset role");
     await client.query(`set local role ${appRole}`);
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [admin.user_id]);
     const out = await fn(client);

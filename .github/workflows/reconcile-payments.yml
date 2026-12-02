@@ -1,0 +1,45 @@
+name: Reconcile platform payments
+
+on:
+  schedule:
+    # GitHub Actions' supported minimum schedule interval is five minutes.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-payment-reconciliation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Invoke authenticated reconciliation worker
+        env:
+          APP_URL: ${{ secrets.RECONCILIATION_APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$APP_URL" || { echo "RECONCILIATION_APP_URL is not configured"; exit 1; }
+          test -n "$CRON_SECRET" || { echo "CRON_SECRET is not configured"; exit 1; }
+          case "$APP_URL" in https://*) ;; *) echo "RECONCILIATION_APP_URL must use HTTPS"; exit 1;; esac
+          curl --fail --silent --show-error \
+            --max-time 70 \
+            --retry 2 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${APP_URL%/}/api/cron/platform-sync" \
+            -o /tmp/reconcile-response.json
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/reconcile-response.json", "utf8"));
+            const allowed = ["claimed","settled","already_paid","needs_review","failed","pending","errors","deferred"];
+            console.log(Object.fromEntries(allowed.filter(k => Number.isInteger(r[k])).map(k => [k,r[k]])));
+            if ((r.errors ?? 0) > 0) process.exit(1);
+          '

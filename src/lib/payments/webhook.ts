@@ -214,38 +214,47 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
     }
 
     if (outcome === "failed") {
-      // For non-paid statuses, we can still update the order status directly
-      // (no settlement token needed — no payment is being created)
-      const appRole = process.env.DB_APP_ROLE;
-      await client.query("begin");
-      if (appRole) {
-        await client.query(`set local role ${appRole}`);
-      }
-      if (config.initiated_by) {
-        await client.query("select set_config('request.jwt.claim.sub', $1, true)", [config.initiated_by]);
-      }
-      try {
-        await client.query(
-          "update public.gateway_orders set status = 'failed', closed_at = now(), close_reason = $1 where school_id = $2 and order_id = $3 and status in ('pending', 'processing')",
-          [statusResp.data?.[0]?.message ?? "gateway-failed", config.school_id, orderId],
-        );
-        await client.query("commit");
-      } catch {
-        await client.query("rollback").catch(() => undefined);
-      }
-      await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, "failed");
+      // Non-payment state transitions still pass through a narrow, role-gated
+      // function. Application users have no direct UPDATE on gateway_orders.
+      await recordVerificationResult(
+        client, config.school_id, orderId, "failed",
+        statusResp.data?.[0]?.status ?? null,
+        statusResp.data?.[0]?.message ?? "gateway-failed",
+      );
       return { ok: true, status: 200, message: "Failed" };
     }
 
-    // Still processing — just update last_checked_at
-    await client.query(
-      "update public.gateway_orders set last_checked_at = now() where school_id = $1 and order_id = $2",
-      [config.school_id, orderId],
+    // Still processing: update only the check timestamp, through the same
+    // settlement-service boundary (never a table-owner write).
+    await recordVerificationResult(
+      client, config.school_id, orderId, "pending",
+      statusResp.data?.[0]?.status ?? outcome,
     );
-    await log(client, config.school_id, orderId, "sync", { gateway: statusResp }, outcome);
     return { ok: true, status: 200, message: outcome };
   } finally {
     client.release();
+  }
+}
+
+async function recordVerificationResult(
+  client: { query: (t: string, p?: unknown[]) => Promise<unknown> },
+  schoolId: string,
+  orderId: string,
+  outcome: "failed" | "pending",
+  providerStatus: string | null,
+  error: string | null = null,
+) {
+  await client.query("begin");
+  try {
+    await client.query("set local role settlement_service");
+    await client.query(
+      "select public.record_gateway_verification_result($1,$2,$3,$4,$5)",
+      [schoolId, orderId, outcome, providerStatus, error],
+    );
+    await client.query("commit");
+  } catch (e) {
+    await client.query("rollback").catch(() => undefined);
+    throw e;
   }
 }
 

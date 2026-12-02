@@ -1,116 +1,135 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { PoolClient } from "pg";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { storage } from "@/lib/storage/r2";
 import { pool } from "@/db";
+import { findCleanupCandidates, parseGraceHours, MIN_CLEANUP_GRACE_HOURS, MAX_CLEANUP_GRACE_HOURS } from "@/lib/storage/cleanup-core";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+const CLEANUP_LOCK = 727_204;
 
-/**
- * R2 Orphan Cleanup Cron Job
- * 
- * Identifies and removes orphaned objects from R2 storage:
- * - Objects uploaded but not recorded in database (upload succeeded, DB insert failed)
- * - Objects older than 24 hours with no database reference
- * 
- * Schedule: Daily at 4:00 AM (via vercel.json)
- * 
- * Safety:
- * - Only deletes objects older than 24 hours (grace period)
- * - Logs all deletions for audit trail
- * - Dry-run mode available for testing
- */
-export async function POST(req: NextRequest) {
-  // Authenticate
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 503 });
+type Counts = {
+  scanned: number;
+  references: number;
+  orphans: number;
+  deleted: number;
+  failures: number;
+};
+
+async function recordRun(
+  client: PoolClient,
+  runId: number | null,
+  dryRun: boolean,
+  graceHours: number,
+  counts: Counts,
+  status: "running" | "completed" | "partial" | "failed",
+): Promise<number> {
+  await client.query("begin");
+  try {
+    await client.query("set local role maintenance_service");
+    const id = (await client.query<{ id: string }>(
+      "select public.record_storage_cleanup_run($1,$2,$3,$4,$5,$6,$7,$8,$9) as id",
+      [runId, dryRun, graceHours, counts.scanned, counts.references, counts.orphans, counts.deleted, counts.failures, status],
+    )).rows[0]?.id;
+    await client.query("commit");
+    if (!id) throw new Error("Cleanup audit record was not written");
+    return Number(id);
+  } catch (e) {
+    await client.query("rollback").catch(() => undefined);
+    throw e;
   }
+}
+
+async function handle(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 503 });
   if (!bearerMatches(req.headers.get("authorization"), secret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const dryRun = req.nextUrl.searchParams.get("dry_run") === "true";
-  const gracePeriodHours = parseInt(req.nextUrl.searchParams.get("grace_hours") ?? "24", 10);
-
-  try {
-    console.log(`[R2 Cleanup] Starting ${dryRun ? "DRY RUN " : ""}cleanup (grace period: ${gracePeriodHours}h)`);
-
-    // List all objects in R2
-    const objects = await storage.list("uploads/");
-    console.log(`[R2 Cleanup] Found ${objects.length} objects in R2`);
-
-    // Get all referenced paths from database
-    const dbFiles = await pool.query<{ path: string }>(
-      "SELECT DISTINCT path FROM files WHERE path IS NOT NULL"
+  const graceHours = parseGraceHours(req.nextUrl.searchParams.get("grace_hours"));
+  if (graceHours === null) {
+    return NextResponse.json(
+      { error: `grace_hours must be between ${MIN_CLEANUP_GRACE_HOURS} and ${MAX_CLEANUP_GRACE_HOURS}` },
+      { status: 400 },
     );
-    const dbPaths = new Set(dbFiles.rows.map(r => r.path));
-    console.log(`[R2 Cleanup] Found ${dbPaths.size} files referenced in database`);
+  }
 
-    // Identify orphans
-    const cutoffTime = new Date(Date.now() - gracePeriodHours * 60 * 60 * 1000);
-    const orphans = objects.filter((obj: { key: string; size: number; lastModified: Date }) => {
-      // Skip if referenced in database
-      if (dbPaths.has(obj.key)) return false;
-      
-      // Skip if newer than grace period
-      if (obj.lastModified > cutoffTime) return false;
-      
-      return true;
-    });
-
-    console.log(`[R2 Cleanup] Identified ${orphans.length} orphaned objects`);
-
-    if (orphans.length === 0) {
-      return NextResponse.json({
-        success: true,
-        dry_run: dryRun,
-        orphans_found: 0,
-        orphans_deleted: 0,
-        message: "No orphaned objects found",
-      });
+  const client = await pool.connect();
+  let locked = false;
+  let runId: number | null = null;
+  const counts: Counts = { scanned: 0, references: 0, orphans: 0, deleted: 0, failures: 0 };
+  try {
+    locked = (await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_lock($1) as locked", [CLEANUP_LOCK],
+    )).rows[0]?.locked ?? false;
+    if (!locked) {
+      return NextResponse.json({ success: true, skipped: true, reason: "cleanup-already-running" });
     }
 
-    // Delete orphans (or log in dry-run mode)
-    let deleted = 0;
-    const errors: string[] = [];
+    runId = await recordRun(client, null, dryRun, graceHours, counts, "running");
+
+    // listObjects uses ListObjectsV2 continuation tokens until every page has
+    // been consumed. Only the application-owned uploads/ namespace is scanned.
+    const objects = await storage.list("uploads/");
+    counts.scanned = objects.length;
+
+    const dbFiles = await client.query<{ storage_path: string }>(
+      "select distinct storage_path from public.uploaded_files where storage_path is not null",
+    );
+    const dbPaths = new Set(dbFiles.rows.map((r) => r.storage_path));
+    counts.references = dbPaths.size;
+
+    const orphans = findCleanupCandidates(objects, dbPaths, graceHours);
+    counts.orphans = orphans.length;
 
     for (const orphan of orphans) {
+      if (dryRun) continue;
       try {
-        if (dryRun) {
-          console.log(`[R2 Cleanup] DRY RUN: Would delete ${orphan.key} (last modified: ${orphan.lastModified.toISOString()})`);
-        } else {
-          await storage.remove(orphan.key);
-          console.log(`[R2 Cleanup] Deleted ${orphan.key}`);
-        }
-        deleted++;
-      } catch (error) {
-        const errMsg = error instanceof Error ? error.message : String(error);
-        console.error(`[R2 Cleanup] Failed to delete ${orphan.key}:`, errMsg);
-        errors.push(`${orphan.key}: ${errMsg}`);
+        await storage.remove(orphan.key);
+        counts.deleted += 1;
+      } catch (e) {
+        counts.failures += 1;
+        // Object keys can include a user filename; log only the error class.
+        console.error("[r2-cleanup] object deletion failed", (e as { name?: string }).name ?? "storage-error");
       }
     }
 
-    const result = {
-      success: errors.length === 0,
+    const status = counts.failures === 0 ? "completed" : "partial";
+    await recordRun(client, runId, dryRun, graceHours, counts, status);
+    return NextResponse.json({
+      success: counts.failures === 0,
       dry_run: dryRun,
-      orphans_found: orphans.length,
-      orphans_deleted: deleted,
-      errors: errors.length > 0 ? errors : undefined,
-      grace_period_hours: gracePeriodHours,
-      timestamp: new Date().toISOString(),
-    };
-
-    console.log(`[R2 Cleanup] Completed: ${deleted}/${orphans.length} objects ${dryRun ? "would be " : ""}deleted`);
-
-    return NextResponse.json(result, { status: errors.length > 0 ? 207 : 200 });
-  } catch (error) {
-    console.error("[R2 Cleanup] Fatal error:", error);
-    return NextResponse.json(
-      { 
-        error: "Cleanup failed",
-        message: error instanceof Error ? error.message : "Unknown error",
-      },
-      { status: 500 }
-    );
+      objects_scanned: counts.scanned,
+      references_found: counts.references,
+      orphans_found: counts.orphans,
+      [dryRun ? "objects_would_delete" : "objects_deleted"]: dryRun ? counts.orphans : counts.deleted,
+      failures: counts.failures,
+      grace_period_hours: graceHours,
+      run_id: runId,
+    }, { status: counts.failures === 0 ? 200 : 207 });
+  } catch (e) {
+    console.error("[r2-cleanup] job failed", (e as { name?: string }).name ?? "error");
+    if (runId !== null) {
+      counts.failures += 1;
+      await recordRun(client, runId, dryRun, graceHours, counts, "failed").catch(() => undefined);
+    }
+    // Never expose database, object keys, bucket names, or provider errors.
+    return NextResponse.json({ error: "Cleanup failed", run_id: runId }, { status: 500 });
+  } finally {
+    if (locked) await client.query("select pg_advisory_unlock($1)", [CLEANUP_LOCK]).catch(() => undefined);
+    client.release();
   }
+}
+
+/** Vercel Cron invokes configured routes with GET. */
+export async function GET(req: NextRequest) {
+  return handle(req);
+}
+
+/** Retained for authenticated operator-triggered dry runs. */
+export async function POST(req: NextRequest) {
+  return handle(req);
 }

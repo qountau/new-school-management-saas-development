@@ -70,13 +70,6 @@ export async function withSettlementRole<T>(fn: (c: PoolClient) => Promise<T>): 
   }
 }
 
-async function platformAdminId(client: Pick<PoolClient, "query">): Promise<string> {
-  // Looked up BEFORE any role switch (settlement_service cannot read platform_admins).
-  const r = await client.query<{ user_id: string }>("select user_id from public.platform_admins order by created_at limit 1");
-  if (!r.rows[0]) throw new Error("No platform administrator is configured");
-  return r.rows[0].user_id;
-}
-
 export async function recordUnmatched(order: PlatformOrderRef, v: Extract<ProviderVerdict, { kind: "paid_unverifiable" }>) {
   await withSettlementRole((c) =>
     c.query("select public.record_unmatched_payment('platform_subscription',$1,$2,$3,$4,$5,$6,$7,$8,$9)", [
@@ -99,9 +92,12 @@ export async function settleVerifiedPlatformPayment(
   const client = await pool.connect();
   try {
     await client.query("begin");
-    const adminId = await platformAdminId(client);
-
     await client.query("set local role settlement_service");
+    const adminId = (await client.query<{ user_id: string | null }>(
+      "select public.platform_settlement_actor() as user_id",
+    )).rows[0]?.user_id;
+    if (!adminId) throw new Error("No platform administrator is configured");
+
     const token = (await client.query<{ token: string }>(
       "select public.issue_settlement_token($1,$2,$3,$4,$5,$6,$7) as token",
       [order.school_id, order.order_id, v.amount, v.currency, v.transId, v.reference, 'platform_subscription'],
@@ -129,10 +125,10 @@ async function recordResult(orderId: string, outcome: "failed" | "pending" | "er
 }
 
 async function logEvent(orderId: string, kind: "webhook" | "sync" | "error", payload: unknown, result: string) {
-  await pool.query(
-    "insert into public.platform_checkout_events (order_id, kind, payload, result) values ($1,$2,$3,$4)",
+  await withSettlementRole((c) => c.query(
+    "select public.log_platform_checkout_event($1,$2,$3::jsonb,$4)",
     [orderId, kind, JSON.stringify(payload), result],
-  ).catch(() => undefined);
+  )).catch(() => undefined);
 }
 
 /**

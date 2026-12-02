@@ -6,12 +6,11 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { pool } from "@/db";
 import { one, withUser } from "@/lib/db";
-import { createUser, OWNER_SETUP_MINUTES, requestPasswordReset } from "@/lib/auth";
+import { createPasswordSetupLink, createUser } from "@/lib/auth";
 import { sendSetupLinkSms } from "@/lib/sms/dispatch";
 import { normalizeToE164 } from "@/lib/phone";
 import { requirePlatformAdmin } from "@/lib/context";
 import { slugify } from "@/lib/format";
-import { appOrigin } from "@/lib/payments/gateway";
 import { UUID_RE, type PlatformResult } from "@/lib/platform";
 import { platformSchool } from "@/dal/platform";
 
@@ -79,8 +78,7 @@ export async function createSchoolAction(_prev: PlatformResult, fd: FormData): P
 
     let link: string | undefined;
     if (isNew) {
-      const token = await requestPasswordReset(email, OWNER_SETUP_MINUTES);
-      if (token) link = `${await appOrigin()}/reset/${token}`;
+      link = (await createPasswordSetupLink(email)) ?? undefined;
       await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.account_created', $1, $2)", [schoolId, owner]));
     }
     let linkNote: string | undefined;
@@ -96,7 +94,7 @@ export async function createSchoolAction(_prev: PlatformResult, fd: FormData): P
     revalidatePath("/platform", "layout");
     return ok(
       isNew
-        ? `“${d.name}” is ready. Send the owner the one-time link below so they can choose a password (valid 72 hours).${linkNote ?? ""}`
+        ? `“${d.name}” is ready. Send the owner the expiring one-time link below so they can choose a password.${linkNote ?? ""}`
         : `“${d.name}” is ready. ${email} already has an account and keeps using their current password.`,
       { link },
     );
@@ -151,13 +149,12 @@ export async function issueSetupLinkAction(_prev: PlatformResult, fd: FormData):
   try {
     const school = await platformSchool(ctx, p.data.school_id);
     if (!school || !school.owners.some((o) => o.email?.toLowerCase() === p.data.email.toLowerCase())) return fail("That person is not an owner of this school.");
-    const token = await requestPasswordReset(p.data.email, OWNER_SETUP_MINUTES);
-    if (!token) return fail("No account found for that email.");
-    const link = `${await appOrigin()}/reset/${token}`;
+    const link = await createPasswordSetupLink(p.data.email);
+    if (!link) return fail("No account found for that email.");
     const uid = (await pool.query<{ id: string }>("select id from auth.users where lower(email) = $1", [p.data.email.toLowerCase()])).rows[0]?.id;
     const sent = uid ? await sendSetupLinkSms(uid, link) : { ok: false as const, detail: "no account" };
     await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.setup_link_issued', $1, $2)", [p.data.school_id, p.data.email.toLowerCase()]));
     if (sent.ok) await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.setup_link_sms_sent', $1, $2)", [p.data.school_id, p.data.email.toLowerCase()]));
-    return ok(`New one-time link created (valid 72 hours). Any older link stops working.${sent.ok ? " It was also sent to the owner's phone by SMS." : ""}`, { link });
+    return ok(`New one-time setup link created. It expires according to the configured authentication policy.${sent.ok ? " It was also sent to the owner's phone by SMS." : ""}`, { link });
   } catch (e) { return dbMessage(e); }
 }

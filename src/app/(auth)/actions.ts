@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { ActionState } from "@/lib/action-types";
 import { failed, parseForm, safe } from "@/lib/actions";
-import { createUser, startSession, verifyLogin } from "@/lib/auth";
+import { registerUser, startSession, usesSupabaseAuth, verifyLogin } from "@/lib/auth";
 import { email, text } from "@/lib/validation";
 
 const loginSchema = z.object({ email, password: text(1, 200) });
@@ -32,12 +32,14 @@ export async function register(_prev: ActionState, fd: FormData): Promise<Action
   return safe(async () => {
     const p = parseForm(registerSchema, fd);
     if (!p.ok) return p.state;
-    const userId = await createUser({ email: p.data.email, password: p.data.password, fullName: p.data.full_name });
+    const userId = await registerUser({ email: p.data.email, password: p.data.password, fullName: p.data.full_name });
     if (!userId) return failed("err.emailTaken");
     await startSession(userId);
     // Portal access for parents is granted ONLY through a single-use invitation
     // link handed out by the school (see /claim). Never auto-link by email here:
     // registration alone must not unlock a child's records.
-    redirect("/join");
+    // Supabase may require email confirmation and therefore may not issue a
+    // session at sign-up; send the user to the verification-aware login screen.
+    redirect(usesSupabaseAuth() ? "/login?verify=1" : "/join");
   });
 }

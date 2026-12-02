@@ -2,24 +2,32 @@
 -- MASTER FIX: Resolves P0 and P1 findings from the Deep Audit
 -- ============================================================================
 
--- P0-3: Grant settlement_service to the database connection user (postgres), NOT authenticated
+-- P0-3: Grant settlement_service to the migration/connection role, NEVER to
+-- authenticated. Using current_user works on hosted Supabase and local PG.
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'settlement_service') then
     create role settlement_service nologin noinherit;
   end if;
 end $$;
-grant settlement_service to postgres;
+do $$ begin
+  execute format('grant settlement_service to %I', current_user);
+exception when duplicate_object then null;
+end $$;
 
 -- P0-1: Add missing columns to settlement_verifications
 alter table public.settlement_verifications 
   add column if not exists consumed_at timestamptz,
-  add column if not exists verified_currency text;
+  add column if not exists verified_currency char(3);
 
--- P0-1: Update issue_settlement_token to accept and store currency
+-- P0-1: Canonical contract used by SQL, TypeScript and tests:
+-- (school, order, amount, currency, transaction id, reference, domain).
+-- Drop both historical overloads first: CREATE OR REPLACE cannot rename input
+-- parameters and was the deterministic cause of the migration failure.
 drop function if exists public.issue_settlement_token(uuid, text, numeric, text, text, text);
+drop function if exists public.issue_settlement_token(uuid, text, numeric, text, text, text, text);
 create or replace function public.issue_settlement_token(
-  p_school uuid, p_order text, p_amount numeric, 
-  p_transid text, p_reference text, p_currency text, p_domain text
+  p_school uuid, p_order text, p_amount numeric,
+  p_currency text, p_transid text, p_reference text, p_domain text
 ) returns text language plpgsql security definer set search_path = '' as $$
 declare
   v_token text;

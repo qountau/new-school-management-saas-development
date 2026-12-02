@@ -5,6 +5,7 @@ import { mnoCheckout, AzamPayError } from "@/lib/payments/azampay/client";
 import { toAzamPayPhone, type MnoProvider } from "@/lib/payments/azampay/config";
 import { normalizeToE164 } from "@/lib/phone";
 import type { AzamPayConfig } from "@/lib/payments/azampay/config";
+import { FeeInputError, toSafeWholeAmount } from "@/lib/fees/money";
 
 export const dynamic = "force-dynamic";
 
@@ -151,11 +152,20 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // PHASE 2: Call AzamPay (outside DB transaction)
+    // PHASE 2: Call AzamPay (outside DB transaction). Convert the NUMERIC text
+    // exactly; never round or truncate a financial amount.
+    let gatewayAmount: number;
+    try {
+      gatewayAmount = toSafeWholeAmount(phase1Result.invoice.total_amount);
+    } catch (e) {
+      const message = e instanceof FeeInputError ? e.message : "Invalid invoice amount";
+      return NextResponse.json({ ok: false, error: message }, { status: 422 });
+    }
+
     let resp;
     try {
       resp = await mnoCheckout(cfg, {
-        amount: Math.round(parseFloat(phase1Result.invoice.total_amount)),
+        amount: gatewayAmount,
         currency: phase1Result.invoice.currency,
         externalId: phase1Result.order_id,
         provider,
@@ -177,19 +187,15 @@ export async function POST(req: NextRequest) {
 
       // PHASE 3: Update order status in separate DB transaction
       await withUser(userId, async (db) => {
-        if (isExplicitRejection) {
-          // Confirmed rejection - mark as failed
-          await db.query(
-            "update public.platform_checkout_orders set status = 'failed', closed_at = now(), close_reason = $1 where order_id = $2 and status = 'pending'",
-            [`mno-rejected-${errCode || "unknown"}`, phase1Result.order_id],
-          );
-        } else {
-          // Ambiguous error - keep in pending for reconciliation
-          await db.query(
-            "update public.platform_checkout_orders set last_checked_at = now() where order_id = $1",
-            [phase1Result.order_id],
-          );
-        }
+        await db.query(
+          "select public.record_platform_checkout_attempt($1,$2,null,$3,$4::jsonb)",
+          [
+            phase1Result.order_id,
+            isExplicitRejection ? "rejected" : "uncertain",
+            isExplicitRejection ? `mno-rejected-${errCode || "unknown"}` : "provider-transport-uncertain",
+            JSON.stringify({ provider, error_code: errCode || "provider-error" }),
+          ],
+        );
       });
 
       if (isExplicitRejection) {
@@ -214,21 +220,25 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // PHASE 3: Update order with AzamPay response (separate DB transaction)
-    await withUser(userId, async (db) => {
-      // Audit log
-      await db.query(
-        "insert into public.platform_checkout_events (order_id, kind, payload, result) values ($1, 'checkout', $2, $3)",
-        [phase1Result.order_id, JSON.stringify({ initiated_by: userId, provider, phone_last4: azamPhone.slice(-4) }), resp.success ? "initiated" : "failed"],
-      );
+    if (!resp.success) {
+      await withUser(userId, (db) => db.query(
+        "select public.record_platform_checkout_attempt($1,'rejected',null,$2,$3::jsonb)",
+        [phase1Result.order_id, resp.message ?? "provider-rejected", JSON.stringify({ provider })],
+      ));
+      return NextResponse.json({ ok: false, error: resp.message ?? "Payment rejected" }, { status: 400 });
+    }
 
-      // Update order with gateway transaction ID
-      if (resp.transactionId) {
-        await db.query(
-          "update public.platform_checkout_orders set gateway_transid = $1, status = 'processing' where order_id = $2",
-          [resp.transactionId, phase1Result.order_id],
-        );
-      }
+    // PHASE 3: Record the provider response through the narrow database
+    // transition function. Direct writes to order/event tables are revoked.
+    await withUser(userId, async (db) => {
+      await db.query(
+        "select public.record_platform_checkout_attempt($1,'initiated',$2,null,$3::jsonb)",
+        [
+          phase1Result.order_id,
+          resp.transactionId ?? null,
+          JSON.stringify({ initiated_by: userId, provider, phone_last4: azamPhone.slice(-4) }),
+        ],
+      );
     });
 
     return NextResponse.json({
