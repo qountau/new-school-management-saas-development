@@ -1,5 +1,7 @@
 # Post-PR #7 engineering audit — 2026-12-02
 
+Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` passed every independent gate, production HTTPS browser acceptance and `Required checks` twice consecutively in runs [46980727006](https://github.com/qountau/new-school-management-saas-development/actions/runs/46980727006) and [46981229680](https://github.com/qountau/new-school-management-saas-development/actions/runs/46981229680). This closes CI-001 and STAFF-E2E-001 repository execution evidence but does not close QA-002, GOV-001 or owner-controlled provider gates.
+
 ## Current remediation audit addendum
 
 - **CI-001:** repository fix implemented. Genuine disposable HTTPS terminates before the production Next server; secure-cookie transport is browser-asserted. Exact-final hosted evidence pending.

@@ -1,5 +1,7 @@
 # Post-PR #7 implementation summary — 2026-12-02
 
+Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` passed every independent gate, production HTTPS browser acceptance and `Required checks` twice consecutively in runs [46980727006](https://github.com/qountau/new-school-management-saas-development/actions/runs/46980727006) and [46981229680](https://github.com/qountau/new-school-management-saas-development/actions/runs/46981229680). This closes CI-001 and STAFF-E2E-001 repository execution evidence but does not close QA-002, GOV-001 or owner-controlled provider gates.
+
 ## PR #8/#9 aftermath and current remediation
 
 PR #8 and PR #9 were merged externally even though release evidence was incomplete. Master `2c738e5` therefore became the required fresh baseline. The current work corrects production-browser transport with ephemeral HTTPS, makes staff review submission hydration-safe, verifies exact persisted membership/role/audit outcomes, adds every exposed representative role to deterministic fixtures, and mechanically enforces the independent/fail-closed CI graph. No Production/provider/governance setting or applied migration changed.
