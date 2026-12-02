@@ -7,7 +7,7 @@ const c=new pg.Client({connectionString:process.env.DATABASE_URL}),tag=randomUUI
 async function as(user,text,params=[]){await c.query("savepoint staff");try{await c.query("set local role authenticated");await c.query("select set_config('request.jwt.claim.sub',$1,true)",[user??""]);const result=await c.query(text,params);await c.query("release savepoint staff");return result;}catch(error){await c.query("rollback to savepoint staff");throw error;}finally{await c.query("reset role");await c.query("select set_config('request.jwt.claim.sub','',true)");}}
 const denied=(promise,re)=>assert.rejects(promise,error=>re.test(error.message));
 const request=(user,role="teacher")=>as(user,"select public.request_staff_registration($1,$2,$3,$4) id",[code,`Staff ${String(user).slice(0,5)}`,"+255700000001",role]);
-before(async()=>{await c.connect();await c.query("begin");for(const name of ["owner","requester","rejected","admin","escalation","outsider"]){U[name]=randomUUID();await c.query("insert into auth.users(id,email) values($1,$2)",[U[name],`${name}-${tag}@test.local`]);}await c.query("update public.system_settings set value='on' where key='self_service_school_registration'");school=(await as(U.owner,"select public.register_school($1,$2,'primary') id",[`Staff School ${tag}`,`staff-${tag}`])).rows[0].id;code=(await c.query("select invite_code from public.schools where id=$1",[school])).rows[0].invite_code;});
+before(async()=>{await c.connect();await c.query("begin");for(const name of ["owner","requester","rejected","boundary3","boundary300","admin","escalation","outsider"]){U[name]=randomUUID();await c.query("insert into auth.users(id,email) values($1,$2)",[U[name],`${name}-${tag}@test.local`]);}await c.query("update public.system_settings set value='on' where key='self_service_school_registration'");school=(await as(U.owner,"select public.register_school($1,$2,'primary') id",[`Staff School ${tag}`,`staff-${tag}`])).rows[0].id;code=(await c.query("select invite_code from public.schools where id=$1",[school])).rows[0].invite_code;});
 after(async()=>{await c.query("rollback");await c.end();});
 
 describe("JOIN-001/STAFF-001 canonical staff onboarding",()=>{
@@ -34,6 +34,14 @@ describe("JOIN-001/STAFF-001 canonical staff onboarding",()=>{
   await as(U.owner,"select public.review_staff_registration($1,false,'Identity could not be verified')",[requestId]);
   await denied(as(U.owner,"select public.review_staff_registration($1,true,null)",[requestId]),/already reviewed/);
   assert.equal((await c.query("select count(*)::int n from public.school_memberships where school_id=$1 and user_id=$2",[school,U.rejected])).rows[0].n,0);
+ });
+ test("direct review enforces rejection reason boundaries",async()=>{
+  const request3=(await request(U.boundary3,"teacher")).rows[0].id;
+  for(const reason of [null,"","   ","a","ab", "x".repeat(301)])await denied(as(U.owner,"select public.review_staff_registration($1,false,$2)",[request3,reason]),/3 (?:and|to) 300 characters/i);
+  await as(U.owner,"select public.review_staff_registration($1,false,$2)",[request3,"abc"]);
+  const request300=(await request(U.boundary300,"teacher")).rows[0].id;
+  await as(U.owner,"select public.review_staff_registration($1,false,$2)",[request300,"x".repeat(300)]);
+  assert.deepEqual((await c.query("select length(rejection_reason) n from public.staff_registration_requests where id=any($1::uuid[]) order by length(rejection_reason)",[[request3,request300]])).rows,[{n:3},{n:300}]);
  });
  test("member managers cannot approve a role carrying permissions they lack",async()=>{
   const adminRole=(await c.query("select id from public.roles where school_id=$1 and key='school_admin'",[school])).rows[0].id;

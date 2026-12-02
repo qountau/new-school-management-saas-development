@@ -1,63 +1,42 @@
-# Final release-readiness report — 2026-12-02
+# Post-PR #7 release-readiness report — 2026-12-02
 
 ## Decision
 
-**READY AFTER LISTED OWNER ACTIONS.** Repository-fixable findings are implemented and locally verified on disposable PostgreSQL. Production is not verified and was not changed. Neon migration/role confirmation, Vercel deployment protection/alias review, live SMTP/R2/provider checks and browser acceptance remain owner-controlled release gates.
+**NOT READY**
 
-## Highest-priority fixes
+NAV-001 and SUB-UI-001 are corrected; STAFF-UI-001 boundary corrections pass locally but its hosted browser review remains unresolved. Comprehensive browser acceptance requested by QA-002 is also incomplete and owner-controlled Production/provider evidence remains absent. A build, disposable-database pass or CI badge cannot upgrade this classification.
 
-- Corrected the real Better Auth schema mismatch: adapter lifecycle testing found `better_auth."rateLimit".id` missing. Forward migration `20261202000009_cleanup_dry_run_and_auth_diagnostics.sql` adds the standard synthetic ID/primary key while preserving unique rate-limit keys.
-- Added read-only auth preflight and sanitized dual-pool health readiness checks for database target name, expected role, schema, required tables, required columns and privileges.
-- Made R2 cleanup dry-run strictly read-only through a testable runner and a read-only deletion-queue function.
-- Reworked registration outcomes so duplicate submissions remain non-enumerating while schema/configuration and mail-delivery failures are not falsely reported as duplicate accounts. Verification delivery is now invoked explicitly so SMTP failure is observable.
-- Added an actual Better Auth adapter lifecycle test covering user creation, identity bridge, session creation/revocation and single-use verification consumption.
-- Removed proven-unused Drizzle schema/config/generated artifacts. `db/migrations` remains the only schema source.
-- Replaced stale current setup/status/R2 documentation, pinned Node.js 22, and added current CI auth preflight/lifecycle gates.
+## Repository status
 
-## Verification performed
+- Baseline: merged PR #7 commit `a19b2b769dafcedbd873537b155366e372a0fef2`.
+- Migrations: 55 forward-only files; no new migration was needed for the post-PR UI/authorization corrections.
+- NAV-001: resolved with canonical navigation traversal and positive/negative visibility tests.
+- STAFF-UI-001: OPEN; required/trimmed 3–300 application and SQL boundaries pass, but hosted browser approval remains pending instead of completing.
+- SUB-UI-001: resolved with role-aware rendering and independent API/SQL enforcement.
+- DOC-003: active baseline, architecture, issue register, matrix, audit and release report refreshed.
+- QA-002: OPEN; eight role-aware Chromium journeys exist, but the complete major-feature browser matrix remains unfinished.
 
-All database commands targeted disposable local PostgreSQL; no Production or external provider operation was performed.
+## Current validated totals
 
-- `npm ci`: passed; 477 packages installed, 0 vulnerabilities reported.
-- Fresh `npm run migrate`: 53/53 migrations applied.
-- `npm run auth:preflight`: passed with distinct `better_auth_runtime` login.
-- `npm run ci`: exit 0.
-  - TypeScript: passed.
-  - ESLint: passed with zero warnings/errors.
-  - Unit tests: 152/152 passed.
-  - Migration upgrade/idempotency: 39 prerequisite/base + 14 upgrade, passed.
-  - Database/RLS/payment tests: 163/163 passed.
-  - Better Auth adapter lifecycle: 1/1 passed.
-  - Storage emulator: 8/8 passed.
-  - Restricted-role RLS gate: passed.
-  - Static RLS audit: 234 source files / 421 SQL operations; no application operation bypassed RLS.
-  - Production build: passed; 49 static-generation entries.
-- `npm audit --audit-level=moderate`: 0 vulnerabilities.
-- Current tracked environment/credential pattern gates: passed.
-- Obsolete auth/Supabase runtime scan: passed; no Supabase runtime dependency.
-- `git diff --check`: passed.
+Local controlled evidence: unit 205/205, DB 182/182, auth 10/10, storage 9/9, fresh migrations 55/55, upgrade 39+16 and idempotent rerun, RLS gate/static audit, moderate dependency audit and production build all passed. Focused traceability passed 3/3 after documentation expansion.
 
-Hosted Gitleaks and Vercel checks must be assessed on the pushed PR. Historical heuristic scanning found pattern-like material in Git history, but no secret value is reproduced here; provider-side rotation status cannot be independently proven.
+Local Chromium execution is not claimed because the browser binary is unavailable in this sandbox. Hosted failed runs are retained as evidence rather than hidden: `46951210216` exposed three E2E assertion defects and `46952672857` failed during hosted browser setup. Corrective source is on the current branch; successful exact-head hosted evidence is still required.
 
-## Findings ledger
+## Required repository completion
 
-The complete per-finding ledger and earlier-remediation file/test citations are tracked in `docs/remediation/FINAL_RELEASE_READINESS_CHECKLIST_2026-12-02.md`.
+1. Complete browser actions and sensitive negative/cross-tenant cases for academics, timetable, attendance, exams/results, full finance, documents/R2, communications/SMS, support and platform administration.
+2. Run the complete suite on hosted Chromium with retained failure artifacts and obtain an exact-head successful CI run.
+3. Update QA-002 actual evidence only after those journeys really execute; do not substitute DB/service suites.
+4. Open a new PR targeting `master`; do not merge until independent review and required checks pass.
 
-## Production-only owner actions
+## Owner-controlled release gates
 
-1. Take a verified Neon backup and restore it to Preview.
-2. Confirm `DATABASE_URL` and `AUTH_DATABASE_URL` target the same intended Neon project/branch/database and distinct restricted roles; configure `AUTH_DB_ROLE=better_auth_runtime`.
-3. Apply migrations with the direct `DATABASE_URL_UNPOOLED` only after approval. Run `npm run auth:preflight`; expect all checks to pass.
-4. Confirm the six Better Auth tables and required columns/privileges using the read-only SQL in `docs/NEON-BETTER-AUTH-OPERATIONS.md`. Confirm `/api/health` is sanitized and reports both pools ready.
-5. Test `sslmode=verify-full` in Preview with the supported Neon CA/client behavior before changing Production.
-6. In Vercel, choose Node.js 22.x; keep Preview protected while ensuring the public Production customer domain does not require Vercel-team SSO. Confirm Production alias, deployment commit and GitHub deployment status.
-7. Verify variable presence/scope by name only for SMTP, Beem, R2, AzamPay, cron and webhook configuration. Do not copy values into tickets/logs.
-8. Exercise registration, sign-in, verification, reset/session revocation, POST reauthentication, TOTP/recovery/replay and owner activation in a real browser with Preview SMTP.
-9. Run `npm run r2:selftest` against a non-Production private bucket and verify normal/dry-run cleanup over multiple pages.
-10. Run AzamPay sandbox reconciliation without real captures/refunds. Configure GitHub `RECONCILIATION_APP_URL` and `CRON_SECRET`, manually dispatch once, then inspect five-minute run history; retain Vercel daily fallback.
-11. Configure master branch protection with required CI/Vercel checks, at least one review, conversation resolution, and no direct force-push. Repository API access could not inspect/change protection (403).
-12. Require successful hosted CI/Gitleaks/Vercel checks and explicit Production authorization before merge/deploy.
+After repository completion, owners must still supply Neon backup/target/role/migration evidence, Vercel exact-commit/runtime/alias/health evidence, real Preview SMTP/Beem acceptance, private R2 lifecycle/CORS evidence, authorized AzamPay sandbox settlement/reconciliation, repeated schedule/alert evidence and protected-master governance. Production must remain unchanged until explicit approval.
 
-## Known limitations
+## Evidence index
 
-No Neon, Vercel settings, Production alias, SMTP, Beem, AzamPay, Cloudflare R2, Production data, real payment/refund, real message, scheduled live run, backup restore, or browser/accessibility session was independently exercised. A local build does not prove the Production schema has been migrated.
+- Baseline: `ENGINEERING_BASELINE_2026-12-02.md`
+- Architecture: `ARCHITECTURE_AND_DEPENDENCY_MAP.md`
+- Permanent ledger: `MASTER_ISSUE_REGISTER_2026-12-02.md`
+- Per-issue evidence: `ISSUE_TEST_TRACEABILITY_MATRIX_2026-12-02.md`
+- Owner gates: `FINAL_RELEASE_READINESS_CHECKLIST_2026-12-02.md`

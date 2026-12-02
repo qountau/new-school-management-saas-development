@@ -1,56 +1,62 @@
-# Final engineering remediation audit — 2026-12-02
+# Post-PR #7 engineering audit — 2026-12-02
 
-## Decision
+## Classification
 
-**READY AFTER OWNER ACTIONS**
+**NOT READY**
 
-Repository-remediable findings are corrected and validated against disposable PostgreSQL 16 and controlled test doubles. This decision does not assert Production or external-provider acceptance. The owner-controlled actions below remain release gates.
+NAV-001 and SUB-UI-001 are implemented and pass focused/local and hosted browser checks. STAFF-UI-001 passes application/SQL boundary tests but remains open because repeated hosted browser runs leave approval pending. The repository is also not classified ready because QA-002 remains open: the role-aware browser suite is materially expanded but still does not execute every requested academic, finance, document, communication and platform-admin workflow end to end. Owner-controlled Production/provider evidence is also absent.
 
-## Evidence boundary
+## Baseline and delivery state
 
-- Baseline: exact merged `master` commit `8d7b55988efc975bbd9b8b2199be96efa967b4c4`.
-- Delivery: PR #7, targeting `master`, intentionally unmerged.
-- No Production database, deployment, payment, message, R2 object, customer data, provider configuration, secret, or repository governance was changed.
-- Canonical architecture remains Next.js App Router, React/TypeScript, Neon PostgreSQL, self-managed Better Auth, SQL/Kysely DAL, private Cloudflare R2, AzamPay, Beem, SMTP, Vercel and GitHub Actions.
+- Exact refreshed master: `a19b2b769dafcedbd873537b155366e372a0fef2`.
+- PR #7 merged to master as that commit from head `63cfdd933be8c70be183be6eba3406e4b3fa0d87`.
+- Post-PR implementation commit: `7e8a5bc`; E2E stabilization: `43ed7b6`; documentation/traceability: `de9aa74`.
+- Canonical migrations: 55; sorted checksum-manifest digest `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`.
+- No Production/provider/customer mutation occurred.
 
-## Implemented corrections
+## Corrections
 
-1. **ONB-001:** shared fail-closed application policy now protects both onboarding page and action; authoritative SQL remains unchanged and independently enforced.
-2. **JOIN-001 / STAFF-001:** generic joining is staff-only and pending. Canonical roles are used, guardian onboarding stays student-specific, UUID responses are handled correctly, and a forward-only migration replaces legacy membership logic with `school_memberships` and `membership_roles`. Review uses row locks, `members.manage`, anti-escalation, rejection reasons, audit and canonical grants.
-3. **AUTH-CLAIM-001:** guardian claims validate and hash tokens, catch only database execution, map failures to safe messages and redirect outside the catch. Duplicate claim-action logic was removed.
-4. **PERM-001:** TypeScript catalogue now exactly mirrors the 30 database permission keys and nine canonical role templates.
-5. **DEBUG-001 / DEBUG-002:** the production debug route was removed; staff-request page and actions require `members.manage`, with independent SQL enforcement.
-6. **Prior issue groups:** authentication, storage, finance, RLS, operations, scheduler and security suites were rerun rather than accepted from narrative reports.
+### NAV-001
 
-## Verification
+`src/lib/nav.ts` now uses `members.manage`. `tests/unit/permission-catalogue.test.mjs` traverses every NAV permission against the canonical catalogue and verifies positive/negative Staff Requests visibility. Page, action, RLS and SQL enforcement were not weakened.
 
-Successful local evidence:
+### STAFF-UI-001
 
-- TypeScript and ESLint: passed.
-- Unit: **200/200**.
-- PostgreSQL integration/RLS/finance: **181/181**.
-- Better Auth: **10/10** with restricted auth login.
-- Private-storage lifecycle: **9/9** with controlled local S3 double.
-- Fresh database: **55/55 migrations**; no `school_members` relation or effective function reference.
-- Upgrade/rerun: **39 prerequisite/base + 16 upgrade**, canonical contract and idempotent rerun passed.
-- RLS runtime check: passed; static audit reviewed **241 source files**, **420 SQL operations**, **25 dynamic paths** and **12 role-switch paths**.
-- Production build: passed; `/debug` absent from route output.
-- Dependency audit: zero vulnerabilities at the configured high threshold.
-- Exact-source hosted CI run `46943382860` passed every configured gate at implementation commit `fe4ec79`, including fresh/upgrade migrations, auth, DB, storage, RLS, secret/dependency scans, production build and Chromium **3/3** (unauthenticated denial, owner persistence and guardian claim navigation).
+The rejection form clearly requires 3–300 characters and uses native required/min/max constraints. `validateStaffReviewInput()` validates UUID, trims and enforces boundaries before SQL. Successful approval/rejection revalidates request and member pages; safe error mapping never returns raw PostgreSQL details. Unit and direct-function tests cover empty, whitespace, 1, 2, 3, 300 and 301 characters.
 
-Configuration-related first attempts without required environment variables failed closed (`DATABASE_URL`, `AUTH_DATABASE_URL`, `DB_APP_ROLE`, `APP_URL`); reruns with controlled non-secret disposable settings passed. These were harness configuration failures, not hidden as successful tests.
+### SUB-UI-001
 
-## Owner actions — release gates
+All active members retain read-only plan/usage access. Checkout UI is limited to `settings.manage` or platform administration; other users receive a non-interactive administrator message. The API now authorizes and binds invoice/school before exposing provider readiness, while its existing checks and `create_platform_checkout()` SQL authorization remain independent. Browser/API scenarios cover unauthorized, malformed-ID and cross-tenant attempts.
 
-1. **Neon:** approve backup/change window; verify project, branch, endpoint, database and approved target fingerprint; apply 55 migrations with the migration identity; prove separate restricted app/auth roles, preflight, health, RLS fingerprint and cross-tenant negatives.
-2. **Vercel:** verify project/team ownership, exact commit, Preview/Production variable names and scopes, Node 22, deployment protection, alias/TLS, sanitized health/logs and rollback.
-3. **SMTP/auth:** prove SPF/DKIM/DMARC and real verification, recovery, activation, session, TOTP and recovery-code journeys in approved Preview.
-4. **Cloudflare R2:** use a private non-Production bucket and bucket-scoped token; prove exact-origin CORS, checksum/size rejection, tenant isolation, delete retry and zero-mutation dry run.
-5. **AzamPay/Beem:** perform explicitly approved sandbox payment/reconciliation and messaging acceptance with exact amount/currency/reference, idempotency, retry and failure evidence. Do not infer acceptance from doubles.
-6. **Schedulers:** configure matching GitHub/Vercel secrets, run approved repeated schedules, and prove overlap, timeout, missed-run and alert behavior.
-7. **Browser acceptance:** repeat representative owner, administrator, headmaster, teacher, accountant, receptionist and guardian workflows against provider-backed Preview, including forbidden and cross-tenant paths.
-8. **Governance:** require the exact CI check and independent approval on `master`; prevent direct pushes, force pushes and deletion except documented emergency policy.
+## Validation actually completed
 
-## Traceability and limitations
+| Command/evidence | Result |
+|---|---|
+| `npm ci` | exit 0; 480 packages; 0 vulnerabilities |
+| `npm run typecheck` | exit 0 |
+| `npm run lint` | exit 0 |
+| `npm test` | exit 0; 205/205 before final documentation checker expansion; focused traceability 3/3 afterward |
+| Fresh `npm run migrate` | exit 0; 55/55 on disposable PostgreSQL |
+| `npm run auth:preflight` | exit 0 with separate restricted auth login and approved disposable fingerprint |
+| `npm run test:migrations` | exit 0; 39 base + 16 upgrade; idempotent rerun |
+| `npm run test:db` | exit 0; 182/182 |
+| `npm run test:auth` | exit 0; 10/10 |
+| `npm run test:storage` | exit 0; 9/9 controlled local S3 double |
+| `npm run check:rls` | exit 0 |
+| `npm run audit:rls` | exit 0; 242 source files, 426 operations, 25 dynamic paths, 12 role-switch paths |
+| `npm audit --audit-level=moderate` | exit 0; 0 vulnerabilities |
+| `npm run build` | exit 0; production build passed |
+| Local `npm run test:e2e` | did not execute Chromium: local browser binary unavailable; fixture setup completed |
+| Hosted run `46951210216` | failed 3/8 E2E and exposed deterministic assertion defects; fixes committed |
+| Hosted run `46952672857` | runner/browser-install failure before acceptance; not counted as application success |
+| Hosted runs through `46960589432` | 7/8 Chromium passed; staff browser approval remained pending, so CI failed and STAFF-UI-001 stays OPEN |
 
-The authoritative per-finding root cause, files, tests, evidence and status are in `MASTER_ISSUE_REGISTER_2026-12-02.md` and `ISSUE_TEST_TRACEABILITY_MATRIX_2026-12-02.md`. Architecture is in `ARCHITECTURE_AND_DEPENDENCY_MAP.md`. External work remains `BLOCKED — OWNER ACTION REQUIRED`; it is not marked resolved by unit tests, doubles, builds or deployment metadata.
+The package-level `npm run ci` omits Playwright and hosted secret/history scans; the GitHub Actions workflow adds those gates and remains the official evidence source. A later hosted exact-head run must pass before merge, but a green run alone will not close the remaining QA-002 workflow gap.
+
+## Remaining repository gap
+
+The eight-current-journey browser suite covers anonymous protection, owner student persistence, guardian claim, staff request/deduplication/approval/rejection, Staff Requests visibility/direct denial, subscription checkout visibility, direct checkout API negatives and representative role navigation. It does **not** yet perform all requested browser actions for academic setup/timetable, attendance correction/reporting, examinations, full finance/reversal/unmatched review, R2 lifecycle, communications/SMS, support and platform administration. DB/service tests remain strong but are not misrepresented as browser acceptance.
+
+## Owner-controlled blockers
+
+Neon target/backup/change-window migration, Vercel exact deployment/runtime scopes, real SMTP/Beem, private non-Production R2, approved AzamPay sandbox, repeated schedules/alerts and protected-master governance remain `BLOCKED — OWNER ACTION REQUIRED`. See `FINAL_RELEASE_READINESS_CHECKLIST_2026-12-02.md`.

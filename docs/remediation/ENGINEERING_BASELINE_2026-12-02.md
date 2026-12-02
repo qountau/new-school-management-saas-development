@@ -2,36 +2,36 @@
 
 ## Exact source baseline
 
-- Default branch: `master` at merge commit `8d7b55988efc975bbd9b8b2199be96efa967b4c4` (PR #6).
-- Remediation branch was fast-forwarded to that exact commit before edits.
-- Working tree was clean.
-- Exact-master CI: run `46935702513`, conclusion `success`.
-- PRs #1–#6 and every commit from repository baseline `5ddef9bf9abefb0f29ef463c22f1bc081991191b` were inspected. Earlier fixes remain in history and are not treated as proof without current source/tests.
+- Default branch refresh: `master` at `a19b2b769dafcedbd873537b155366e372a0fef2`.
+- Latest merged remediation: PR #7, merged 2026-12-02 as `a19b2b769dafcedbd873537b155366e372a0fef2` from head `63cfdd933be8c70be183be6eba3406e4b3fa0d87`.
+- Active Arena branch was clean at `63cfdd9`, then fast-forwarded to exact `origin/master` and pushed before post-PR work. Arena fixes remain on that fixed branch name as required by the execution environment.
+- Successful PR-head CI: `46948404020`. Latest master push CI at refresh: `46949054276` was in progress; it is not represented as successful evidence until completion.
+- Earlier failed PR #7 development runs `46942224497` and `46942767916` exposed E2E fixture defects; those defects were corrected before successful PR and master runs.
+- PRs #1–#7 were reviewed through current source/history; reports are not accepted in place of executable evidence.
 
-## Canonical migrations and schema
+## Canonical migrations
 
-- `db/migrations` contains 54 ordered SQL files, from `20251201000001_neon_postgres_prerequisites.sql` through `20261202000010_storage_deletion_idempotency.sql`.
-- Combined migration-content digest at refresh: `37eb6d0f291bd8d5a5b3e49a36e6518a5d5657441a69491b14760e8cd891b892`.
-- A disposable migrated PostgreSQL 16-compatible database reports 54 migration records.
-- The current schema contains `school_memberships`, `membership_roles`, `staff_registration_requests` and `system_settings`; it does **not** contain a table or view named `school_members`.
-- Runtime migration remains forbidden. `DATABASE_URL_UNPOOLED` is confined to explicit operator/CI migration commands.
+- `db/migrations` contains **55** ordered forward SQL migrations, ending at `20261202000011_staff_onboarding_canonical.sql`.
+- SHA-256 digest of the sorted per-file checksum manifest: `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`.
+- First migration checksum: `d58d58c07f28002c556dfb98b97029be36900b780ca8da39905d9e9b79d9fbf7`.
+- Latest migration checksum: `db934ce0877c1231ce6e57abe4dd33eecfebad566878f9d5b26082d50f97a41a`.
+- Fresh PostgreSQL verification applies 55/55; supported upgrade verification is 39 prerequisite/base + 16 upgrade with idempotent rerun.
+- `db/migrations` remains the sole schema source. No runtime/startup migrations or Supabase/Drizzle schema source exists.
 
-## Runtime and CI
+## Architecture and configured gates
 
-- Node `22.x`, Next.js 16.4.6, React 19.2.6, Better Auth 1.7.29, PostgreSQL/Neon, Kysely/SQL, private Cloudflare R2, AzamPay, Beem, SMTP, Vercel and GitHub Actions remain the architecture.
-- CI installs locked dependencies; runs type/lint/unit, fresh migration, auth preflight, upgrade/idempotency, DB/auth/storage/browser, RLS/static SQL, history-secret, dependency and production-build gates.
-- The current main-branch CI is green, but provider/Production acceptance remains independently blocked as recorded in the register.
+- Node 22, Next.js 16.4.6, React 19.2.6, Better Auth 1.7.29, Neon/PostgreSQL, SQL/Kysely DAL, private R2, AzamPay, Beem, SMTP, Vercel and GitHub Actions remain unchanged.
+- CI runs locked install, typecheck, lint, unit, fresh migration, auth preflight, upgrade/rerun, DB, auth, storage, Chromium, RLS/static SQL, history-secret, dependency and production-build gates.
+- At post-PR implementation start, local full results from exact source were unit 200/200, DB 181/181, auth 10/10, storage 9/9 and Chromium 3/3 in hosted CI.
 
-## Current dependency and trust-boundary findings
+## Post-PR #7 reproduced defects
 
-1. **ONB-001:** Later migration `20260101000018_platform_provisioning.sql` already makes direct `register_school()` calls fail closed unless the exact database setting is `on` or the caller is a platform admin. The page mirrors this policy, but the server action does not check it before invoking SQL. Existing tests do not cover missing/invalid settings, platform-admin direct registration, limit retention and application-level denial as one contract.
-2. **JOIN-001 / STAFF-001:** The join UI offers `parent` and role key `administrator`; SQL accepts staff-only roles including legacy `administrator`; canonical roles use `school_admin`. The action expects status text while SQL returns UUID. Both staff functions reference absent legacy `school_members`; approval cannot create canonical `school_memberships`/`membership_roles`.
-3. **AUTH-CLAIM-001:** Guardian claim redirects inside a broad catch and returns raw exception messages, so a successful framework redirect can be treated as failure and database details can leak.
-4. **QA-002:** Current Playwright coverage has two journeys and does not constitute role-aware product acceptance.
-5. **PERM-001:** TypeScript role/permission keys differ from canonical SQL (`owner`/`administrator`, `users.manage`, `finance.expenses` versus `school_owner`/`school_admin`, `members.manage`, `finance.manage_expenses`, plus other catalogue drift).
-6. **DEBUG-001 / DEBUG-002:** `/debug` exposes context/request data to any active school member, and the staff-request page lacks an application-layer permission requirement.
-7. **DOC-001:** Active reports and the architecture map still cite the earlier `6520340` baseline or historical Supabase runtime and must be consolidated after code remediation.
+1. **NAV-001:** Staff Requests navigation declared removed key `users.manage`; route/actions/SQL correctly used `members.manage`.
+2. **STAFF-UI-001:** rejection UI said optional and had no client limits; action passed untrimmed/unvalidated input despite SQL requiring 3–300 characters.
+3. **SUB-UI-001:** every active member saw platform checkout UI although API/SQL require `settings.manage` or platform administration.
+4. **DOC-003:** baseline, architecture and release documents still described PR #7 in its pre-merge state or cited pre-PR SHAs, 53/54 migrations and obsolete test totals.
+5. **QA-002 residual:** three Chromium journeys were useful smoke tests but not role-aware acceptance. Post-PR work adds deterministic school-admin, headmaster, teacher, accountant, receptionist and guardian fixtures plus staff navigation/review, subscription visibility and direct checkout API negatives. Provider-backed and full Production role acceptance remains owner-controlled.
 
-## Safety boundary
+## Safety boundary and external blockers
 
-No Production database, provider, object storage, deployment, environment, customer data or governance setting was changed. All schema work must be forward-only and validated on disposable PostgreSQL with fresh-install, upgrade and idempotent-rerun evidence.
+No Production database, credentials, data, payment, message, object, deployment or governance setting was changed. Neon target/backup/migrations, Vercel exact deployment, real SMTP/Beem, private R2, AzamPay sandbox, schedules/alerts and protected-master evidence remain `BLOCKED — OWNER ACTION REQUIRED` until directly demonstrated.

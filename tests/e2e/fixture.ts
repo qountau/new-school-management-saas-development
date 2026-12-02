@@ -4,3 +4,13 @@ export const E2E_SCHOOL="Browser Acceptance School";
 export const E2E_PARENT_EMAIL="browser.parent@test.local";
 export const E2E_PARENT_PASSWORD="Browser-Parent-42!";
 export const E2E_GUARDIAN_TOKEN=`gi_${"a".repeat(48)}`;
+export const E2E_ROLE_PASSWORD="Browser-Role-42!";
+export const E2E_JOINER_EMAIL="browser.joiner@test.local";
+export const E2E_REJECT_EMAIL="browser.reject@test.local";
+export const E2E_ROLE_USERS={
+ school_admin:"browser.school-admin@test.local",
+ headmaster:"browser.headmaster@test.local",
+ teacher:"browser.teacher@test.local",
+ accountant:"browser.accountant@test.local",
+ receptionist:"browser.receptionist@test.local",
+} as const;

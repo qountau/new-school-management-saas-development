@@ -1,11 +1,13 @@
 # Owner release checklist — 2026-12-02
 
-Current classification: **READY AFTER OWNER ACTIONS**. Every unchecked item is a release gate, not optional follow-up.
+Current classification: **NOT READY**. Repository QA-002 completion and every unchecked owner item are release gates, not optional follow-up.
 
 ## Repository and change approval
 
-- [ ] Review PR #7 independently; verify its head and all required checks.
-- [ ] Confirm the approved diff contains 55 ordered canonical migrations and no historical migration edit.
+- [x] PR #7 merged as `a19b2b769dafcedbd873537b155366e372a0fef2`; baseline refreshed.
+- [ ] Complete the remaining QA-002 browser workflow matrix and obtain exact-head hosted CI evidence.
+- [ ] Review the new post-PR remediation pull request independently; verify its head and all required checks.
+- [ ] Confirm the approved diff preserves 55 ordered canonical migrations and does not edit migration history.
 - [ ] Confirm rollback/runbook ownership and maintenance window.
 - [ ] Merge only through protected `master`; do not bypass required checks or approval.
 
