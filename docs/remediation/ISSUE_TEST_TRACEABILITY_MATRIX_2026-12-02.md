@@ -58,22 +58,20 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## AUTH-004
 - **Priority:** P1
-- **Finding:** Auth and delivery failures require secure classification.
-- **Root cause:** Better Auth signup queues automatic mail errors unless delivery is explicitly awaited.
-- **Source files:** `src/lib/auth.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, auth/platform actions.
+- **Finding:** Email verification, recovery and owner activation are mandatory authentication capabilities; missing SMTP must not look release-ready. This is the permanent-ID equivalent of the current prompt's email-delivery `AUTH-003`.
+- **Reproduction/root cause:** Vercel/team variable scopes and real SMTP are unavailable to this session. Repository health previously treated absent SMTP as a non-failing warning even though verified email is required.
+- **Impact:** Users can create pending identities but cannot verify, recover credentials or activate owner access. Returning HTTP 200 health could permit deployment of unusable authentication.
+- **Implementation:** Explicitly awaited verification delivery; non-enumerating duplicate/reset behavior; categorized configuration/transport failures; no admin fallback links; validated mail configuration; mandatory mail health failure; local SMTP transport integration; sender-domain acceptance runbook.
+- **Source files:** `src/lib/auth.ts`, `src/lib/auth-registration.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, `src/lib/mail.ts`, `src/lib/mail-config.ts`, `src/app/api/health/route.ts`, auth/platform actions.
 - **Database changes:** None.
-- **Implementation:** Testable registration orchestration explicitly awaits verification delivery; duplicate and successful submissions share the same public delivery path; database/config failures become unavailable; SMTP failures become delivery failures; Better Auth logging emits only safe level/category; owner activation uses explicit delivery outcome and no admin-visible credentials.
-- **Test file:** `tests/unit/auth-registration.test.mjs`, `tests/unit/auth-errors.test.mjs`, `tests/unit/auth-architecture.test.mjs`
-- **Test case:** `duplicate registration remains non-enumerating and follows the same verification delivery path`; `unexpected auth or database failure is unavailable, never duplicate`; `SMTP configuration and transport failures surface as delivery failures`; `owner activation delivery failure is explicit`; `owner provisioning never returns or renders activation credentials`
-- **Assertion:** Correct distinct internal/user outcomes, duplicate anti-enumeration, no link/credential exposure and no sensitive diagnostic logging.
-- **Command:** `npm test && npm run test:auth && npm run typecheck`
-- **Expected result:** 166 unit tests (after architecture case), 3 auth tests and typecheck pass.
-- **Actual result:** 166/166 unit, 3/3 auth and typecheck passed.
-- **Regression tests:** Exact auth adapter schema/lifecycle and production build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Real SMTP delivery BLOCKED.
-- **Status:** OPEN
+- **Test files/cases:** `tests/unit/auth-registration.test.mjs` duplicate/non-enumeration and delivery failures; `tests/unit/mail-config.test.mjs` missing/invalid/sanitized readiness; `tests/auth/mail-delivery.test.mjs` — `SMTP transport delivers a verification message without fallback output`; `tests/auth/health-route.test.mjs` — mandatory mail fail-closed; `tests/unit/auth-architecture.test.mjs` — no activation credential exposure.
+- **Command:** `npm test && npm run test:auth && npm run typecheck && npm run lint`.
+- **Expected assertions:** Missing/invalid mail yields sanitized 503 readiness; local authenticated SMTP receives exact message; duplicate/unknown outcomes do not enumerate; delivery errors remain explicit; no token/link fallback exists.
+- **Actual result:** At implementation commit `9b2ac16`, unit 173/173 and auth 9/9 passed; typecheck and lint passed. The local SMTP fixture accepted a verification message through Nodemailer without logging its one-time URL.
+- **Security/independent review:** Health returns categories only. SMTP credentials and message content are absent from readiness/log output. The integration fixture is not represented as external-provider acceptance.
+- **External evidence:** Vercel SMTP variable names/scopes, provider account, sender-domain DNS and delivery to real mailboxes are unavailable.
+- **Owner action:** Verify Preview/Production variable names/scopes without exposing values; verify provider sender identity plus SPF/DKIM/DMARC alignment; execute controlled Preview registration, known/unknown recovery and owner-activation delivery; inspect safe logs/spam/expiry/single-use; repeat approved Production smoke delivery.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/local SMTP integration RESOLVED; real provider/domain delivery absent)
 
 ## AUTH-005
 - **Priority:** P1

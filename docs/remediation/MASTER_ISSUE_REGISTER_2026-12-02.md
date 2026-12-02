@@ -7,7 +7,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/preflight and post-deploy health |
 | 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon Console target and Vercel scope comparison |
 | 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | RESOLVED | Neon role setup BLOCKED |
-| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | SMTP acceptance BLOCKED |
+| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production SMTP delivery and sender-domain evidence |
 | 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | Browser/SMTP acceptance BLOCKED |
 | 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | RESOLVED | Browser authenticator acceptance BLOCKED |
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | Real R2 acceptance BLOCKED |
