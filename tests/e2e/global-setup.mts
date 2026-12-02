@@ -21,6 +21,7 @@ export default async function setup(){
   await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[id,E2E_EMAIL,{full_name:"Browser Acceptance"}]);
   await db.query("update public.system_settings set value='on' where key='self_service_school_registration'");
   await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);const school=(await db.query("select public.register_school($1,$2,'primary') id",[E2E_SCHOOL,`browser-${id.slice(0,8)}`])).rows[0].id;await db.query("commit");
+  await db.query("update public.school_settings set student_portal_enabled=true where school_id=$1",[school]);
   await createIdentity(db,E2E_JOINER_EMAIL,"Browser Joiner",E2E_ROLE_PASSWORD);
   await createIdentity(db,E2E_REJECT_EMAIL,"Browser Reject",E2E_ROLE_PASSWORD);
   for(const [role,email] of Object.entries(E2E_ROLE_USERS)){
