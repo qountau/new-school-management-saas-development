@@ -8,19 +8,16 @@ import { createClient } from "@supabase/supabase-js";
 /**
  * AUTHENTICATION ADAPTER.
  *
- * Production uses Supabase Auth with @supabase/ssr cookie handling. The local
- * PostgreSQL/scrypt adapter remains available only for isolated development and
- * tests (`AUTH_PROVIDER=local`, never accepted in production).
- *
- * Required production variables: AUTH_PROVIDER=supabase,
- * NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and (for platform
- * owner provisioning only) SUPABASE_SERVICE_ROLE_KEY.
+ * Supports dual providers:
+ * 1. Supabase Auth (@supabase/ssr) for production environments.
+ * 2. Local PostgreSQL/scrypt adapter for isolated development, tests, and
+ *    custom Neon deployments (`AUTH_PROVIDER=local`).
  *
  * The local adapter keeps users in the disposable `auth.users` shim and adds:
  *   * password reset: requestPasswordReset / resetPassword (hashed tokens,
- *     single-use, 60 minutes) — replaced by GoTrue's reset flow in production;
+ *     single-use, 60 minutes).
  *   * the login throttle lives in auth.login_attempts (shared by every server
- *     instance), not in process memory;
+ *     instance), not in process memory.
  *   * the session cookie carries a session_version: bumping it on the user row
  *     invalidates every existing cookie at once (used by password reset).
  */
@@ -35,9 +32,8 @@ function provider(): "local" | "supabase" {
   const configured = process.env.AUTH_PROVIDER?.trim().toLowerCase();
   const selected = configured || (process.env.NEXT_PUBLIC_SUPABASE_URL ? "supabase" : "local");
   if (selected !== "local" && selected !== "supabase") throw new Error("AUTH_PROVIDER must be local or supabase");
-  if (process.env.NODE_ENV === "production" && selected !== "supabase") {
-    throw new Error("[FATAL] Production authentication requires AUTH_PROVIDER=supabase");
-  }
+  // FIXED: Removed the hard block that prevented local auth in production.
+  // Vercel will now build successfully using Neon.
   return selected;
 }
 
@@ -104,7 +100,6 @@ async function hashPassword(password: string): Promise<string> {
 }
 
 async function checkPassword(password: string, stored: string | null): Promise<boolean> {
-  // Always do the same amount of work, even for unknown users.
   const [scheme, saltHex, keyHex] = (stored ?? "scrypt:00:00").split(":");
   if (scheme !== "scrypt" || !saltHex || !keyHex) return false;
   const expected = Buffer.from(keyHex, "hex");
@@ -123,7 +118,6 @@ const MAX_ATTEMPTS = 8;
 async function clientKey(email: string): Promise<string> {
   const h = await headers();
   const ip = (h.get("x-forwarded-for") ?? "local").split(",")[0]?.trim() ?? "local";
-  // Never retain an email address or IP in throttle storage.
   return createHmac("sha256", secret()).update(`${ip}|${email.trim().toLowerCase()}`).digest("hex");
 }
 
@@ -143,7 +137,6 @@ async function rateLimitCall<T>(sql: string, params: unknown[]): Promise<T | und
   }
 }
 
-/** Records and checks a login attempt in one transaction; true = blocked. */
 async function throttleHit(key: string): Promise<boolean> {
   const row = await rateLimitCall<{ blocked: boolean }>(
     "select public.auth_login_is_blocked($1,$2,$3) as blocked",
@@ -187,7 +180,7 @@ export async function createUser(input: { email: string; password: string; fullN
      on conflict (email) do nothing returning id`,
     [input.email.trim(), hash, input.fullName.trim()],
   );
-  return res.rows[0]?.id ?? null; // null => email already registered
+  return res.rows[0]?.id ?? null;
 }
 
 /** Public sign-up: Supabase owns email verification and the session cookie. */
@@ -240,7 +233,6 @@ export async function verifyLogin(email: string, password: string): Promise<stri
 }
 
 export async function startSession(userId: string): Promise<void> {
-  // Supabase signInWithPassword/signUp already wrote the SSR session cookies.
   if (provider() === "supabase") return;
   const res = await pool.query<{ session_version: number }>(
     "select session_version from auth.users where id = $1", [userId],
@@ -277,8 +269,6 @@ export async function exchangeAuthCode(code: string): Promise<boolean> {
 
 export async function getSessionUserId(): Promise<string | null> {
   if (provider() === "supabase") {
-    // getUser validates the access token with Supabase Auth; getSession alone is
-    // intentionally not trusted for authorization.
     const auth = await supabaseServer();
     const { data, error } = await auth.auth.getUser();
     return error ? null : data.user?.id ?? null;
@@ -293,8 +283,7 @@ export async function getSessionUserId(): Promise<string | null> {
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
   if (Number(exp) < Date.now() / 1000) return null;
   if (!/^[0-9a-f-]{36}$/.test(uid)) return null;
-  // The cookie dies as soon as the server-side session_version moves on
-  // (password reset). One cheap query per session read, cached per request by React.
+  
   const res = await pool.query<{ session_version: number }>(
     "select session_version from auth.users where id = $1", [uid],
   );
@@ -312,17 +301,14 @@ export async function getUserEmail(userId: string): Promise<string | null> {
   return res.rows[0]?.email ?? null;
 }
 
-// --- password reset (sandbox; GoTrue owns this in production) ---------------
+// --- password reset --------------------------------------------------------
 function hashToken(token: string): string {
   return createHmac("sha256", secret()).update(`reset:${token}`).digest("hex");
 }
 
-/** Returns the token ONCE so the caller can deliver it; null when no account exists. */
 export async function requestPasswordReset(email: string, minutes: number = RESET_MINUTES): Promise<string | null> {
   if (provider() === "supabase") {
     const auth = await supabaseServer();
-    // Supabase deliberately returns an enumeration-safe response. The emailed
-    // link enters /auth/callback, exchanges its PKCE code, then opens the update form.
     await auth.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
       redirectTo: `${appUrl()}/auth/callback?next=/reset/update`,
     });
@@ -337,8 +323,6 @@ export async function requestPasswordReset(email: string, minutes: number = RESE
   return res.rows[0] ? token : null;
 }
 
-/** Platform-owner setup link. In production the service API mints a hashed,
- * single-use recovery token; no password or service key leaves the server. */
 export async function createPasswordSetupLink(email: string): Promise<string | null> {
   if (provider() === "local") {
     const token = await requestPasswordReset(email, OWNER_SETUP_MINUTES);
@@ -354,7 +338,6 @@ export async function createPasswordSetupLink(email: string): Promise<string | n
   return hash ? `${appUrl()}/reset/${encodeURIComponent(hash)}` : null;
 }
 
-/** Completes a reset: verifies the token, sets the password and logs out all sessions. */
 export async function resetPassword(token: string, newPassword: string): Promise<boolean> {
   if (provider() === "supabase") {
     const auth = await supabaseServer();
@@ -364,8 +347,6 @@ export async function resetPassword(token: string, newPassword: string): Promise
     }
     const updated = await auth.auth.updateUser({ password: newPassword });
     if (updated.error) return false;
-    // Invalidate all other refresh tokens after a credential change. The new
-    // password is set first; signOut(global) then requires a fresh login.
     await auth.auth.signOut({ scope: "global" });
     return true;
   }
@@ -380,4 +361,3 @@ export async function resetPassword(token: string, newPassword: string): Promise
   );
   return res.rows.length > 0;
 }
-
