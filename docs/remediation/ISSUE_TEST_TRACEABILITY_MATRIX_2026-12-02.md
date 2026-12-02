@@ -1,0 +1,440 @@
+# Issue-to-test traceability matrix — 2026-12-02
+
+Each issue section contains every mandatory field. `External verification` is independent of repository `Status`.
+
+## AUTH-001
+- **Priority:** P0
+- **Finding:** Better Auth Production schema mismatch.
+- **Root cause:** Migrated `rateLimit` model lacked the synthetic `id` required by installed Better Auth 1.7.29; Production may additionally target an unmigrated/wrong database.
+- **Source files:** `src/lib/better-auth.ts`, `src/db/auth.ts`, `scripts/auth-db-preflight.mjs`
+- **Database changes:** `20261202000001`, `000004`, `000006`, `000009`
+- **Implementation:** Schema-qualified adapter, forward ID/key correction, runtime preflight.
+- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`, `tests/auth/better-auth-schema.test.mjs`
+- **Test case:** `Better Auth adapter uses the migrated schema for user, session and verification lifecycle`; `migrated Better Auth schema matches the exact installed adapter models`; `auth runtime role cannot read unrelated business or financial tables`
+- **Assertion:** Real adapter initializes and performs user/session/verification operations; every installed 1.7.29 model field has the correct PostgreSQL type/nullability, every model has text `id` primary key, required unique keys exist, and the auth role cannot read business/financial tables.
+- **Command:** `npm run test:auth && npm run test:migrations && npm run test:db`
+- **Expected result:** 3/3 auth tests, upgrade/idempotency and 163 DB tests pass without `SCHEMA_MISMATCH`.
+- **Actual result:** 3/3 auth tests passed; 39 base + 14 upgrade/idempotency passed; 163/163 DB tests passed.
+- **Regression tests:** `tests/db/better-auth.test.mjs`; migration upgrade suite.
+- **CI run:** `46894492673`, job `143507100326`, PASS.
+- **Commit SHA:** `73b1575ac2a235a180e3a34b671f3db5342dc68e`
+- **External verification:** Production migration/connection preflight BLOCKED.
+- **Status:** PASS (repository); Production application remains BLOCKED pending owner-run migration/preflight
+
+## AUTH-002
+- **Priority:** P1
+- **Finding:** Database-name equality cannot prove the same Neon project/branch.
+- **Root cause:** PostgreSQL exposes database/role but not authoritative Neon project/branch identity through current readiness contract.
+- **Source files:** `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mjs`
+- **Database changes:** None yet.
+- **Implementation:** Baseline name/schema/role checks only; stronger target identity OPEN.
+- **Test file:** `tests/unit/auth-db-readiness.test.mjs`
+- **Test case:** `wrong database, restricted privileges and wrong role fail closed`
+- **Assertion:** Mismatched database name fails.
+- **Command:** `npm test`
+- **Expected result:** Name mismatch detected without secrets.
+- **Actual result:** Baseline pass; same-name different endpoint remains untested.
+- **Regression tests:** Auth preflight and health build.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Exact Neon project/branch BLOCKED.
+- **Status:** OPEN
+
+## AUTH-003
+- **Priority:** P1
+- **Finding:** Dedicated auth role must have required access and no unrelated data access.
+- **Root cause:** Role isolation requires grants plus negative evidence.
+- **Source files:** `src/db/auth.ts`, `src/lib/better-auth.ts`
+- **Database changes:** `20261202000006`
+- **Implementation:** Dedicated pool/role and Better Auth RLS policies.
+- **Test file:** `tests/db/better-auth.test.mjs`
+- **Test case:** `credential, session, verification and MFA tables are isolated from application role`; `dedicated Better Auth role can create, read and revoke a session`
+- **Assertion:** App denied; auth role can perform required lifecycle.
+- **Command:** `npm run test:db`
+- **Expected result:** Isolation and required access pass.
+- **Actual result:** Baseline pass.
+- **Regression tests:** Auth adapter lifecycle/preflight.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Neon login/grants BLOCKED.
+- **Status:** OPEN
+
+## AUTH-004
+- **Priority:** P1
+- **Finding:** Auth and delivery failures require secure classification.
+- **Root cause:** Better Auth signup queues automatic mail errors unless delivery is explicitly awaited.
+- **Source files:** `src/lib/auth.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, auth/platform actions.
+- **Database changes:** None.
+- **Implementation:** Explicit verification send, anti-enumerating duplicate outcome, safe categories.
+- **Test file:** `tests/unit/auth-errors.test.mjs`, `tests/unit/auth-architecture.test.mjs`
+- **Test case:** `SMTP configuration and transport failures remain distinct`; `auth schema/database failures are not misreported as duplicate accounts`
+- **Assertion:** Internal categories differ while secrets/PII are absent.
+- **Command:** `npm test`
+- **Expected result:** Classification tests pass.
+- **Actual result:** Baseline pass.
+- **Regression tests:** Build and auth adapter lifecycle.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Real SMTP delivery BLOCKED.
+- **Status:** OPEN
+
+## AUTH-005
+- **Priority:** P1
+- **Finding:** Full auth lifecycle/MFA integration coverage is incomplete.
+- **Root cause:** Existing coverage combines adapter/DB/static tests but lacks complete HTTP/browser journeys.
+- **Source files:** Auth routes/actions/services.
+- **Database changes:** Better Auth migrations.
+- **Implementation:** Adapter lifecycle baseline exists; expansion OPEN.
+- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`
+- **Test case:** Adapter lifecycle test.
+- **Assertion:** User/session/verification schema works.
+- **Command:** `npm run test:auth`
+- **Expected result:** Pass.
+- **Actual result:** 1/1 pass; required HTTP/browser cases remain NOT TESTED.
+- **Regression tests:** DB auth tests.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Browser/SMTP BLOCKED.
+- **Status:** OPEN
+
+## AUTH-006
+- **Priority:** P1
+- **Finding:** TOTP replay and server-side fresh-session authorization must hold.
+- **Root cause:** Sensitive assurance spans Better Auth hook, persistent DB guard and context enforcement.
+- **Source files:** `src/lib/better-auth.ts`, `src/lib/context.ts`, reauth actions.
+- **Database changes:** `20261202000006`
+- **Implementation:** Atomic digest consumption and POST reauthentication.
+- **Test file:** `tests/db/better-auth.test.mjs`
+- **Test case:** `TOTP replay consumption is persistent and atomic across connections`
+- **Assertion:** Exactly one concurrent consumption succeeds.
+- **Command:** `npm run test:db`
+- **Expected result:** Replay denied and app role denied.
+- **Actual result:** Baseline pass; recovery/disable HTTP coverage OPEN.
+- **Regression tests:** Auth architecture/build.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Browser authenticator BLOCKED.
+- **Status:** OPEN
+
+## STO-001
+- **Priority:** P1
+- **Finding:** R2 dry-run must perform zero persistent/destructive operations.
+- **Root cause:** Earlier route shared mutation path with normal cleanup.
+- **Source files:** `src/lib/storage/cleanup-runner.ts`, cleanup route/core.
+- **Database changes:** `20261202000009` read-only peek function.
+- **Implementation:** Dependency-separated read-only branch.
+- **Test file:** `tests/unit/storage-cleanup-runner.test.mjs`
+- **Test case:** `dry-run performs no destructive or persistent write, even with retries and orphans`
+- **Assertion:** Lease/audit/claim/finalize/remove/cursor calls are zero.
+- **Command:** `npm test`
+- **Expected result:** Forbidden calls absent.
+- **Actual result:** Baseline pass; broader edge cases OPEN.
+- **Regression tests:** Storage emulator.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Real R2 BLOCKED.
+- **Status:** OPEN
+
+## STO-002
+- **Priority:** P1
+- **Finding:** Full R2 lifecycle needs concurrency/recovery evidence.
+- **Root cause:** Cross-system DB/object operations can partially fail.
+- **Source files:** `src/dal/files.ts`, `src/lib/storage/*`.
+- **Database changes:** `20261202000007`, `000008`, `000009`.
+- **Implementation:** Reservations, confirmation, retry states, cursor/leases.
+- **Test file:** `tests/storage/files-storage.test.mjs`
+- **Test case:** `approved upload is stored, verified and recorded`; cross-school and mismatch/deletion cases.
+- **Assertion:** Authorized exact object lifecycle; denial/mismatch safe.
+- **Command:** `npm run test:storage`
+- **Expected result:** 8/8 pass.
+- **Actual result:** Baseline 8/8 pass; reservation concurrency expansion OPEN.
+- **Regression tests:** Storage unit suite.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** R2 CORS/checksum BLOCKED.
+- **Status:** OPEN
+
+## HEALTH-001
+- **Priority:** P1
+- **Finding:** Health must verify both pools/schema/role and sanitize output.
+- **Root cause:** Earlier endpoint checked only app DB and leaked raw errors.
+- **Source files:** health route, `auth-db-readiness.ts`.
+- **Database changes:** None.
+- **Implementation:** Sanitized mandatory/optional checks.
+- **Test file:** `tests/unit/auth-db-readiness.test.mjs`
+- **Test case:** `connection failures and public output never expose provider errors`
+- **Assertion:** Only stable category is public.
+- **Command:** `npm test`
+- **Expected result:** Secret/internal strings absent.
+- **Actual result:** Baseline pass; route-level simulation OPEN.
+- **Regression tests:** Production build.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Production health BLOCKED.
+- **Status:** OPEN
+
+## SEC-001
+- **Priority:** P1
+- **Finding:** Cross-cutting tenant/RLS/authorization regression audit.
+- **Root cause:** Broad multi-tenant surface and many security-definer functions.
+- **Source files:** DAL, context/permissions, migrations.
+- **Database changes:** Existing RLS migrations.
+- **Implementation:** Existing RLS/application permission layers.
+- **Test file:** `tests/db/security.test.mjs`, `tests/db/rls-hardening.test.mjs`
+- **Test case:** `School A user cannot insert into or modify School B`; permission/parent/platform negative suites.
+- **Assertion:** Cross-tenant reads/writes and escalation denied.
+- **Command:** `npm run test:db && npm run check:rls && npm run audit:rls`
+- **Expected result:** All pass; no bypass operations.
+- **Actual result:** Baseline pass; final re-audit OPEN.
+- **Regression tests:** Entire DB suite.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Production policy state BLOCKED.
+- **Status:** OPEN
+
+## FIN-001
+- **Priority:** P1
+- **Finding:** Expected amounts must not be represented as provider evidence; review paths must remain isolated/audited.
+- **Root cause:** Historical evidence lacked trustworthy provenance.
+- **Source files:** unmatched DAL/pages/actions.
+- **Database changes:** `20261202000003`, `000005`, `000008`.
+- **Implementation:** Expected/provider split, observations, immutable resolutions, separate workflows.
+- **Test file:** `tests/db/unmatched-payments.test.mjs`, `tests/db/platform-settlement.test.mjs`
+- **Test case:** Wrong invoice/amount/currency/reuse rejection; platform-only application.
+- **Assertion:** Only confirmed matching evidence applies once.
+- **Command:** `npm run test:db`
+- **Expected result:** All cases pass.
+- **Actual result:** Baseline pass.
+- **Regression tests:** Payment/security suites.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Production migration/data BLOCKED.
+- **Status:** OPEN
+
+## FIN-002
+- **Priority:** P1
+- **Finding:** Settlement/reconciliation/idempotency/financial integrity.
+- **Root cause:** Provider callbacks and workers require exact verification and atomicity.
+- **Source files:** `src/lib/payments/*`, payment/cron routes.
+- **Database changes:** settlement/operational migrations through `20261202000005`.
+- **Implementation:** Bound single-use tokens, exact values, roles, leases, late queue.
+- **Test file:** `tests/db/online-payments.test.mjs`, `tests/db/platform-settlement.test.mjs`, fee tests.
+- **Test case:** Duplicate settlement idempotency; wrong amount/currency; late success; token replay.
+- **Assertion:** No duplicate or unverified financial mutation.
+- **Command:** `npm run test:db`
+- **Expected result:** Pass.
+- **Actual result:** Baseline pass.
+- **Regression tests:** Unit reconciliation/payment tests.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** AzamPay sandbox/Production BLOCKED.
+- **Status:** OPEN
+
+## OPS-001
+- **Priority:** P1
+- **Finding:** Environment/provider readiness and legacy keys.
+- **Root cause:** Runtime/provider configuration spans Vercel/GitHub and cannot be proven from source.
+- **Source files:** `.env.example`, service modules, CI.
+- **Database changes:** None.
+- **Implementation:** Current key names and sanitized config health.
+- **Test file:** `tests/unit/auth-architecture.test.mjs`; CI obsolete-key scan.
+- **Test case:** `production configuration contains no insecure auth fallback or link preview`
+- **Assertion:** Current runtime contract has no Supabase/auth fallback.
+- **Command:** `npm test` plus CI credential gates.
+- **Expected result:** Pass.
+- **Actual result:** Baseline pass.
+- **Regression tests:** Build.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Variable names/scopes BLOCKED.
+- **Status:** OPEN
+
+## OPS-002
+- **Priority:** P1
+- **Finding:** Scheduled workers require bounded authenticated idempotent operation.
+- **Root cause:** External schedule alone is not execution evidence.
+- **Source files:** cron routes, workflow, `vercel.json`, worker services.
+- **Database changes:** Worker lease migrations.
+- **Implementation:** Bearer auth, leases, limits, retries and schedules.
+- **Test file:** reconciliation, reminder, SMS and DB worker tests.
+- **Test case:** queue bounded/fair/retried; SMS claim/requeue cap.
+- **Assertion:** Concurrent workers do not duplicate work.
+- **Command:** `npm test && npm run test:db`
+- **Expected result:** Pass.
+- **Actual result:** Baseline pass; observed schedule BLOCKED.
+- **Regression tests:** Build/source audit.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** GitHub/Vercel run history BLOCKED.
+- **Status:** OPEN
+
+## QA-001
+- **Priority:** P1
+- **Finding:** Missing HTTP/browser auth and route coverage.
+- **Root cause:** Local suite emphasizes DB/service integration.
+- **Source files:** Tests and auth/routes.
+- **Database changes:** None.
+- **Implementation:** Adapter test baseline; expansion OPEN.
+- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`
+- **Test case:** Adapter lifecycle.
+- **Assertion:** Core persistence works.
+- **Command:** `npm run test:auth`
+- **Expected result:** Pass.
+- **Actual result:** 1/1; browser journeys NOT TESTED.
+- **Regression tests:** CI.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Browser BLOCKED.
+- **Status:** OPEN
+
+## QA-002
+- **Priority:** P1
+- **Finding:** Full feature preservation/acceptance evidence.
+- **Root cause:** Broad product lacks automated browser suite.
+- **Source files:** All app/DAL/business services.
+- **Database changes:** All canonical migrations.
+- **Implementation:** Existing unit/DB/storage suites protect business operations.
+- **Test file:** Entire named suite; browser suite absent.
+- **Test case:** Platform onboarding, academics, finance, tenant, storage and worker cases listed in baseline.
+- **Assertion:** Persistence, permissions and outcomes remain correct.
+- **Command:** `npm run ci`
+- **Expected result:** All configured gates pass.
+- **Actual result:** Baseline pass; browser acceptance BLOCKED.
+- **Regression tests:** Full CI.
+- **CI run:** `46894492673` PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** Browser/providers BLOCKED.
+- **Status:** OPEN
+
+## OPS-003
+- **Priority:** P2
+- **Finding:** Vercel access/runtime/deployment configuration.
+- **Root cause:** External project settings and latest deployment failure unavailable locally.
+- **Source files:** `package.json`, `vercel.json`, operations docs.
+- **Database changes:** None.
+- **Implementation:** Node 22 repository target and owner guidance.
+- **Test file:** Production build.
+- **Test case:** Next build.
+- **Assertion:** Repository builds under Node 22.
+- **Command:** `npm run build`
+- **Expected result:** Pass.
+- **Actual result:** Local/CI pass; Vercel FAIL.
+- **Regression tests:** CI.
+- **CI run:** GitHub PASS; Vercel deployment failed.
+- **Commit SHA:** `73b1575...`
+- **External verification:** BLOCKED by Vercel credentials/approval.
+- **Status:** BLOCKED
+
+## OPS-004
+- **Priority:** P2
+- **Finding:** Branch protection and required checks governance.
+- **Root cause:** Integration lacks branch-protection API permission.
+- **Source files:** CI workflow/docs.
+- **Database changes:** None.
+- **Implementation:** Required workflow exists; settings recommendations documented.
+- **Test file:** Hosted CI.
+- **Test case:** `verify` job.
+- **Assertion:** All gates pass.
+- **Command:** `gh run view 46894492673`
+- **Expected result:** Success.
+- **Actual result:** Success; protection query 403.
+- **Regression tests:** N/A.
+- **CI run:** PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** BLOCKED.
+- **Status:** BLOCKED
+
+## OPS-005
+- **Priority:** P2
+- **Finding:** TLS and Node consistency.
+- **Root cause:** External Neon/Vercel behavior cannot be inferred from docs.
+- **Source files:** `.env.example`, `package.json`, CI, operations docs.
+- **Database changes:** None.
+- **Implementation:** Node 22 pin and Preview-first verify-full instructions.
+- **Test file:** CI build.
+- **Test case:** Production build under Node 22.
+- **Assertion:** Build succeeds.
+- **Command:** `npm run build`
+- **Expected result:** Pass.
+- **Actual result:** Pass; Neon TLS/Vercel selection BLOCKED.
+- **Regression tests:** CI.
+- **CI run:** PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** BLOCKED.
+- **Status:** OPEN
+
+## DOC-001
+- **Priority:** P2
+- **Finding:** Stale operational instructions.
+- **Root cause:** Historical phases remained discoverable.
+- **Source files:** README and docs listed in issue.
+- **Database changes:** None.
+- **Implementation:** Current Neon/Better Auth/R2 docs; historical warnings.
+- **Test file:** CI obsolete-key/dependency scan.
+- **Test case:** Block obsolete hosted-service dependencies/fallbacks.
+- **Assertion:** Active runtime docs/config do not require Supabase.
+- **Command:** CI verify.
+- **Expected result:** Pass.
+- **Actual result:** Baseline pass; final review OPEN.
+- **Regression tests:** Documentation grep.
+- **CI run:** PASS.
+- **Commit SHA:** `73b1575...`
+- **External verification:** None.
+- **Status:** OPEN
+
+## DOC-002
+- **Priority:** P2
+- **Finding:** Formal matrix and completeness CI gate required.
+- **Root cause:** Existing checklist was not mechanically checked.
+- **Source files:** This matrix, issue register, future checker/CI.
+- **Database changes:** None.
+- **Implementation:** Matrix created; checker OPEN.
+- **Test file:** Not yet created.
+- **Test case:** Traceability completeness.
+- **Assertion:** Every register ID and mandatory field exists.
+- **Command:** NOT TESTED.
+- **Expected result:** Fail closed on omission.
+- **Actual result:** NOT TESTED.
+- **Regression tests:** CI.
+- **CI run:** Not yet included.
+- **Commit SHA:** Pending.
+- **External verification:** None.
+- **Status:** OPEN
+
+## AUTH-007
+- **Priority:** P1
+- **Finding:** Same database name can produce misleading target all-clear.
+- **Root cause:** No authoritative expected endpoint identity contract.
+- **Source files:** Readiness/preflight.
+- **Database changes:** Potential marker strategy under AUTH-002.
+- **Implementation:** OPEN.
+- **Test file:** Future readiness test.
+- **Test case:** Same DB name, different target identity.
+- **Assertion:** Must not return full verified target.
+- **Command:** NOT TESTED.
+- **Expected result:** Distinct target fails or is explicitly unverified.
+- **Actual result:** NOT TESTED.
+- **Regression tests:** Auth readiness.
+- **CI run:** Pending.
+- **Commit SHA:** Pending.
+- **External verification:** Neon metadata BLOCKED.
+- **Status:** OPEN
+
+## OPS-006
+- **Priority:** P1
+- **Finding:** Latest Vercel deployment failed with inaccessible logs.
+- **Root cause:** Unknown without Vercel owner credentials; local and GitHub build pass.
+- **Source files:** Deployment/configuration may be implicated; no assumption made.
+- **Database changes:** Unknown.
+- **Implementation:** Repository diagnostics complete; external inspection required.
+- **Test file:** GitHub CI/build.
+- **Test case:** Production build.
+- **Assertion:** Repository build succeeds.
+- **Command:** `npm run build`; owner: `npx vercel inspect dpl_AaZKGGfSHJJbNb749nVomYyF4JkB --logs`
+- **Expected result:** Local build pass; owner obtains sanitized root category.
+- **Actual result:** Local/GitHub PASS; Vercel FAIL; CLI blocked by missing credentials.
+- **Regression tests:** Full CI.
+- **CI run:** GitHub PASS, Vercel FAIL.
+- **Commit SHA:** `73b1575...`
+- **External verification:** BLOCKED.
+- **Status:** BLOCKED
