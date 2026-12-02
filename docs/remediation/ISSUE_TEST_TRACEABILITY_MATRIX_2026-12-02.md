@@ -217,18 +217,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Provider callbacks and workers require exact verification and atomicity.
 - **Source files:** `src/lib/payments/*`, payment/cron routes.
 - **Database changes:** settlement/operational migrations through `20261202000005`.
-- **Implementation:** Bound single-use tokens, exact values, roles, leases, late queue.
-- **Test file:** `tests/db/online-payments.test.mjs`, `tests/db/platform-settlement.test.mjs`, fee tests.
-- **Test case:** Duplicate settlement idempotency; wrong amount/currency; late success; token replay.
-- **Assertion:** No duplicate or unverified financial mutation.
-- **Command:** `npm run test:db`
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Unit reconciliation/payment tests.
+- **Implementation:** Domain/order/value-bound single-use settlement tokens, isolated settlement role, exact amount/currency validation, idempotent payment/receipt/renewal, fair leased reconciliation and late-success review queue.
+- **Test file:** `tests/db/online-payments.test.mjs`, `tests/db/platform-settlement.test.mjs`, `tests/db/fee-engine.test.mjs`, payment/reconciliation unit suites.
+- **Test case:** Duplicate settlement idempotency; wrong amount/currency/domain; expired/reused token; late success; concurrent invoice sequence; reconciliation fairness/leases/backoff/outage tail.
+- **Assertion:** No duplicate, cross-domain or unverified financial mutation; outages do not silently close paid orders.
+- **Command:** `npx tsx --test tests/db/online-payments.test.mjs tests/db/platform-settlement.test.mjs tests/db/fee-engine.test.mjs` and payment/reconciliation unit tests.
+- **Expected result:** Focused DB and unit suites pass.
+- **Actual result:** 75/75 focused DB and 11/11 focused unit tests passed; full DB 167/167 passed under `authenticated`.
+- **Regression tests:** Fee parity, billing cycles, installments, discounts, tenant/RLS and unmatched evidence suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** AzamPay sandbox/Production BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/disposable DB); AzamPay sandbox/Production acceptance BLOCKED
 
 ## OPS-001
 - **Priority:** P1
