@@ -494,7 +494,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Implementation:** Claim action validates token shape, hashes it, catches only database work, maps errors safely, and redirects after the catch. Duplicate action was removed.
 - **Tests:** Success navigation plus expired/revoked/used/wrong-account/cross-school safe failures.
 - **Expected assertions:** Redirect occurs outside catch; no raw SQL/driver/framework message reaches users; token transaction semantics remain.
-- **Actual result:** Unit claim tests 3/3 and guardian DB tests 7/7 passed, including replay, expiry, supersession, wrong-account and cross-tenant behavior. A Playwright success journey was added; hosted execution remains part of final CI evidence.
+- **Actual result:** Unit claim tests 3/3 and guardian DB tests 7/7 passed, including replay, expiry, supersession, wrong-account and cross-tenant behavior. A Playwright success journey was added and passed in hosted CI run `46943382860` (Chromium suite 3/3).
 - **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
