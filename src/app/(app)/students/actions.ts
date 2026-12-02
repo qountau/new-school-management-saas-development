@@ -5,12 +5,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionState } from "@/lib/action-types";
 import { done, failed, parseForm, safe } from "@/lib/actions";
-import { requireSchool, requireUser } from "@/lib/context";
-import { createHash, randomBytes } from "node:crypto";
+import { requireSchool } from "@/lib/context";
+import { randomBytes } from "node:crypto";
 import { one, withUser } from "@/lib/db";
 import { createStudent, updateStudentStatus } from "@/dal/students";
 import { need } from "@/dal/guard";
 import { dateStr, email, optEmail, optPhone, optText, text, uuid } from "@/lib/validation";
+import { hashGuardianInvitationToken } from "@/lib/guardian-invitations";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const RELATIONSHIPS = ["mother", "father", "guardian", "grandparent", "sibling", "other"] as const;
@@ -221,7 +222,7 @@ export async function enrollStudentAction(_p: ActionState, fd: FormData): Promis
 
 /** Raw token: 192 bits of entropy, shown to staff exactly once; only its SHA-256 hash is stored. */
 const newInvitationToken = () => "gi_" + randomBytes(24).toString("hex");
-const sha256hex = (v: string) => createHash("sha256").update(v, "utf8").digest("hex");
+
 
 export async function generateInvitationLinkAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -232,7 +233,7 @@ export async function generateInvitationLinkAction(_p: ActionState, fd: FormData
 
     const token = newInvitationToken();
     await withUser(ctx.userId, (db) =>
-      db.query("select public.create_guardian_invitation($1,$2,$3,$4)", [guardianId, studentId, sha256hex(token), 14]));
+      db.query("select public.create_guardian_invitation($1,$2,$3,$4)", [guardianId, studentId, hashGuardianInvitationToken(token), 14]));
 
     return { ok: true, message: token, ts: Date.now() };
   });
@@ -248,19 +249,5 @@ export async function revokeGuardianAccessAction(_p: ActionState, fd: FormData):
       db.query("select public.set_student_guardian_active($1,$2,$3)", [p.data.student_id, p.data.guardian_id, p.data.active === "true"]));
     revalidatePath(`/students/${p.data.student_id}`);
     return done("msg.saved");
-  });
-}
-
-export async function claimInvitationAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return safe(async () => {
-    const ctx = await requireUser();
-    const token = String(fd.get("token") ?? "").trim();
-    if (token.length < 10 || token.length > 200) return failed("err.invalid");
-
-    await withUser(ctx.userId, (db) =>
-      db.query("select public.claim_guardian_invitation($1)", [sha256hex(token)]));
-
-    revalidatePath("/dashboard");
-    redirect("/dashboard");
   });
 }

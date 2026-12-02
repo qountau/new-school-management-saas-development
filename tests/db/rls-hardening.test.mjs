@@ -222,6 +222,16 @@ describe("guardian invitations (parent portal)", () => {
     await denied(as(U.parent2, "select public.claim_guardian_invitation($1)", [t4]), /expired/);
   });
 
+  test("a different account cannot take over an already-owned guardian identity", async () => {
+    const student = (await as(U.owner, "insert into public.students (school_id,first_name,last_name,gender,date_of_birth) values ($1,'Owned','Guardian','female','2018-04-04') returning id", [S])).rows[0].id;
+    const guardian = (await as(U.owner, "insert into public.guardians (school_id,full_name,phone,email,user_id) values ($1,'Owned Guardian','0714','owned@test.local',$2) returning id", [S, U.owner])).rows[0].id;
+    await as(U.owner, "insert into public.student_guardians (school_id,student_id,guardian_id,relationship) values ($1,$2,$3,'guardian')", [S, student, guardian]);
+    const hash = sha(`gi_owned_${tag}`);
+    await as(U.owner, "select public.create_guardian_invitation($1,$2,$3,14)", [guardian, student, hash]);
+    await denied(as(U.parent2, "select public.claim_guardian_invitation($1)", [hash]), /already linked to another account/);
+    assert.equal((await root("select user_id from public.guardians where id=$1", [guardian])).rows[0].user_id, U.owner);
+  });
+
   test("revoking the link hides the child from the parent's every read path", async () => {
     // parent is linked; sees the child now
     assert.equal((await as(U.parent, "select count(*)::int n from public.students where id=$1", [student1])).rows[0].n, 1);

@@ -1,0 +1,7 @@
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {test} from "node:test";
+import {guardianClaimErrorMessage,hashGuardianInvitationToken} from "../../src/lib/guardian-invitations.ts";
+test("raw guardian invitation tokens are hashed before database use",()=>{const raw="gi_"+"a".repeat(48);assert.equal(hashGuardianInvitationToken(raw),createHash("sha256").update(raw).digest("hex"));assert.notEqual(hashGuardianInvitationToken(raw),raw);});
+test("guardian claim errors are stable and never expose database details",()=>{for(const code of ["54000","P0002","23514","22023","XX000"]){const secret=`raw-provider-detail-${code}`;const message=guardianClaimErrorMessage(Object.assign(new Error(secret),{code}));assert.ok(!message.includes(secret));}});
+test("claim action catches only database work and redirects afterward",async()=>{const {readFile}=await import("node:fs/promises");const source=await readFile("src/app/claim/actions.ts","utf8"),form=await readFile("src/app/claim/claim-form.tsx","utf8"),studentActions=await readFile("src/app/(app)/students/actions.ts","utf8");const tryAt=source.indexOf("try{"),catchAt=source.indexOf("}catch"),redirectAt=source.indexOf('redirect("/dashboard")');assert.ok(tryAt>=0&&catchAt>tryAt&&redirectAt>catchAt,"redirect must be after the database-only catch");assert.match(source,/hashGuardianInvitationToken\(token\)/);assert.match(form,/from ["']\.\/actions["']/);assert.doesNotMatch(studentActions,/export async function claimInvitationAction/);});
