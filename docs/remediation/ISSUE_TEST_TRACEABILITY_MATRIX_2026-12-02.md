@@ -442,18 +442,18 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## ONB-001
 - **Priority:** P1
-- **Finding:** School self-registration policy is enforced by the final SQL function and page rendering, but not independently by the server action; current tests do not prove all fail-closed states and limit/atomicity together.
-- **Root cause:** Policy checks were duplicated incompletely across UI and SQL during platform-owned onboarding migration.
-- **Source files:** `src/app/onboarding/page.tsx`, `src/app/onboarding/actions.ts`, `db/migrations/20260101000003_school_onboarding.sql`, `db/migrations/20260101000018_platform_provisioning.sql`.
-- **Database changes:** To be determined after exact current-function verification; historical migrations will not be edited.
-- **Implementation:** OPEN — establish one shared application policy helper and retain authoritative SQL enforcement.
-- **Tests:** Current direct SQL onboarding cases plus new action and missing/invalid-setting/limit/platform-admin cases required.
-- **Expected assertions:** Unauthenticated/disabled/invalid/missing cases deny; platform admin and explicitly enabled self-service succeed; direct SQL cannot bypass; atomic objects/audit and five-school limit remain.
-- **Actual result:** Baseline at `8d7b559`: final SQL checks exact `on` or platform admin, but the action invokes SQL without its own policy check; coverage is incomplete.
-- **Regression/security review:** Pending implementation; no Production operation performed.
-- **External verification:** None required for repository authorization contract; Production migration state remains under existing AUTH/OPS blockers.
-- **Owner action:** None for repository fix.
-- **Status:** OPEN
+- **Finding:** The final SQL function already enforced platform-admin/explicit-self-service policy, but the server action did not independently check it and coverage omitted fail-closed settings, direct invocation, limit and complete atomicity.
+- **Root cause:** Migration `20260101000018` repaired the authoritative SQL policy after the initial onboarding function, while page/action policy remained duplicated and the action was never updated.
+- **Source files:** `src/lib/onboarding-policy.ts`, `src/app/onboarding/page.tsx`, `src/app/onboarding/actions.ts`, `db/migrations/20260101000018_platform_provisioning.sql`, `tests/unit/onboarding-policy.test.mjs`, `tests/db/onboarding-policy.test.mjs`, `tests/db/billing.test.mjs`.
+- **Database changes:** None. The canonical final migration already uses `SECURITY DEFINER`, empty search path, authenticated-only execution and exact `on`/platform-admin authorization; historical migrations were not edited.
+- **Implementation:** Page and action now call one shared application policy; only exact persisted `on` enables ordinary users, while verified platform admins bypass the setting. The SQL function remains authoritative against direct calls. The action returns safe invite-only UX before parsing or calling SQL.
+- **Tests:** Unit policy/wiring 4/4; focused disposable-DB direct invocation/atomicity/limit 5/5; full unit and DB regressions.
+- **Expected assertions:** Unauthenticated, ordinary-off, invalid and missing setting calls deny; platform admin succeeds; explicit ordinary enablement succeeds; school/settings/main campus/nine roles/owner membership/owner role/audit are atomic; sixth school is denied.
+- **Actual result:** At implementation commit `f480579`, focused unit 4/4 and DB 5/5 passed; typecheck/lint passed; full unit 191/191 and full DB 172/172 passed. An initial full-DB run exposed pre-existing persisted-setting fixture dependence in `billing.test`; explicit off-state setup made it deterministic and the rerun passed.
+- **Regression/security review:** No SQL privilege, RLS policy, platform-admin boundary, limit or transaction body changed. Review confirmed direct invocation remains fail closed and the application check is defense in depth rather than the authority.
+- **External verification:** No external service is required for this repository authorization contract. Production deployment/migration identity remains tracked by existing AUTH/OPS owner blockers, not ONB-001.
+- **Owner action:** None for ONB-001.
+- **Status:** RESOLVED
 
 ## JOIN-001
 - **Priority:** P1
