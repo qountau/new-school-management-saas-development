@@ -3,20 +3,16 @@
 import { z } from "zod";
 import { one, withUser } from "@/lib/db";
 import { requireUser } from "@/lib/context";
-
-const ROLE_ALLOWLIST = [
-  "headmaster", "administrator", "academic_officer",
-  "teacher", "accountant", "receptionist", "parent"
-] as const;
+import { STAFF_JOIN_ROLE_KEYS, staffJoinErrorMessage } from "@/lib/staff-onboarding";
 
 const schema = z.object({
   invite_code: z.string().trim().min(4).max(32),
   full_name:   z.string().trim().min(2).max(160),
   phone:       z.string().trim().max(32).optional().or(z.literal("")),
-  role:        z.enum(ROLE_ALLOWLIST),
+  role:        z.enum(STAFF_JOIN_ROLE_KEYS),
 });
 
-export type JoinState = { ok?: boolean; isParent?: boolean; message?: string; ts?: number };
+export type JoinState = { ok?: boolean; requestId?: string; message?: string; ts?: number };
 
 export async function submitJoinRequest(_p: JoinState, fd: FormData): Promise<JoinState> {
   const ctx = await requireUser();
@@ -26,29 +22,20 @@ export async function submitJoinRequest(_p: JoinState, fd: FormData): Promise<Jo
   }
   
   try {
-    const res = await withUser(ctx.userId, async (db) => {
-      const r = await one<{ status: string }>(db, 
-        "select public.request_staff_registration($1,$2,$3,$4) as status", [
+    const requestId = await withUser(ctx.userId, async (db) => {
+      const r = await one<{ request_id: string }>(db,
+        "select public.request_staff_registration($1,$2,$3,$4) as request_id", [
         parsed.data.invite_code.trim().toUpperCase(),
         parsed.data.full_name,
         parsed.data.phone || null,
         parsed.data.role,
       ]);
-      return r?.status;
+      return r?.request_id;
     });
 
-    if (res === 'approved') {
-       return { ok: true, isParent: true, message: "Welcome! You have successfully joined the school.", ts: Date.now() };
-    }
-
-    return {
-      ok: true,
-      message: "Request sent. The school owner will review it shortly.",
-      ts: Date.now(),
-    };
-  } catch (err: any) {
-    const msg = String(err?.message ?? "Could not submit request.");
-    const clean = msg.replace(/^error:\s*/i, "").split("\n")[0];
-    return { ok: false, message: clean, ts: Date.now() };
+    if (!requestId) return { ok: false, message: "Could not submit the request. Please try again later.", ts: Date.now() };
+    return { ok: true, requestId, message: "Request sent. An authorized school administrator will review it.", ts: Date.now() };
+  } catch (error: unknown) {
+    return { ok: false, message: staffJoinErrorMessage(error), ts: Date.now() };
   }
 }

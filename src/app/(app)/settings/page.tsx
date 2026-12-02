@@ -34,7 +34,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <div className="panel mb-6 flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
         <div>
           <h2 className="text-lg font-semibold text-ink">School Invite Code</h2>
-          <p className="text-sm text-muted">Share this code with your staff and parents so they can join your school portal.</p>
+          <p className="text-sm text-muted">Share this code only with staff who should request access. Parents use student-specific guardian invitations.</p>
         </div>
         <div className="rounded-md border border-brand/20 bg-sage px-6 py-3 font-mono text-2xl font-bold tracking-widest text-brand">
           {inviteCode || "Not generated"}

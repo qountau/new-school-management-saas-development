@@ -1,7 +1,7 @@
 import pg from "pg";
 import {hashPassword} from "@better-auth/utils/password";
-import {randomUUID} from "node:crypto";
-import {E2E_EMAIL,E2E_PASSWORD,E2E_SCHOOL} from "./fixture";
+import {createHash,randomUUID} from "node:crypto";
+import {E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_SCHOOL} from "./fixture";
 export default async function setup(){
  const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
  try{
@@ -12,6 +12,14 @@ export default async function setup(){
   await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$3,$4)',[id,"credential",id,password]);
   await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[id,E2E_EMAIL,{full_name:"Browser Acceptance"}]);
   await db.query("update public.system_settings set value='on' where key='self_service_school_registration'");
-  await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);await db.query("select public.register_school($1,$2,'primary')",[E2E_SCHOOL,`browser-${id.slice(0,8)}`]);await db.query("commit");
+  await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);const school=(await db.query("select public.register_school($1,$2,'primary') id",[E2E_SCHOOL,`browser-${id.slice(0,8)}`])).rows[0].id;await db.query("commit");
+  const parentId=randomUUID(),parentPassword=await hashPassword(E2E_PARENT_PASSWORD);
+  await db.query('insert into better_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,true)',[parentId,"Browser Parent",E2E_PARENT_EMAIL]);
+  await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$3,$4)',[parentId,"credential",parentId,parentPassword]);
+  await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[parentId,E2E_PARENT_EMAIL,{full_name:"Browser Parent"}]);
+  const student=(await db.query("insert into public.students(school_id,first_name,last_name,gender,date_of_birth) values($1,'Claim','Child','female','2018-01-01') returning id",[school])).rows[0].id;
+  const guardian=(await db.query("insert into public.guardians(school_id,full_name,email) values($1,'Browser Parent',$2) returning id",[school,E2E_PARENT_EMAIL])).rows[0].id;
+  await db.query("insert into public.student_guardians(school_id,student_id,guardian_id,relationship) values($1,$2,$3,'guardian')",[school,student,guardian]);
+  await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);await db.query("select public.create_guardian_invitation($1,$2,$3,14)",[guardian,student,createHash("sha256").update(E2E_GUARDIAN_TOKEN).digest("hex")]);await db.query("commit");
  }finally{await db.end();}
 }

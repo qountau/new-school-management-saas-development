@@ -3,14 +3,14 @@ import { Wordmark } from "@/components/shell/logo";
 import { ActionForm, FormSection, SelectField, SubmitButton, TextField } from "@/components/ui/Form";
 import { requireUser, getT } from "@/lib/context";
 import { logout } from "@/app/actions/session";
-import { one, withUser } from "@/lib/db";
+import { canProvisionSchool } from "@/lib/onboarding-policy";
 import { registerSchool } from "./actions";
 
 export default async function OnboardingPage() {
   const ctx = await requireUser();
   const t = await getT();
-  // Schools are created by the platform owner. Self-service stays closed unless explicitly switched on.
-  const open = ctx.isPlatformAdmin || (await withUser(ctx.userId, (db) => one<{ value: string }>(db, "select value from public.system_settings where key = 'self_service_school_registration'")))?.value === "on";
+  // Shared application policy mirrors the authoritative guard inside register_school().
+  const open = await canProvisionSchool(ctx);
   if (!open) {
     return (
       <div className="min-h-dvh">

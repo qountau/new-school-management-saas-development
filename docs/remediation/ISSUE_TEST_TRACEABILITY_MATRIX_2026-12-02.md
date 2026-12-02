@@ -439,3 +439,108 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Commit SHA:** `73b1575...`
 - **External verification:** BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED
+
+## ONB-001
+- **Priority:** P1
+- **Finding:** The final SQL function already enforced platform-admin/explicit-self-service policy, but the server action did not independently check it and coverage omitted fail-closed settings, direct invocation, limit and complete atomicity.
+- **Root cause:** Migration `20260101000018` repaired the authoritative SQL policy after the initial onboarding function, while page/action policy remained duplicated and the action was never updated.
+- **Source files:** `src/lib/onboarding-policy.ts`, `src/app/onboarding/page.tsx`, `src/app/onboarding/actions.ts`, `db/migrations/20260101000018_platform_provisioning.sql`, `tests/unit/onboarding-policy.test.mjs`, `tests/db/onboarding-policy.test.mjs`, `tests/db/billing.test.mjs`.
+- **Database changes:** None. The canonical final migration already uses `SECURITY DEFINER`, empty search path, authenticated-only execution and exact `on`/platform-admin authorization; historical migrations were not edited.
+- **Implementation:** Page and action now call one shared application policy; only exact persisted `on` enables ordinary users, while verified platform admins bypass the setting. The SQL function remains authoritative against direct calls. The action returns safe invite-only UX before parsing or calling SQL.
+- **Tests:** Unit policy/wiring 4/4; focused disposable-DB direct invocation/atomicity/limit 5/5; full unit and DB regressions.
+- **Expected assertions:** Unauthenticated, ordinary-off, invalid and missing setting calls deny; platform admin succeeds; explicit ordinary enablement succeeds; school/settings/main campus/nine roles/owner membership/owner role/audit are atomic; sixth school is denied.
+- **Actual result:** At implementation commit `f480579`, focused unit 4/4 and DB 5/5 passed; typecheck/lint passed; full unit 191/191 and full DB 172/172 passed. An initial full-DB run exposed pre-existing persisted-setting fixture dependence in `billing.test`; explicit off-state setup made it deterministic and the rerun passed.
+- **Regression/security review:** No SQL privilege, RLS policy, platform-admin boundary, limit or transaction body changed. Review confirmed direct invocation remains fail closed and the application check is defense in depth rather than the authority.
+- **External verification:** No external service is required for this repository authorization contract. Production deployment/migration identity remains tracked by existing AUTH/OPS owner blockers, not ONB-001.
+- **Owner action:** None for ONB-001.
+- **Status:** RESOLVED
+
+## JOIN-001
+- **Priority:** P1
+- **Finding:** Generic join UI/action mixes parent and staff onboarding and has incompatible role/return contracts.
+- **Root cause:** UI expects instant parent status text while staff SQL returns UUID and excludes parent; canonical guardian onboarding is a separate student-specific token flow.
+- **Source files:** `src/app/join/**`, `src/app/claim/**`, staff and guardian SQL/DAL.
+- **Database changes:** Forward repair expected with STAFF-001; historical migrations remain immutable.
+- **Implementation:** `/join` is staff-only with six canonical roles, always creates a pending UUID request, and directs guardians to the student-specific `/claim` flow. Settings copy no longer advertises parent use.
+- **Tests:** Staff request/review/access and guardian claim/expiry/revocation/replay/wrong-account/cross-school/UI state.
+- **Expected assertions:** Generic school code never grants parent/child access; staff roles and outcomes match canonical database state.
+- **Actual result:** Unit contract tests 3/3; focused DB staff tests 6/6; guardian RLS tests 7/7; typecheck/lint and full regressions passed. Generic code cannot request parent/legacy roles.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** None required for repository contract.
+- **Owner action:** None for repository fix.
+- **Status:** RESOLVED
+
+## STAFF-001
+- **Priority:** P1
+- **Finding:** Staff request and review functions reference absent legacy `public.school_members` rather than canonical memberships/roles.
+- **Root cause:** Migration `20260101000016` was authored against a superseded schema and no later migration replaced its function bodies.
+- **Source files:** Staff migration/functions, join action, staff-request actions/page, context/permission schema.
+- **Database changes:** New forward-only function/index/grant/RLS repair required.
+- **Implementation:** Forward migration `20261202000011_staff_onboarding_canonical.sql` replaces both functions with canonical memberships/roles, row locking, `members.manage`, anti-escalation, audit and safe grants.
+- **Tests:** Fresh install, previous-state upgrade, idempotent rerun and end-to-end request/approve/reject/role/access tests.
+- **Expected assertions:** Canonical membership and role ID are created once, anti-escalation and tenant authorization hold, context sees approved staff.
+- **Actual result:** Fresh PostgreSQL database applied all 55 migrations; no legacy relation/reference remained. Upgrade verification passed 39 base + 16 upgrade and idempotent rerun. Focused DB 6/6 and full DB 181/181 passed.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** Production migration application remains owner-controlled after repository verification.
+- **Owner action:** Apply approved migration only after backup/change approval.
+- **Status:** RESOLVED
+
+## AUTH-CLAIM-001
+- **Priority:** P1
+- **Finding:** Guardian claim redirects inside a broad catch and returns raw exceptions.
+- **Root cause:** Framework redirect control flow and database exceptions are not separated.
+- **Source files:** `src/app/claim/actions.ts`, claim UI and guardian invitation SQL.
+- **Database changes:** None expected.
+- **Implementation:** Claim action validates token shape, hashes it, catches only database work, maps errors safely, and redirects after the catch. Duplicate action was removed.
+- **Tests:** Success navigation plus expired/revoked/used/wrong-account/cross-school safe failures.
+- **Expected assertions:** Redirect occurs outside catch; no raw SQL/driver/framework message reaches users; token transaction semantics remain.
+- **Actual result:** Unit claim tests 3/3 and guardian DB tests 7/7 passed, including replay, expiry, supersession, wrong-account and cross-tenant behavior. A Playwright success journey was added and passed in hosted CI run `46943382860` (Chromium suite 3/3).
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** RESOLVED
+
+## PERM-001
+- **Priority:** P2
+- **Finding:** TypeScript permissions/role templates differ from canonical SQL keys and grants.
+- **Root cause:** Two manually maintained catalogues evolved independently.
+- **Source files:** `src/lib/permissions.ts`, role/permission migrations, context/nav/DAL/actions.
+- **Database changes:** To be determined after complete reference/catalog diff.
+- **Implementation:** TypeScript catalogue and role templates now mirror the 30 canonical SQL permission keys and nine canonical role keys.
+- **Tests:** Catalogue/reference/navigation/action consistency CI gate.
+- **Expected assertions:** Every referenced permission/role exists and UI exposure agrees with effective authorization.
+- **Actual result:** Unit catalogue tests 3/3 and live disposable-DB catalogue tests 2/2 passed; typecheck/lint passed.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** RESOLVED
+
+## DEBUG-001
+- **Priority:** P2
+- **Finding:** `/debug` exposes context and staff-request data to any active school member.
+- **Root cause:** Development diagnostics were shipped in the authenticated route tree without environment/admin restriction.
+- **Source files:** `src/app/(app)/debug/page.tsx` and route/navigation tests.
+- **Database changes:** None.
+- **Implementation:** Removed the production `/debug` route.
+- **Tests:** Production absence and unauthorized denial.
+- **Expected assertions:** Ordinary members cannot access context/request diagnostics.
+- **Actual result:** Unit route-absence assertion passed; typecheck/lint passed after clearing stale generated Next types.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** RESOLVED
+
+## DEBUG-002
+- **Priority:** P2
+- **Finding:** Staff-request page lacks explicit application-layer permission enforcement.
+- **Root cause:** Page relied on RLS/SQL while navigation and actions used inconsistent permission names.
+- **Source files:** `src/app/(app)/settings/staff-requests/**`, `src/lib/nav.ts`, staff SQL functions.
+- **Database changes:** Coordinated with STAFF-001/PERM-001 if permission key changes are required.
+- **Implementation:** Staff-request page and review actions now require canonical `members.manage`; SQL independently enforces the same permission.
+- **Tests:** Permitted and denied page/action roles.
+- **Expected assertions:** Only canonical member managers can view/review requests; SQL remains independent enforcement.
+- **Actual result:** Unit authorization source assertion and DB unauthorized-review test passed; focused staff DB suite 6/6.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** RESOLVED

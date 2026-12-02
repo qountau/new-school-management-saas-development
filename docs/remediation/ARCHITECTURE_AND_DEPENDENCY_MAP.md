@@ -1,62 +1,56 @@
-# ShuleDesk architecture and dependency map
+# ShuleDesk current architecture and dependency map
 
-> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
-
-Verified against branch `arena/3d0426f8-new-school-management-saas-dev`, base commit `5ddef9bf9abefb0f29ef463c22f1bc081991191b`, on 2026-12-02.
+Verified from exact `master` commit `8d7b55988efc975bbd9b8b2199be96efa967b4c4` on 2026-12-02. This document replaces its historical Supabase-era content; the architecture remains Neon PostgreSQL plus self-managed Better Auth.
 
 ## Runtime layers
 
-| Layer | Primary paths | Security / dependency boundary |
+| Layer | Primary paths | Enforcement boundary |
 |---|---|---|
-| Next.js UI and Server Actions | `src/app/(app)`, `src/app/(auth)`, `src/app/platform` | Calls DAL or narrow server libraries; school IDs from forms are re-authorized under RLS. |
-| Session authentication | `src/lib/auth.ts`, `src/proxy.ts`, `src/app/auth/callback/route.ts` | Supabase SSR in Production; `getUser()` validates sessions. Local scrypt mode is refused in Production. |
-| Request context / authorization | `src/lib/context.ts`, `src/dal/guard.ts` | Resolves `auth.uid()`, active memberships, roles and permissions; platform-admin and school duties remain separate. |
-| Restricted database access | `src/lib/db.ts`, `src/db/index.ts` | Transaction-local `SET LOCAL ROLE`, JWT subject/role settings, role capability validation, pooled-state isolation. |
-| DAL | `src/dal/*.ts` | Parameterized SQL under `withUser`; RLS is the final tenant boundary. |
-| Database schema / finance source of truth | `db/migrations/*.sql` | PostgreSQL constraints, RLS, security-definer functions, row locks, idempotency keys, immutable financial records. |
-| School payments | `src/app/(app)/finance/payments/online/actions.ts`, `src/lib/payments/webhook.ts`, `src/lib/payments/azampay/*` | Provider status is independently verified; one-time settlement token binds school/order/amount/currency/IDs/domain. |
-| Platform subscription payments | `src/app/api/payments/platform/*`, `src/lib/payments/platform-settlement.ts`, `platform-reconcile-core.ts` | Separate tables, credentials, settlement domain and receipts; late payments enter review. |
-| SMS | `src/lib/sms/*`, `src/app/api/cron/sms` | Outbox claim/report procedures and provider adapter. Live Beem delivery remains externally unverified. |
-| Private storage | `src/dal/files.ts`, `src/lib/storage/*`, `src/app/api/cron/r2-cleanup` | Tenant-prefixed keys, signed intents, short-lived URLs, RLS metadata, paginated safe cleanup. |
-| Scheduled work | `src/app/api/cron/*`, `vercel.json`, `.github/workflows/reconcile-payments.yml` | Bearer `CRON_SECRET`, idempotent DB procedures/leases; GitHub scheduler supplies five-minute reconciliation on Hobby hosting. |
-| Verification / release gate | `tests`, `scripts/check-rls.mjs`, `scripts/audit-rls-writes.mjs`, `.github/workflows/ci.yml` | Fresh/upgrade migrations, unit/DB/storage suites, role checks, history secret scan, npm audit and build. |
+| Next.js App Router UI/actions | `src/app/**` | Server actions validate input and require user/school/platform context; UI visibility is never the sole authorization control. |
+| Better Auth | `src/lib/better-auth.ts`, `src/db/auth.ts`, `src/app/api/auth/[...all]` | Dedicated direct `better_auth_runtime` login, exact schema contract, email verification, recovery, sessions and MFA. |
+| Request context | `src/lib/context.ts`, `src/proxy.ts` | Resolves Better Auth session to `auth.users`, active school memberships, canonical role keys/permissions and platform-admin status. |
+| Application database | `src/db/index.ts`, `src/lib/db.ts` | Pooled app connection enters restricted `authenticated` role and transaction-local subject; no owner credential is used for request authorization. |
+| DAL/business actions | `src/dal/**`, route/action modules | Parameterized SQL under `withUser`; explicit permission checks plus PostgreSQL RLS/security-definer guards. |
+| Canonical schema | `db/migrations/*.sql` | 54 forward migrations; constraints, composite tenant keys, RLS, safe security-definer functions, grants and audit records. |
+| Private storage | `src/dal/files.ts`, `src/lib/storage/**` | Reservation/quota, tenant-prefixed keys, checksum/metadata confirmation, short-lived signed URLs, durable deletion/retry and read-only dry-run. |
+| School payments | `src/lib/payments/gateway.ts`, `src/lib/payments/webhook.ts`, school payment routes | Per-school encrypted credentials, explicit environment, exact provider evidence and domain-bound one-time settlement token. |
+| Platform billing | `src/lib/payments/platform-*`, platform payment routes | Separate credentials/tables/token domain, leased reconciliation and late-payment review. |
+| Messaging | `src/lib/mail.ts`, `src/lib/sms/**` | Strict SMTP readiness; Beem outbox with bounded dispatch/retry. Provider acceptance remains external. |
+| Scheduled work | `src/app/api/cron/**`, `vercel.json`, `.github/workflows/reconcile-payments.yml` | Bearer authentication, Node runtime, 60-second route caps, leases/idempotency and five-minute reconciliation workflow. |
+| Verification | `tests/**`, `scripts/**`, `.github/workflows/ci.yml` | Unit, auth, DB, storage, browser, migration, RLS/static SQL, secret/history, dependency and production-build gates. |
 
-## Financial dependency chains
+## Provisioning and identity chains
+
+### School provisioning
+
+`/onboarding` → `registerSchool` server action → `withUser` → `public.register_school()` → authoritative platform-admin/self-service policy → school/settings/main campus/default roles/owner membership/audit in one transaction.
+
+Platform provisioning uses `/platform/schools/new` → platform-admin action → `public.platform_create_school()` → school, canonical owner membership and subscription. Platform status and school tenant authorization remain separate.
+
+### Staff onboarding
+
+`/join` → staff-only request action → `public.request_staff_registration()` → pending request. `/settings/staff-requests` requires canonical member-management permission → `public.review_staff_registration()` → canonical active `school_memberships` plus `membership_roles` role assignment and audit. The repair tracked by JOIN-001/STAFF-001 must remove all legacy `school_members` assumptions.
+
+### Parent onboarding
+
+Authorized school user creates a student-specific guardian invitation → opaque token returned once while only its hash is stored → `/claim` → `public.claim_guardian_invitation()` → guardian/student/school link plus constrained parent membership. Expiry, revocation, replay, wrong-account and cross-school boundaries are database-enforced; generic staff invite codes never grant parent access.
+
+## Financial chains
 
 ### School fee settlement
 
-`createOnlineOrderAction` → `create_gateway_order` → AzamPay MNO checkout → polling `transactionStatus` → exact amount/currency/identifier validation → `settlement_service.issue_settlement_token` → authenticated `settle_verified_gateway_order` → `sync_gateway_order` / `record_payment` → payment allocation + receipt + immutable audit state.
-
-Closed, mismatched, late or unverifiable charges go to `unmatched_payments`; they do not mark invoices paid.
+School checkout action → provider order → AzamPay status verification → exact amount/currency/identifier evidence → school-domain settlement token → atomic gateway-order/payment/allocation/receipt/audit update. Unverifiable or late evidence enters the school unmatched-payment workflow.
 
 ### Platform subscription settlement
 
-`create_platform_checkout` → AzamPay MNO checkout → `next_check_at` queue → `claim_platform_orders_for_reconciliation` → provider verification → domain-bound token → `settle_verified_platform_order` → `_platform_apply_payment` → platform payment + platform receipt + invoice paid + subscription renewal. School-fee tables are not touched.
+Platform checkout → separate provider credentials/order tables → five-minute leased reconciliation → exact provider evidence → platform-domain settlement token → platform payment/receipt/invoice/subscription renewal. It cannot write school-fee settlement state.
 
-Manual/bank platform payment is platform-admin-only. A school member cannot extend their own SaaS subscription.
+## Elevated database roles
 
-## Elevated database boundaries
+- `authenticated`: ordinary request role under RLS.
+- `better_auth_runtime`: direct Better Auth schema access only; no business/finance access or role inheritance.
+- `settlement_service`: NOLOGIN token/settlement boundary.
+- `maintenance_service`: NOLOGIN worker/cleanup boundary.
+- Migration owner/direct URL: explicit migration operations only; absent from deployed request source.
 
-- `settlement_service` (NOLOGIN): token issuance, unmatched recording, reconciliation claim/result, redacted checkout events, non-paid provider status transitions.
-- `maintenance_service` (NOLOGIN): platform automation identity lookup, hashed login-throttle state, storage-cleanup audit records.
-- `authenticated`: ordinary request role, subject to RLS; direct writes to settlement order/event tables are revoked.
-- Migration/connection owner: may assume service roles; application request paths do not use owner privileges as authorization.
-
-All role changes are transaction-local. Service functions revoke `PUBLIC`/`anon`/`authenticated` execution unless explicitly intended.
-
-## Client-controlled identifiers
-
-School, student, invoice, order, file and membership identifiers enter through Server Actions/API routes. DAL queries include expected IDs for usability, but authorization is enforced again by RLS or a security-definer function that checks `auth.uid()`, membership and permission. Payment settlement additionally binds all financial/provider attributes in a single-use database token.
-
-## Tests mapped to risk
-
-- Tenant, guardian revocation, platform separation and finance invariants: `tests/db/security.test.mjs`, `rls-hardening.test.mjs`, `online-payments.test.mjs`, `platform-settlement.test.mjs`.
-- Fee calculations and billing history: fee engine and billing DB tests plus calculator unit tests.
-- Storage isolation/signing/delete: `tests/storage/files-storage.test.mjs`.
-- Cleanup retention/pagination: `tests/unit/storage-cleanup.test.mjs`.
-- Migration uniqueness/upgrade/idempotency: `tests/unit/migrations.test.mjs`, `scripts/verify-migration-upgrade.mjs`.
-- Exact gateway amount conversion: `tests/unit/money.test.mjs`.
-
-## External boundaries not verified here
-
-Live Supabase project behavior, AzamPay sandbox transactions, Beem delivery, Cloudflare R2 sandbox cleanup, Vercel Preview behavior, GitHub scheduled-run execution and production backup restore require owner credentials/infrastructure and are not represented as passed.
+All request role changes are transaction-local. Security-definer functions use fixed safe search paths and narrow grants. Production/provider acceptance remains owner-controlled and cannot be inferred from local or CI tests.

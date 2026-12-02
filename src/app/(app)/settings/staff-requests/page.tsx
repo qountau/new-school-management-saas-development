@@ -6,8 +6,7 @@ import { PageHeader } from "@/components/ui/Blocks";
 export const dynamic = "force-dynamic";
 
 export default async function StaffRequestsPage() {
-  // Just require a valid session and active school, NO specific permission check here
-  const ctx = await requireSchool();
+  const ctx = await requireSchool("members.manage");
 
   const pending = await withUser(ctx.userId, async (db) => {
     return rows<{ id: string; full_name: string; email: string; requested_role: string; created_at: Date }>(

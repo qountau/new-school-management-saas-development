@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { claimInvitationAction } from "@/app/(app)/students/actions";
+import { claimInvitationAction } from "./actions";
 import { useT } from "@/lib/i18n/client";
 import type { ActionState } from "@/lib/action-types";
 import type { Key } from "@/lib/i18n";

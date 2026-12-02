@@ -13,9 +13,10 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
     setError(null);
     start(async () => {
       try {
-        await approveStaffRequest(requestId);
-      } catch (e: any) {
-        setError(e?.message ?? "Could not approve.");
+        const result = await approveStaffRequest(requestId);
+        if (!result.ok) setError(result.message ?? "Could not approve.");
+      } catch {
+        setError("Could not approve.");
       }
     });
   }
@@ -24,10 +25,11 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
     setError(null);
     start(async () => {
       try {
-        await rejectStaffRequest(requestId, reason);
-        setRejecting(false);
-      } catch (e: any) {
-        setError(e?.message ?? "Could not reject.");
+        const result = await rejectStaffRequest(requestId, reason);
+        if (!result.ok) setError(result.message ?? "Could not reject.");
+        else setRejecting(false);
+      } catch {
+        setError("Could not reject.");
       }
     });
   }
