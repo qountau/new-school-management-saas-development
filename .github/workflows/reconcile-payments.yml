@@ -16,7 +16,8 @@ concurrency:
 jobs:
   reconcile:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    # Three bounded 60s HTTP attempts plus retry delays fit inside this job cap.
+    timeout-minutes: 5
     steps:
       - name: Invoke authenticated reconciliation worker
         env:
@@ -29,9 +30,10 @@ jobs:
           test -n "$CRON_SECRET" || { echo "CRON_SECRET is not configured"; exit 1; }
           case "$APP_URL" in https://*) ;; *) echo "RECONCILIATION_APP_URL must use HTTPS"; exit 1;; esac
           curl --fail --silent --show-error \
-            --max-time 70 \
+            --max-time 60 \
             --retry 2 \
             --retry-delay 5 \
+            --retry-max-time 190 \
             --retry-all-errors \
             -H "Authorization: Bearer $CRON_SECRET" \
             "${APP_URL%/}/api/cron/platform-sync" \
@@ -39,7 +41,12 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/reconcile-response.json", "utf8"));
-            const allowed = ["claimed","settled","already_paid","needs_review","failed","pending","errors","deferred"];
-            console.log(Object.fromEntries(allowed.filter(k => Number.isInteger(r[k])).map(k => [k,r[k]])));
-            if ((r.errors ?? 0) > 0) process.exit(1);
+            const required = ["claimed","settled","already_paid","needs_review","failed","pending","errors","deferred"];
+            if (!r || typeof r !== "object" || required.some(k => !Number.isInteger(r[k]) || r[k] < 0)) {
+              throw new Error("Worker returned an invalid reconciliation tally");
+            }
+            const outcomes = required.slice(1).reduce((n,k) => n + r[k], 0);
+            if (outcomes > r.claimed) throw new Error("Worker tally exceeds claimed order count");
+            console.log(Object.fromEntries(required.map(k => [k,r[k]])));
+            if (r.errors > 0) process.exit(1);
           '

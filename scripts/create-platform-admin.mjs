@@ -2,7 +2,7 @@
 // Usage: node scripts/create-platform-admin.mjs someone@example.com "reason / note"
 // Runs with the database owner connection (DATABASE_URL). There is intentionally no
 // web endpoint and no school role that can do this, so a school owner can never
-// promote themselves. On Supabase run the equivalent INSERT in the SQL editor.
+// promote themselves. Use only from an audited direct-owner operator environment.
 import "dotenv/config";
 import pg from "pg";
 

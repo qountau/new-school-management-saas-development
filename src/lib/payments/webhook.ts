@@ -117,23 +117,19 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         await client.query("begin");
         try {
           await client.query("set local role settlement_service");
-          const providerCurrency = (statusResp.data?.[0]?.currency ?? config.currency ?? "TZS").trim().toUpperCase();
+          const rawProviderCurrency = (statusResp.data?.[0]?.currency ?? "").trim().toUpperCase();
+          const providerCurrency = /^[A-Z]{3}$/.test(rawProviderCurrency) ? rawProviderCurrency : null;
           await client.query(
-            "select public.record_unmatched_payment('school_fee',$1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            "select public.record_unmatched_payment_evidence('school_fee',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
             [
-              config.school_id, 
-              orderId, 
-              config.invoice_id, // Pass the actual invoice ID
-              config.amount, // Use order amount as best estimate
-              /^[A-Z]{3}$/.test(providerCurrency) ? providerCurrency : config.currency,
-              transId, 
-              reference, 
-              "amount_mismatch", // Amount unverified
-              config.order_status,
+              config.school_id, orderId, config.invoice_id,
+              config.amount, config.currency,
+              null, providerCurrency,
+              transId, reference, "amount_mismatch", config.order_status,
             ],
           );
           await client.query("commit");
-          await log(client, config.school_id, orderId, "sync", { status: statusResp }, "unverified-amount");
+          await log(client, config.school_id, orderId, "sync", { provider_status: outcome, has_transaction_id: Boolean(transId), has_reference: Boolean(reference) }, "unverified-amount");
           return { ok: true, status: 200, message: "Payment held for review (amount unverified)" };
         } catch (e) {
           await client.query("rollback").catch(() => undefined);
@@ -154,11 +150,13 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         try {
           await client.query("set local role settlement_service");
           await client.query(
-            "select public.record_unmatched_payment('school_fee',$1,$2,null,$3,$4,$5,$6,$7,$8)",
+            "select public.record_unmatched_payment_evidence('school_fee',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
             [
-              config.school_id, orderId, amountOk ? config.amount : amount,
-              /^[A-Z]{3}$/.test(providerCurrency) ? providerCurrency : orderCurrency,
-              transId, reference, amountOk && currencyOk ? "amount_mismatch" : amountOk ? "currency_mismatch" : "amount_mismatch",
+              config.school_id, orderId, config.invoice_id,
+              config.amount, orderCurrency,
+              amount, /^[A-Z]{3}$/.test(providerCurrency) ? providerCurrency : null,
+              transId, reference,
+              amountOk && currencyOk ? "amount_mismatch" : amountOk ? "currency_mismatch" : "amount_mismatch",
               config.order_status,
             ],
           );

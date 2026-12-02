@@ -1,36 +1,63 @@
-> **Start here:** [docs/FRESH-START.md](docs/FRESH-START.md) (first run) · [docs/STATUS.md](docs/STATUS.md) (what is built, tested, verified, deployed)
-> · [docs/SECURITY-ROLLOUT.md](docs/SECURITY-ROLLOUT.md) · [docs/PRODUCT-IDEAS.md](docs/PRODUCT-IDEAS.md)
-> Older planning documents in `docs/` are historical; STATUS.md is the single source of truth.
+# ShuleDesk
 
-# ShuleDesk — multi-tenant school management for Tanzania
+Multi-tenant school-management SaaS built with Next.js App Router, TypeScript, Neon PostgreSQL, self-managed Better Auth, private Cloudflare R2, AzamPay and Beem.
 
-Next.js (App Router) · TypeScript · Tailwind · PostgreSQL with Row Level Security · SQL migrations as the schema of record (`supabase/migrations`).
+## Required architecture
 
-**Read first:** `docs/02-handover-and-merge.md` (what is real, what is not, how to merge) and `docs/01-analysis-and-architecture.md`.
+- **Runtime database:** Neon's pooled `DATABASE_URL`.
+- **Migrations/admin:** Neon's direct `DATABASE_URL_UNPOOLED`.
+- **Authentication:** self-managed Better Auth in the `better_auth` PostgreSQL schema. Better Auth owns password hashing, verification/recovery tokens, revocable sessions, rate limits, TOTP and recovery codes.
+- **Business identity:** Better Auth UUIDs map one-to-one to the compatibility `auth.users` identity table so existing profiles, memberships, guardian relationships, audit rows and financial history retain their UUIDs.
+- **Files:** private Cloudflare R2 only. Browser uploads and downloads use short-lived, constrained signed URLs after tenant authorization.
 
-## Commands
+There is no hosted auth/storage/database fallback. Missing production configuration fails closed.
+
+## Local setup
+
 ```bash
-npm install
-node scripts/migrate.mjs                    # sandbox: apply supabase/migrations to DATABASE_URL
-node --test tests/db/security.test.mjs      # database security + finance integrity tests (rolled back, leaves no data)
-node --test tests/unit/lib.test.mjs         # unit tests
-npm run build && npm run start
-node scripts/make-icons.mjs                 # regenerate PWA icons (sharp is in devDependencies)
-node scripts/create-platform-admin.mjs you@example.com "note"
+cp .env.example .env.local
+npm ci
+DATABASE_URL_UNPOOLED='postgresql://…direct…' npm run migrate
+npm run dev
 ```
-Environment variables: see `.env.example`.
 
-## Layout
-`supabase/migrations` schema + RLS (source of truth) · `supabase/local` sandbox-only Supabase shim · `supabase/storage` storage policies (unverified) · `src/dal` data access layer · `src/lib` auth adapter, context, i18n, validation, formatting · `src/components` design system · `src/app` routes · `tests` · `docs`.
+Generate `BETTER_AUTH_SECRET` with `openssl rand -base64 48`. Configure all SMTP variables: verification, recovery and owner setup links are delivered by real email and are never displayed or logged. Configure R2 using `docs/R2-SETUP.md`.
 
-## Status — all 12 batches implemented
-Batches 1–8 (platform, onboarding, academics, students, attendance, finance, staff, reports) as before, plus:
+## Database deployment
 
-- **Batch 9 — Examinations** (`20260101000011`): exams + `exam_results`, insert-only marks with superseded corrections, `enter_exam_marks()` (validates subject ∈ student's class), state machine draft → pending → approved → published, `report_card()` JSON with per-subject ranks. Pages: `/exams`, `/exams/entry`, `/exams/[id]`; student profile results tab.
-- **Batch 10 — Communication** (`20260101000012`): announcements (draft/published, audience-scoped, fan-out notifications), `message_outbox` (provider-agnostic: queued → sent/failed only by a delivery worker), `send_message()` to all guardians of a student, per-user `notifications`. Pages: `/announcements`, `/messages`, `/notifications` + bell in the shell.
-- **Batch 11 — Subscriptions** (`20260101000013`): `subscription_plans` (trial/standard/growth), per-school subscription, server-enforced limits via triggers (`assert_student_limit`, `assert_staff_limit`, `assert_sms_limit` — blocking, not advisory), `platform_set_school_plan()` audited. Pages: `/subscription` (school), `/platform/plans` (platform admin).
-- **Batch 12 — Supporting systems** (`20260101000014`): timetable (unique class/stream/day/period slots, weekly grid UI), `uploaded_files` (sandbox local storage under `uploads/<school>/` with SHA-256, MIME allow-list, 10 MB cap; same table becomes Storage metadata on Supabase), support tickets + replies (school ↔ platform), `system_settings`, append-only `platform_audit_logs`. Pages: `/timetable`, `/files`, `/support`(+`/[id]`), `/platform/support`(+`/[id]`).
+`db/migrations` is the forward-only schema source of truth. Never edit a migration already applied to an environment. Runtime requests use a pooled URL; migration commands intentionally refuse to run unless `DATABASE_URL_UNPOOLED` is present.
 
-**Defect fixes over the original handover:** PWA icons are generated and committed in `public/icons/`. Production authentication now uses Supabase Auth through `@supabase/ssr` (verified server sessions, PKCE callback, email verification/recovery, global sign-out after password changes); the scrypt adapter is retained only for disposable local tests and is refused in Production. Login throttling is database-backed and shared across instances.
+```bash
+DATABASE_URL_UNPOOLED='postgresql://…direct…' npm run migrate
+npm run test:migrations
+```
 
-Auth is still the sandbox adapter pending Supabase Auth (swap contract in docs/02). Not production-ready: Supabase Auth swap, Storage verification on a real project, deployment/monitoring, browser-level UI tests, and a formal accessibility audit remain.
+For an existing installation, migration `20261202000001_better_auth_identity.sql` copies stable identity UUIDs into Better Auth without copying legacy password hashes. Existing users receive a Better Auth password-recovery email before first sign-in. Take a database backup and test this path in Preview before Production.
+
+## Verification
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run migrate
+npm run test:migrations
+npm run test:db
+npm run test:storage
+npm run check:rls
+npm run audit:rls
+npm audit --audit-level=moderate
+npm run build
+```
+
+CI also scans full Git history for secrets and blocks tracked environment files and obsolete hosted-service application dependencies.
+
+## Operations
+
+- GitHub invokes payment reconciliation every five minutes; Vercel provides the daily fallback.
+- Workers use row leases or transaction-local locks, never pooled session locks.
+- Automated settlement and scheduled work use explicit credential-less system actors.
+- Platform administrators must enroll TOTP and use recovery codes; sensitive platform actions require a fresh MFA-authenticated session.
+- R2 cleanup is private-prefix-only, paginated, grace-period protected and lease guarded. Never run destructive cleanup against Production as a test.
+
+See `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md` for architecture, migration, verification and release decision details.

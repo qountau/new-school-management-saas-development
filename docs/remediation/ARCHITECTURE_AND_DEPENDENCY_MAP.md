@@ -11,7 +11,7 @@ Verified against branch `arena/3d0426f8-new-school-management-saas-dev`, base co
 | Request context / authorization | `src/lib/context.ts`, `src/dal/guard.ts` | Resolves `auth.uid()`, active memberships, roles and permissions; platform-admin and school duties remain separate. |
 | Restricted database access | `src/lib/db.ts`, `src/db/index.ts` | Transaction-local `SET LOCAL ROLE`, JWT subject/role settings, role capability validation, pooled-state isolation. |
 | DAL | `src/dal/*.ts` | Parameterized SQL under `withUser`; RLS is the final tenant boundary. |
-| Database schema / finance source of truth | `supabase/migrations/*.sql` | PostgreSQL constraints, RLS, security-definer functions, row locks, idempotency keys, immutable financial records. |
+| Database schema / finance source of truth | `db/migrations/*.sql` | PostgreSQL constraints, RLS, security-definer functions, row locks, idempotency keys, immutable financial records. |
 | School payments | `src/app/(app)/finance/payments/online/actions.ts`, `src/lib/payments/webhook.ts`, `src/lib/payments/azampay/*` | Provider status is independently verified; one-time settlement token binds school/order/amount/currency/IDs/domain. |
 | Platform subscription payments | `src/app/api/payments/platform/*`, `src/lib/payments/platform-settlement.ts`, `platform-reconcile-core.ts` | Separate tables, credentials, settlement domain and receipts; late payments enter review. |
 | SMS | `src/lib/sms/*`, `src/app/api/cron/sms` | Outbox claim/report procedures and provider adapter. Live Beem delivery remains externally unverified. |

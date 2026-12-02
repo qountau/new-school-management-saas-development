@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getSessionUserId, getUserEmail } from "@/lib/auth";
+import { getAuthAssurance, getSessionUserId, getUserEmail } from "@/lib/auth";
 import { one, rows, withUser } from "@/lib/db";
 import { isLang, makeT, type Lang } from "@/lib/i18n";
 
@@ -156,6 +156,10 @@ export async function requireSchool(perm?: string | readonly string[]): Promise<
 export async function requirePlatformAdmin(): Promise<Ctx> {
   const ctx = await requireUser();
   if (!ctx.isPlatformAdmin) redirect("/forbidden");
+  const assurance = await getAuthAssurance(ctx.userId);
+  if (!assurance?.twoFactorEnabled) redirect("/security/two-factor");
+  // Platform actions are high impact: require password + TOTP sign-in within 10 minutes.
+  if (!assurance.fresh) redirect("/auth/reauth");
   return ctx;
 }
 

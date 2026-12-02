@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+const auth = readFileSync("src/lib/better-auth.ts", "utf8");
+const env = readFileSync(".env.example", "utf8");
+
+test("Better Auth is the sole application authentication dependency", () => {
+  assert.equal(pkg.dependencies["better-auth"], "1.7.29");
+  assert.equal(Object.keys(pkg.dependencies).some((name) => name.startsWith("@supabase/")), false);
+  assert.match(auth, /requireEmailVerification:\s*true/);
+  assert.match(auth, /revokeSessionsOnPasswordReset:\s*true/);
+});
+
+test("platform MFA includes TOTP, recovery codes, lockout and no trusted-device bypass", () => {
+  assert.match(auth, /twoFactor\(/);
+  assert.match(auth, /trustDeviceMaxAge:\s*0/);
+  assert.match(auth, /accountLockout:\s*\{\s*enabled:\s*true/);
+  assert.match(auth, /BETTER_AUTH_SECRET/);
+});
+
+test("production configuration contains no insecure auth fallback or link preview", () => {
+  assert.doesNotMatch(env, /AUTH_PROVIDER|COOKIE_INSECURE|SUPABASE/i);
+  assert.match(env, /SMTP_HOST/);
+  assert.match(env, /MAIL_FROM/);
+});

@@ -1,9 +1,11 @@
 import "dotenv/config";
 import { runLocalMigrations } from "./lib/migrate.mjs";
 
-const url = process.env.DATABASE_URL;
+// Migrations require Neon's direct connection. Never run DDL through the
+// transaction pooler used by serverless runtime requests.
+const url = process.env.DATABASE_URL_UNPOOLED;
 if (!url) {
-  console.error("DATABASE_URL is required");
+  console.error("DATABASE_URL_UNPOOLED is required for migrations");
   process.exit(1);
 }
 runLocalMigrations(url)

@@ -37,7 +37,7 @@ This decision is intentionally not “production ready.” Available code, Postg
 - `src/app/(auth)/reset/update/page.tsx` — recovery-session password update form.
 - `src/proxy.ts` — Supabase SSR session validation/refresh.
 - `src/lib/storage/cleanup-core.ts` — bounded retention and orphan classification.
-- `supabase/migrations/20261201000001_operational_trust_boundaries.sql` — forward convergence, service roles/functions, auth throttle and cleanup audit.
+- `db/migrations/20261201000001_operational_trust_boundaries.sql` — forward convergence, service roles/functions, auth throttle and cleanup audit.
 - `tests/storage/s3-test-server.mjs` — dependency-free storage integration fixture.
 - `tests/unit/migrations.test.mjs` — duplicate-version/name validation.
 - `tests/unit/money.test.mjs` — exact gateway conversion.
@@ -67,15 +67,15 @@ This decision is intentionally not “production ready.” Available code, Postg
 - `src/app/api/payments/platform/checkout/route.ts` — exact amount and narrow DB transitions.
 - `src/app/api/payments/azampay/webhook/route.ts` — ignore unsupported unverified callbacks safely.
 - `src/app/api/cron/r2-cleanup/route.ts` — GET, correct metadata, pagination, retention, locking, audit and safe responses.
-- `supabase/migrations/20261130000012_audit_p0_p1_fixes.sql` — canonical token contract and portable role grant.
-- `supabase/migrations/20261130000014_platform_billing_cycle_and_reconciliation.sql` — guaranteed `next_check_at`.
-- `supabase/migrations/20261130000015_consolidated_settlement_and_late_payment.sql` — type convergence, settlement/renewal/checkout/manual-payment/unmatched fixes.
+- `db/migrations/20261130000012_audit_p0_p1_fixes.sql` — canonical token contract and portable role grant.
+- `db/migrations/20261130000014_platform_billing_cycle_and_reconciliation.sql` — guaranteed `next_check_at`.
+- `db/migrations/20261130000015_consolidated_settlement_and_late_payment.sql` — type convergence, settlement/renewal/checkout/manual-payment/unmatched fixes.
 - `tests/db/unmatched-payments.test.mjs` — schema-correct allocated-payment fixtures and assertions.
 - `tests/storage/files-storage.test.mjs` — secure in-repo S3 fixture.
 
 ### Removed
 
-- `supabase/migrations/20261130000012_settlement_contract_and_late_payment_policy.sql` — duplicate version and conflicting function contract; all final behavior is in unique `000012`, consolidated `000015`, and forward `000016`.
+- `db/migrations/20261130000012_settlement_contract_and_late_payment_policy.sql` — duplicate version and conflicting function contract; all final behavior is in unique `000012`, consolidated `000015`, and forward `000016`.
 - `drizzle.config.ts` — unused competing schema-push path; SQL migrations are the sole schema source.
 
 No production data, credentials, infrastructure or Git history was modified.

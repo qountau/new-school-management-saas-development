@@ -13,7 +13,7 @@ Status legend: **Built & verified** (executed and tested in this repository) · 
 | Layer | Approved | In this repository |
 |---|---|---|
 | App | Next.js App Router, TypeScript, Tailwind | Next.js 16, React 19, Tailwind 4 — **built & verified** |
-| DB / schema | Supabase PostgreSQL, SQL migrations authoritative, RLS | `supabase/migrations/*.sql` applied and tested on PostgreSQL 15 — **built & verified** (not yet run on a real Supabase project) |
+| DB / schema | Supabase PostgreSQL, SQL migrations authoritative, RLS | `db/migrations/*.sql` applied and tested on PostgreSQL 15 — **built & verified** (not yet run on a real Supabase project) |
 | Auth | Supabase Auth | Implemented with `@supabase/ssr`; Production refuses the local adapter. The local scrypt adapter remains only for disposable tests. Live provider configuration/Preview verification is still an owner action. |
 | Data access | Server-side DAL, user session + RLS | `src/dal/*` runs every query inside `withUser()` = `SET LOCAL ROLE authenticated` + JWT subject, so RLS applies exactly as under Supabase — **verified** |
 | Storage | Private buckets + tenant policies | Metadata table + path CHECK built; bucket policies in `supabase/storage/policies.sql` — **built, unverified** |
@@ -21,7 +21,7 @@ Status legend: **Built & verified** (executed and tested in this repository) · 
 
 ## 3. Technology conflict report
 
-1. **Supabase unavailable in the sandbox** → local PostgreSQL + a minimal shim (`supabase/local/00_supabase_shim.sql`, creates `anon/authenticated/service_role`, `auth.users`, `auth.uid()`). The shim is sandbox-only and is never part of `supabase/migrations`. Consequence: Supabase-specific behaviour (GoTrue, PostgREST, Storage API) is untested.
+1. **Supabase unavailable in the sandbox** → local PostgreSQL + a minimal shim (`db/bootstrap/00_postgres_compat.sql`, creates `anon/authenticated/service_role`, `auth.users`, `auth.uid()`). The shim is sandbox-only and is never part of `db/migrations`. Consequence: Supabase-specific behaviour (GoTrue, PostgREST, Storage API) is untested.
 2. **Auth adapter** → `src/lib/auth.ts` uses `@supabase/ssr` in Production while preserving the same application-facing contract; `src/proxy.ts` refreshes secure provider sessions.
 3. **Template ships Drizzle** (`src/db`, `drizzle.config.json`). The prompt forbids a second schema source. Drizzle is **not used for any table**; `drizzle.config.json` has `tablesFilter` pointing at nothing so `drizzle-kit push` cannot alter or drop our tables. `src/db/index.ts` is only used as the `pg` pool and for the health check.
 4. **`package.json` was not edited manually** (platform rule), so there are no npm scripts for tests/migrations; use the commands in the README.

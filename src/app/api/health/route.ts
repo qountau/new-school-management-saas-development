@@ -41,7 +41,7 @@ export async function GET() {
   // Check 2: Critical environment variables
   const requiredEnvVars = [
     "DATABASE_URL",
-    "AUTH_SECRET",
+    "BETTER_AUTH_SECRET",
     "APP_URL",
   ];
 

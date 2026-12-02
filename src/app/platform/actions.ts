@@ -94,7 +94,7 @@ export async function createSchoolAction(_prev: PlatformResult, fd: FormData): P
     revalidatePath("/platform", "layout");
     return ok(
       isNew
-        ? `“${d.name}” is ready. Send the owner the expiring one-time link below so they can choose a password.${linkNote ?? ""}`
+        ? `“${d.name}” is ready. A short-lived, one-time password setup link was sent directly to ${email}.`
         : `“${d.name}” is ready. ${email} already has an account and keeps using their current password.`,
       { link },
     );

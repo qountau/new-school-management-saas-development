@@ -18,7 +18,7 @@ export type FileRow = {
 
 const fail = (message: string, code = "22023") => Object.assign(new Error(message), { code });
 const secret = () => {
-  const s = process.env.AUTH_SECRET;
+  const s = process.env.BETTER_AUTH_SECRET;
   if (!s || s.length < 32) throw fail("Server is not configured", "55000");
   return s;
 };
@@ -36,6 +36,12 @@ export async function prepareUpload(ctx: SchoolCtx, i: { studentId: string | nul
   if (bad === "size") throw fail(`File must be between 1 byte and ${MAX_FILE_BYTES / 1024 / 1024} MB`);
   if (bad) throw fail("Invalid file");
   if (!(DOC_TYPES as readonly string[]).includes(i.docType)) throw fail("Invalid document type");
+  const usage = await withUser(ctx.userId, (db) => one<{ bytes: string; recent: string }>(db,
+    `select coalesce(sum(size_bytes),0)::text as bytes,
+            count(*) filter (where uploaded_by=auth.uid() and created_at > now()-interval '1 hour')::text as recent
+       from public.uploaded_files where school_id=$1`, [ctx.schoolId]));
+  if (BigInt(usage?.bytes ?? "0") + BigInt(i.size) > 5n * 1024n * 1024n * 1024n) throw fail("School storage quota exceeded", "55000");
+  if (Number(usage?.recent ?? "0") >= 100) throw fail("Upload rate limit exceeded. Try again later.", "55000");
   if (i.studentId) {
     if (!isUuid(i.studentId)) throw fail("Invalid student");
     const ok = await withUser(ctx.userId, (db) => one(db, "select 1 as ok from public.students where school_id = $1 and id = $2", [ctx.schoolId, i.studentId]));
