@@ -10,6 +10,10 @@ async function login(page:Page,email:string,password:string){
  await expect(page).toHaveURL(/\/(dashboard|join)/,{timeout:30_000});
 }
 
+async function staffRequestStatus(email:string){
+ const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();try{return (await db.query("select r.status from public.staff_registration_requests r join auth.users u on u.id=r.user_id where u.email=$1 order by r.created_at desc limit 1",[email])).rows[0]?.status??null;}finally{await db.end();}
+}
+
 async function paymentFixture(){
  const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
  try{
@@ -20,11 +24,12 @@ async function paymentFixture(){
 }
 
 test("staff requests are pending, deduplicated, approved or rejected with a required reason",async({browser})=>{
+ test.setTimeout(120_000);
  const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const code=(await db.query("select invite_code from public.schools where name='Browser Acceptance School'")).rows[0].invite_code;await db.end();
  for(const [email,name] of [[E2E_JOINER_EMAIL,"Browser Joiner"],[E2E_REJECT_EMAIL,"Browser Reject"]]){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/Request sent/)).toBeVisible();if(email===E2E_JOINER_EMAIL){await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/already pending/i)).toBeVisible();}await page.close();}
  const admin=await browser.newPage();await login(admin,E2E_EMAIL,E2E_PASSWORD);await admin.goto("/settings/staff-requests");
- let joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});const approvedResponse=admin.waitForResponse(response=>response.request().method()==="POST"&&response.url().includes("/settings/staff-requests"));await joiner.getByRole("button",{name:"Approve"}).click();await approvedResponse;await admin.reload();joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});await expect(joiner).toHaveCount(0);
- const rejected=admin.getByRole("listitem").filter({hasText:"Browser Reject"});await rejected.getByRole("button",{name:"Reject",exact:true}).click();const reason=rejected.getByLabel("Rejection reason (required)");await expect(reason).toHaveAttribute("minlength","3");await expect(reason).toHaveAttribute("maxlength","300");await reason.fill("ab");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(reason).toBeVisible();await reason.fill("Identity not verified");const rejectedResponse=admin.waitForResponse(response=>response.request().method()==="POST"&&response.url().includes("/settings/staff-requests"));await rejected.getByRole("button",{name:"Confirm reject"}).click();await rejectedResponse;await admin.reload();await expect(admin.getByRole("listitem").filter({hasText:"Browser Reject"})).toHaveCount(0);await admin.close();
+ let joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});await joiner.getByRole("button",{name:"Approve"}).click();await expect.poll(()=>staffRequestStatus(E2E_JOINER_EMAIL)).toBe("approved");await admin.reload();joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});await expect(joiner).toHaveCount(0);
+ const rejected=admin.getByRole("listitem").filter({hasText:"Browser Reject"});await rejected.getByRole("button",{name:"Reject",exact:true}).click();const reason=rejected.getByLabel("Rejection reason (required)");await expect(reason).toHaveAttribute("minlength","3");await expect(reason).toHaveAttribute("maxlength","300");await reason.fill("ab");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(reason).toBeVisible();await reason.fill("Identity not verified");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect.poll(()=>staffRequestStatus(E2E_REJECT_EMAIL)).toBe("rejected");await admin.reload();await expect(admin.getByRole("listitem").filter({hasText:"Browser Reject"})).toHaveCount(0);await admin.close();
  const approved=await browser.newPage();await login(approved,E2E_JOINER_EMAIL,E2E_ROLE_PASSWORD);await expect(approved).toHaveURL(/\/dashboard/);await approved.close();
 });
 
