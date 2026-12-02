@@ -3,10 +3,10 @@
 ## Repository state
 
 - Working branch: `arena/3d0426f8-new-school-management-saas-dev` (Arena-managed; branch name cannot be changed).
-- Baseline commit: `73b1575ac2a235a180e3a34b671f3db5342dc68e`.
-- Current `origin/master`: `7fde088e691f063d439b569b89bce887c4b9df5e`, merge of baseline PR #4.
-- Working tree at inspection: clean.
-- Baseline PR #4: merged. GitHub Actions run `46894492673`, job `143507100326`: passed. Vercel deployment status for that commit: failed; logs require owner Vercel access.
+- Refreshed baseline commit and current `origin/master`: `65203407ad4fce896f361c4d947a88b842ce1a5b`, merge of PR #5. The Arena-managed working branch was fast-forwarded to this exact commit; no separate branch can be created in this session.
+- Working tree at refreshed inspection: clean.
+- PR #5 merged without a recorded GitHub review. Pull-request CI run `46908629256` and exact-master push CI run `46908763107` passed.
+- Vercel reports “Deployment has completed” for exact master commit `6520340` and links deployment `7ntavowdD3CEWuCpZBq8CR97nB4m`. This is deployment-status evidence only: the integration exposes no runtime logs, Production alias, environment inventory or `/api/health` response, so Production readiness and the historical schema mismatch remain unverified.
 
 ## Current architecture and critical dependencies
 
@@ -35,7 +35,7 @@
 
 ## Database and migration overview
 
-- Canonical schema source: 53 forward-only files under `db/migrations`.
+- Canonical schema source: 54 forward-only files under `db/migrations`; the latest is `20261202000010_storage_deletion_idempotency.sql`.
 - Retired bootstrap and Drizzle schema paths are absent.
 - Runner: `scripts/lib/migrate.mjs` requires a direct URL, validates filenames/versions, rejects runtime roles/read-only connections, takes a session advisory lock, records SHA-256 checksums, rejects drift and applies each file transactionally.
 - Approximate schema surface from migration source: 98 table declarations, 240 function declarations, 129 policies and 72 triggers. There are 214 security-definer declarations, making search-path, grants and caller checks a critical review area.
@@ -55,29 +55,26 @@
 
 ## Existing automated coverage
 
-- 30 test-support/source files across unit, database, auth and storage suites.
-- Baseline local results at commit `73b1575`: unit 152/152; DB 163/163; Better Auth adapter lifecycle 1/1; storage 8/8; migration upgrade 39 base + 14 upgrade; RLS gates and production build passed.
+- 33 named `*.test.mjs` files across unit, database, auth and storage suites.
+- Exact-master hosted CI `46908763107` passed every configured gate. The refreshed isolated AUTH-001 proof on commit `6520340` applied all 54 migrations to an empty disposable database, passed auth preflight, passed 7/7 auth HTTP/schema/readiness tests, passed 7/7 focused Better Auth DB tests and passed the 39-base + 15-upgrade/idempotent-rerun migration test.
 - Database tests cover tenant isolation, role escalation, parent boundaries, attendance, finance, fee calculations, installments, late fees, settlement, reconciliation, SMS and unmatched payments.
 - Storage tests cover approved upload, cross-school denial, confirmation mismatch, private download and deletion.
-- Important gaps: full browser journeys, live SMTP/R2/AzamPay/Beem, Vercel runtime configuration, scheduled-run observation, backup restore and complete HTTP-level auth lifecycle.
+- Important gaps: full browser journeys; live SMTP/R2/AzamPay/Beem; Vercel runtime configuration and public Production access; scheduled-run observation; backup restore; and owner-run Production migration/preflight. HTTP-level registration, password recovery, session and MFA behavior now has isolated integration coverage.
 
 ## Baseline CI and deployment evidence
 
-- GitHub Actions: `https://github.com/qountau/new-school-management-saas-development/actions/runs/46894492673` — success.
-- Job: `https://github.com/qountau/new-school-management-saas-development/actions/runs/46894492673/job/143507100326` — every configured step passed, including Gitleaks and build.
-- Vercel status: failed for deployment `dpl_AaZKGGfSHJJbNb749nVomYyF4JkB`; no credentials are available here to inspect logs. This is pre-existing external evidence, not a local build failure.
+- Exact-master GitHub Actions: `https://github.com/qountau/new-school-management-saas-development/actions/runs/46908763107` — success; job `143558112593` passed every configured step. Its only annotation warns that pinned actions still target deprecated Node.js 20 action runtimes and are being forced to Node.js 24.
+- Vercel commit status: success for deployment `7ntavowdD3CEWuCpZBq8CR97nB4m`. No Vercel credentials/runtime logs, environment names/scopes, Production alias, deployment-protection settings or health response are available to this session.
+- The reconciliation workflow has no manual or scheduled run history. GitHub secret-name inventory and branch-protection APIs return `403 Resource not accessible by integration`; the repository has no GitHub Environments and the visible ruleset list is empty.
 
 ## Outstanding findings and regression risks
 
-- Exact Neon project/branch identity is not proven by matching database names; readiness currently detects database/schema/role mismatches but requires a stronger non-secret target identity contract.
-- Better Auth role behavior must be independently tested for unrelated-table denial and required function access.
-- HTTP/server-action auth lifecycle coverage remains incomplete.
-- MFA disablement/recovery/freshness enforcement needs deeper route-level evidence.
-- R2 dry-run needs broader edge-case tests (pagination, service/reference errors and invalid requests), although destructive calls are already spy-protected.
-- Security-definer volume and broad feature surface make authorization regressions the principal database risk.
-- Live provider assumptions remain unverified locally.
-- Vercel failure remains externally blocked and prevents a fully verified release.
-- Branch protection cannot be inspected with the current GitHub integration permission.
+- The configured endpoint/port/database fingerprint contract is implemented and tested, but authoritative Neon project/branch identity still requires owner comparison in Neon Console.
+- Better Auth schema, role isolation and HTTP lifecycle pass in disposable PostgreSQL. Production still lacks owner-run target/preflight output and post-deployment health/runtime evidence.
+- Required SMTP, non-Production R2, AzamPay sandbox, Beem, browser workflows and scheduled reconciliation remain externally unverified.
+- Vercel deployment status is successful, but public Production accessibility, alias, protection settings, environment scopes and runtime behavior remain blocked on owner access.
+- No reconciliation workflow execution is visible. Branch protection remains uninspectable (`403`), no rulesets are visible, and PR #5 merged without recorded independent review.
+- CI has no traceability completeness gate, and current remediation documents still contain stale commit/run evidence beyond the AUTH-001 row.
 
 ## Change-control baseline
 

@@ -4,22 +4,21 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## AUTH-001
 - **Priority:** P0
-- **Finding:** Better Auth Production schema mismatch.
-- **Root cause:** Migrated `rateLimit` model lacked the synthetic `id` required by installed Better Auth 1.7.29; Production may additionally target an unmigrated/wrong database.
-- **Source files:** `src/lib/better-auth.ts`, `src/db/auth.ts`, `scripts/auth-db-preflight.mjs`
-- **Database changes:** `20261202000001`, `000004`, `000006`, `000009`
-- **Implementation:** Schema-qualified adapter, forward ID/key correction, runtime preflight.
-- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`, `tests/auth/better-auth-schema.test.mjs`
-- **Test case:** `Better Auth adapter uses the migrated schema for user, session and verification lifecycle`; `migrated Better Auth schema matches the exact installed adapter models`; `auth runtime role cannot read unrelated business or financial tables`
-- **Assertion:** Real adapter initializes and performs user/session/verification operations; every installed 1.7.29 model field has the correct PostgreSQL type/nullability, every model has text `id` primary key, required unique keys exist, and the auth role cannot read business/financial tables.
-- **Command:** `npm run test:auth && npm run test:migrations && npm run test:db`
-- **Expected result:** 3/3 auth tests, upgrade/idempotency and 163 DB tests pass without `SCHEMA_MISMATCH`.
-- **Actual result:** 3/3 auth tests passed; 39 base + 14 upgrade/idempotency passed; 163/163 DB tests passed.
-- **Regression tests:** `tests/db/better-auth.test.mjs`; migration upgrade suite.
-- **CI run:** `46894492673`, job `143507100326`, PASS.
-- **Commit SHA:** `73b1575ac2a235a180e3a34b671f3db5342dc68e`
-- **External verification:** Production migration/connection preflight BLOCKED.
-- **Status:** PASS (repository); Production application remains BLOCKED pending owner-run migration/preflight
+- **Finding:** Production previously reported a Better Auth schema mismatch for the six required models.
+- **Reproduction:** Repository-side reproduction established that the migrated `rateLimit` model originally lacked the synthetic text `id` required by installed Better Auth 1.7.29. The refreshed Production deployment has only a successful Vercel commit status; no Production preflight, health response or runtime log is available, so the live failure cannot be reclassified as resolved.
+- **Root cause:** Confirmed repository defect was an adapter/migration contract mismatch for `rateLimit.id`. Production may independently remain unmigrated, target the wrong Neon branch/database, use the wrong role or lack grants; no authorized evidence distinguishes those possibilities.
+- **Impact:** Registration, login, sessions, recovery and MFA can fail at runtime. Treating deployment success as recovery would risk releasing an unusable authentication system.
+- **Plan/implementation:** Preserve canonical forward migrations; use schema-qualified Better Auth 1.7.29, exact metadata tests, separate restricted auth login, approved target fingerprint, sanitized readiness and owner-run migration/preflight. No Production mutation is performed by repository automation.
+- **Source files:** `src/lib/better-auth.ts`, `src/db/auth.ts`, `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mts`, `src/app/api/health/route.ts`
+- **Database changes:** `20261202000001_better_auth_identity.sql`, `20261202000004_better_auth_rate_limits.sql`, `20261202000006_auth_role_isolation_and_totp_replay.sql`, `20261202000009_cleanup_dry_run_and_auth_diagnostics.sql`
+- **Test files/cases:** `tests/auth/better-auth-schema.test.mjs` — exact installed adapter model contract and unrelated-table denial; `tests/auth/better-auth-http.test.mjs` — verification/recovery/session/MFA lifecycle; `tests/db/better-auth.test.mjs` — role isolation, lifecycle and atomic replay denial; `tests/auth/health-route.test.mjs` — target/role fail-closed readiness.
+- **Focused command:** Empty disposable PostgreSQL database → `npm run migrate`; configure isolated `better_auth_runtime` login; `npm run auth:preflight && npm run test:auth && npx tsx --test tests/db/better-auth.test.mjs && npm run test:migrations`.
+- **Expected assertions:** 54 forward migrations apply; fingerprint/database/direct role/schema/tables/columns/CRUD pass; exact adapter schema matches; auth role cannot access unrelated data or assume privileged roles; full lifecycle succeeds and negative/replay cases fail; upgrade/idempotency converges.
+- **Actual result at commit:** On refreshed master `65203407ad4fce896f361c4d947a88b842ce1a5b`, 54/54 fresh migrations applied, auth preflight passed, auth tests 7/7 passed, focused Better Auth DB tests 7/7 passed, and migration verification passed 39 base + 15 upgrade with zero on rerun. Exit code 0.
+- **Regression/independent review:** Exact-master GitHub Actions run `46908763107`, job `143558112593`, passed all configured gates. Review confirmed no startup migration, owner runtime credential, weakened RLS, exposed target detail or ad hoc schema path was introduced.
+- **External evidence:** Vercel reports deployment completed for exact master commit `6520340`, deployment `7ntavowdD3CEWuCpZBq8CR97nB4m`. Deployment status is not schema/runtime evidence.
+- **Owner action:** In an approved restored/Preview Neon branch, verify project/branch/endpoint/database in Neon Console, take/verify backup, run canonical migration, configure the direct restricted auth login, generate/approve the target fingerprint, run preflight and lifecycle smoke tests, then repeat the migration/preflight/deploy/health/runtime-log check in Production under change approval. Record sanitized outputs and rollback evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository and isolated integration work RESOLVED; live Production acceptance absent)
 
 ## AUTH-002
 - **Priority:** P1
