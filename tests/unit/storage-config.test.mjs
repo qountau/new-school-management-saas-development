@@ -1,0 +1,7 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {storageConfigurationReadiness} from "../../src/lib/storage/config.ts";
+const valid={R2_ACCOUNT_ID:"0123456789abcdef0123456789abcdef",R2_ACCESS_KEY_ID:"key",R2_SECRET_ACCESS_KEY:"secret",R2_BUCKET:"shuledesk-preview"};
+test("absent storage is explicitly optional, while partial configuration fails",()=>{assert.deepEqual(storageConfigurationReadiness({}),{ok:false,code:"not_configured"});assert.deepEqual(storageConfigurationReadiness({R2_BUCKET:"bucket"}),{ok:false,code:"configuration_incomplete"});});
+test("Cloudflare target and bucket are validated before storage is enabled",()=>{assert.equal(storageConfigurationReadiness(valid).ok,true);assert.deepEqual(storageConfigurationReadiness({...valid,R2_ACCOUNT_ID:"account"}),{ok:false,code:"account_id_invalid"});assert.deepEqual(storageConfigurationReadiness({...valid,R2_BUCKET:"Bad_Bucket"}),{ok:false,code:"bucket_invalid"});});
+test("test-compatible custom endpoints reject credentials and malformed URLs",()=>{const custom={R2_ENDPOINT:"http://127.0.0.1:4569",R2_ACCESS_KEY_ID:"key",R2_SECRET_ACCESS_KEY:"secret",R2_BUCKET:"test-bucket"};assert.equal(storageConfigurationReadiness(custom).ok,true);assert.deepEqual(storageConfigurationReadiness({...custom,R2_ENDPOINT:"https://user:pass@example.test"}),{ok:false,code:"endpoint_invalid"});assert.deepEqual(storageConfigurationReadiness({...custom,R2_ENDPOINT:"not a url"}),{ok:false,code:"endpoint_invalid"});});

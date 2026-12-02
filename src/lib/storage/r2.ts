@@ -1,18 +1,15 @@
 import "server-only";
 import type { S3Client } from "@aws-sdk/client-s3";
 import { deleteObject, headObject, listObjectPage, listObjects, makeClient, presignDownload, presignUpload, type R2Config } from "./presign";
+import {storageConfigurationReadiness} from "./config";
 
 /** Cloudflare R2 settings from the environment. R2_ENDPOINT is only for testing against another S3-compatible server. */
 function config(): R2Config | null {
-  const account = process.env.R2_ACCOUNT_ID;
-  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
-  const bucket = process.env.R2_BUCKET;
-  if (!accessKeyId || !secretAccessKey || !bucket || (!account && !process.env.R2_ENDPOINT)) return null;
-  return { endpoint: process.env.R2_ENDPOINT || `https://${account}.r2.cloudflarestorage.com`, bucket, accessKeyId, secretAccessKey };
+  const readiness=storageConfigurationReadiness();
+  return readiness.ok?readiness.config:null;
 }
 
-export const storageConfigured = () => config() !== null;
+export const storageConfigured = () => storageConfigurationReadiness().ok;
 
 const g = globalThis as typeof globalThis & { __r2?: { key: string; client: S3Client } };
 function connect(): { c: R2Config; client: S3Client } {
