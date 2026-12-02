@@ -3,16 +3,7 @@
 import { useActionState } from "react";
 import { submitJoinRequest, type JoinState } from "./actions";
 import Link from "next/link";
-
-const ROLES = [
-  { value: "parent",           label: "Parent / Guardian" },
-  { value: "teacher",          label: "Teacher" },
-  { value: "administrator",    label: "School Administrator" },
-  { value: "headmaster",       label: "Headmaster / Headmistress" },
-  { value: "academic_officer", label: "Academic Officer" },
-  { value: "accountant",       label: "Accountant / Bursar" },
-  { value: "receptionist",     label: "Receptionist" },
-] as const;
+import { STAFF_JOIN_ROLES } from "@/lib/staff-onboarding";
 
 export function JoinForm({
   initialCode = "",
@@ -51,24 +42,23 @@ export function JoinForm({
 
       <label className="block">
         <span className="text-sm font-medium">Role you are requesting</span>
-        <select name="role" required defaultValue="parent" className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-2 text-sm">
-          {ROLES.map((r) => (
-            <option key={r.value} value={r.value}>{r.label}</option>
+        <select name="role" required defaultValue="teacher" className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-2 text-sm">
+          {STAFF_JOIN_ROLES.map((role) => (
+            <option key={role.value} value={role.value}>{role.label}</option>
           ))}
         </select>
         <span className="mt-1 block text-xs text-neutral-500">
-          Parents join instantly. Staff requests need owner approval.
+          Staff requests remain pending until an authorized school administrator reviews them.
         </span>
       </label>
+
+      <p className="rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-900">
+        Parent or guardian? Use the student-specific secure link from the school on the <Link href="/claim" className="font-semibold underline">guardian invitation page</Link>. A staff invite code never grants access to a child.
+      </p>
 
       {state?.message && (
         <div className={state.ok ? "rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800" : "rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-800"}>
           {state.message}
-          {state.isParent && (
-            <div className="mt-2">
-              <Link href="/dashboard" className="font-bold underline text-emerald-900">Go to Dashboard →</Link>
-            </div>
-          )}
         </div>
       )}
 
