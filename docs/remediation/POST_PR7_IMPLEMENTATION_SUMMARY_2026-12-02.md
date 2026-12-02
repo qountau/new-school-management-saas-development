@@ -1,5 +1,11 @@
 # Post-PR #7 implementation summary — 2026-12-02
 
+## PR #8/#9 aftermath and current remediation
+
+PR #8 and PR #9 were merged externally even though release evidence was incomplete. Master `2c738e5` therefore became the required fresh baseline. The current work corrects production-browser transport with ephemeral HTTPS, makes staff review submission hydration-safe, verifies exact persisted membership/role/audit outcomes, adds every exposed representative role to deterministic fixtures, and mechanically enforces the independent/fail-closed CI graph. No Production/provider/governance setting or applied migration changed.
+
+Local evidence at the current code candidate includes typecheck, lint, 208/208 unit tests, fresh 55/55 migrations, auth preflight and 182/182 DB tests. Hosted exact-final evidence and full QA-002 browser depth are pending; classification remains **NOT READY**.
+
 Baseline: merged `master` `a19b2b769dafcedbd873537b155366e372a0fef2`.
 
 ## Per-file changes

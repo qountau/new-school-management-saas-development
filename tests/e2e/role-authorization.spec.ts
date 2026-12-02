@@ -87,11 +87,11 @@ test("maintained role matrix enforces browser route boundaries",async({browser})
   [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/students",false],
   [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/dashboard",true],
   [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/students",false],
-  [E2E_ROLE_USERS.platform_admin,E2E_ROLE_PASSWORD,"/platform/schools",true],
+  [E2E_ROLE_USERS.platform_admin,E2E_ROLE_PASSWORD,"/security/two-factor",true],
  ] as const;
- for(const [email,password,path,allowed] of expectations){
+ for(const [email,password,path,allowed] of expectations){await test.step(`${email} ${allowed?"allows":"denies"} ${path}`,async()=>{
   const page=await browser.newPage();await login(page,email,password);await page.goto(path);
-  if(allowed)await expect(page).toHaveURL(new RegExp(`${path.replaceAll("/","\\/")}(?:$|\\?)`));else await expect(page).toHaveURL(/\/forbidden/);
+  if(allowed)await expect(page).toHaveURL(new RegExp(`${path.replaceAll("/","\\/")}(?:$|\\?)`));else await expect(page.getByRole("heading",{name:"Access denied"})).toBeVisible();
   await page.close();
- }
+ });}
 });

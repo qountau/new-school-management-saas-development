@@ -1,5 +1,13 @@
 # ShuleDesk current architecture and dependency map
 
+## Current acceptance architecture
+
+Production-browser CI now builds once through Playwright's managed server command, runs `next start` on loopback HTTP `127.0.0.1:3101`, and exposes Chromium-facing `https://127.0.0.1:3100` through an ephemeral TLS reverse proxy. The proxy preserves external Host and forwards HTTPS protocol/port. `APP_URL` and Playwright `baseURL` are identical. Better Auth production HTTPS enforcement and Secure cookies are unchanged.
+
+Staff review now follows native form → Next server action → `requireSchool("members.manage")` → restricted `withUser` transaction → `review_staff_registration` → canonical membership/role/audit writes → path revalidation. No browser-to-database path or owner connection exists.
+
+CI mandatory gates are independent: Quality, Database and identity, Production browser acceptance, Security and repository policy, and Production build. `Required checks` evaluates all results under `always()` and fails closed.
+
 Verified from exact merged `master` commit `a19b2b769dafcedbd873537b155366e372a0fef2` (PR #7) on 2026-12-02. This document replaces its historical Supabase-era content; the architecture remains Neon PostgreSQL plus self-managed Better Auth.
 
 ## Runtime layers

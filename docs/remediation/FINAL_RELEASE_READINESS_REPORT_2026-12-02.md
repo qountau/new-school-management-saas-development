@@ -1,5 +1,11 @@
 # Post-PR #7 release-readiness report — 2026-12-02
 
+## Current-master decision addendum
+
+**NOT READY**
+
+The repository now contains genuine local HTTPS production-browser infrastructure, hydration-safe staff review forms, persistent staff review assertions, independent CI gates and an expanded role matrix. This is not release completion: exact-final hosted acceptance has not passed twice consecutively, QA-002 does not yet exercise every requested module mutation in Chromium, independent review is absent, governance is unverified, and provider/Production owner gates remain outstanding. Starting master was `2c738e5945bf0e5c49a1d1623f760eb1969dd67b`; current code candidate is `1483719addd68db84acd0d1f42634fa3ba1764d2`.
+
 ## Decision
 
 **NOT READY**

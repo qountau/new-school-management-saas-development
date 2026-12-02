@@ -1,5 +1,13 @@
 # ShuleDesk refreshed engineering baseline — 2026-12-02
 
+## Current-master remediation snapshot
+
+- Starting master: `2c738e5945bf0e5c49a1d1623f760eb1969dd67b` (externally merged PR #9). Current code candidate: `1483719addd68db84acd0d1f42634fa3ba1764d2`; documentation is being refreshed afterward and exact final CI evidence is still pending.
+- PR #8 (`e850cdb`) and PR #9 (`2c738e5`) were merged despite failed/insufficient exact-head evidence; neither merge is treated as release approval.
+- Schema remains 55 immutable forward migrations; no migration was added or edited. Disposable PostgreSQL fresh migration applied 55/55.
+- Root findings: CI-001 was a production HTTP/secure-cookie origin mismatch; STAFF-E2E-001 was a pre-hydration client-only click with no default form submission; QA-002 remains incomplete; GOV-001 remains owner-controlled.
+- Current classification: **NOT READY**.
+
 ## Exact source baseline
 
 - Default branch refresh: `master` at `a19b2b769dafcedbd873537b155366e372a0fef2`.
