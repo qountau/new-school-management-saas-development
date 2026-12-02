@@ -127,8 +127,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Normal cleanup mutation/partial-failure/lease tests and entire DB suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** Real R2 BLOCKED.
-- **Status:** PASS (repository/emulator); real private R2 acceptance BLOCKED
+- **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Configuration parser now rejects partial/malformed targets and health reports configured storage as unverified rather than accepted.
+- **External verification:** No Cloudflare control-plane/bucket credentials are available. Non-Production private-bucket dry-run, pagination and zero-mutation evidence are absent.
+- **Owner action:** Configure an approved private non-Production bucket and least-privilege token; run authenticated cleanup dry-run across representative referenced/orphan objects and multiple pages; prove no object, cursor, lease, audit or deletion-state mutation; retain sanitized timestamps/counts.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/emulator RESOLVED)
 
 ## STO-002
 - **Priority:** P1
@@ -146,8 +148,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Cleanup, RLS and full DB suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** R2 CORS/checksum BLOCKED.
-- **Status:** PASS (repository/local S3 fixture); real private R2 lifecycle/CORS/checksum acceptance BLOCKED
+- **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Negative configuration tests cover absent, partial, malformed account/bucket and credential-bearing/malformed custom endpoints.
+- **External verification:** No Cloudflare control-plane/bucket credentials are available. Real private-bucket token scope, CORS, checksum and lifecycle acceptance are absent.
+- **Owner action:** In an approved non-Production Preview deployment, prove private/public-access settings, bucket-only token scope, exact-origin CORS, authorized upload/download bytes, cross-school/no-permission denial, checksum/size rejection, deletion retry/idempotency and cleanup behavior. Record non-secret evidence identified in `docs/R2-SETUP.md`.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/local S3 lifecycle RESOLVED)
 
 ## HEALTH-001
 - **Priority:** P1

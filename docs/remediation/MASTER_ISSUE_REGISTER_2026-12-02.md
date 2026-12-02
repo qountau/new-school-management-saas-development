@@ -10,8 +10,8 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production SMTP delivery and sender-domain evidence |
 | 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | Browser/SMTP acceptance BLOCKED |
 | 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | RESOLVED | Browser authenticator acceptance BLOCKED |
-| 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | Real R2 acceptance BLOCKED |
-| 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | RESOLVED | Real R2 acceptance BLOCKED |
+| 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production private R2 dry-run evidence |
+| 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production R2 CORS/checksum/lifecycle evidence |
 | 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | RESOLVED | Production health BLOCKED |
 | 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | Production policy state BLOCKED |
 | 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | Production migration/data BLOCKED |

@@ -9,6 +9,9 @@ ShuleDesk stores documents only in a private Cloudflare R2 bucket. Browsers use 
 3. Set server-only `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET`.
 4. Allow `PUT` from the exact application origins with headers `content-type` and `x-amz-checksum-sha256`. Do not use wildcard Production origins.
 5. Run `npm run r2:selftest` only against an approved non-Production bucket, then test an authorized upload/download in Preview.
+6. Confirm `/api/health` reports storage as `configured_unverified` before acceptance; `ok` is intentionally not reported from configuration alone. Partial/malformed account or bucket configuration makes readiness unhealthy.
+
+Record non-secret evidence: environment name and deployment commit, bucket name, private/public-access state, token scope (never its value), exact CORS origins/methods/headers, self-test command/exit code, authorized and unauthorized browser results, checksum/size results, deletion/retry result, cleanup dry-run counts, and timestamps. Remove the self-test object afterward. Do not use Production credentials or data for acceptance.
 
 ## Upload and quota lifecycle
 
@@ -28,4 +31,4 @@ Never use a broad bucket lifecycle rule for `uploads/`; it could delete referenc
 
 ## Current limitations
 
-Virus scanning and image transformations are not included. Live CORS, checksum support and multi-page cleanup must be verified against the selected non-Production R2 bucket before release.
+Virus scanning and image transformations are not included. Repository/local S3 acceptance does not prove Cloudflare behavior. Live private access, least-privilege token scope, exact-origin CORS, checksum support, upload/download authorization, deletion retry and multi-page cleanup must be verified against the selected non-Production R2 bucket before release.
