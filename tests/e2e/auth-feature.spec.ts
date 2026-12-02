@@ -9,6 +9,6 @@ test("verified owner signs in and persists an authorized student",async({page})=
 });
 
 test("guardian claim succeeds and redirects instead of returning a framework error",async({page})=>{
- await page.goto("/login");await page.locator('[name="email"]').fill(E2E_PARENT_EMAIL);await page.locator('[name="password"]').fill(E2E_PARENT_PASSWORD);await page.getByRole("button",{name:/sign in/i}).click();await expect(page).toHaveURL(/\/dashboard/,{timeout:30_000});
+ await page.goto("/login");await page.locator('[name="email"]').fill(E2E_PARENT_EMAIL);await page.locator('[name="password"]').fill(E2E_PARENT_PASSWORD);await page.getByRole("button",{name:/sign in/i}).click();await expect(page).toHaveURL(/\/join/,{timeout:30_000});
  await page.goto(`/claim?token=${E2E_GUARDIAN_TOKEN}`);await page.getByRole("button",{name:/link child/i}).click();await expect(page).toHaveURL(/\/dashboard/,{timeout:30_000});await expect(page.getByText(/claim child/i)).toHaveCount(0);
 });
