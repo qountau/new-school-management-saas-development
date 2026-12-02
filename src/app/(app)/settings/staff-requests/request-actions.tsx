@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useTransition, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { approveStaffRequest, rejectStaffRequest } from "./actions";
 
 export function StaffRequestActions({ requestId }: { requestId: string }) {
+  const router = useRouter();
   const [pending, start] = useTransition();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -15,6 +17,7 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
       try {
         const result = await approveStaffRequest(requestId);
         if (!result.ok) setError(result.message ?? "Could not approve.");
+        else router.refresh();
       } catch {
         setError("Could not approve.");
       }
@@ -28,7 +31,7 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
       try {
         const result = await rejectStaffRequest(requestId, reason);
         if (!result.ok) setError(result.message ?? "Could not reject.");
-        else setRejecting(false);
+        else { setRejecting(false); router.refresh(); }
       } catch {
         setError("Could not reject.");
       }
