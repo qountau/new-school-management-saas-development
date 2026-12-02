@@ -25,7 +25,7 @@ function shutdown(signal,code=0){
  if(shuttingDown)return;
  shuttingDown=true;
  proxy?.close();
- if(nextProcess?.pid){try{process.kill(-nextProcess.pid,signal);}catch{/* already stopped */}}
+ if(nextProcess?.pid){try{nextProcess.kill(signal);}catch{/* already stopped */}}
  rmSync(tlsDir,{recursive:true,force:true});
  setTimeout(()=>process.exit(code),100);
 }
@@ -41,7 +41,7 @@ run("openssl",[
 ]);
 
 nextProcess=spawn("npm",["run","start","--","--hostname",upstreamHost,"--port",String(upstreamPort)],{
- stdio:"inherit",env:runtimeEnv,detached:true,
+ stdio:"inherit",env:runtimeEnv,
 });
 nextProcess.on("exit",code=>{if(!shuttingDown){console.error(`Next.js exited unexpectedly (${code??"signal"})`);shutdown("SIGTERM",code??1);}});
 

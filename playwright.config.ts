@@ -9,7 +9,7 @@ const serverCommand=development
  : "node scripts/e2e-production-server.mjs";
 
 export default defineConfig({
- testDir:"./tests/e2e",fullyParallel:false,retries:0,workers:1,timeout:120_000,
+ testDir:"./tests/e2e",fullyParallel:false,retries:0,workers:1,timeout:120_000,globalTimeout:15*60_000,
  globalSetup:"./tests/e2e/global-setup.mts",globalTeardown:"./tests/e2e/global-teardown.mts",
  use:{baseURL,ignoreHTTPSErrors:!development,trace:"retain-on-failure",screenshot:"only-on-failure"},
  projects:[{name:"chromium",use:{...devices["Desktop Chrome"]}}],
