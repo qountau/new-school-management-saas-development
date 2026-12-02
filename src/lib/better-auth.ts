@@ -24,6 +24,7 @@ if (secret.length < 32) throw new Error("BETTER_AUTH_SECRET must contain at leas
 export const auth = betterAuth({
   appName: "ShuleDesk",
   baseURL,
+  logger:{level:"error",log:(level)=>console.error("[better-auth] operation failed",{level})},
   secret,
   database: { dialect: new PostgresDialect({ pool: authPool }), type: "postgres", casing: "camel", transaction: true, schemaName: "better_auth" },
   advanced: {

@@ -154,6 +154,10 @@ describe("Unmatched Payment Resolution Validation", () => {
     );
   });
 
+  test("Rejects expected values that have no provider-confirmed provenance",async()=>{const unverified=(await root(`insert into public.unmatched_payments(domain,school_id,order_id,invoice_id,amount,currency,expected_amount,expected_currency,provider_amount,provider_currency,evidence_status,evidence_source,reason,status) values('school_fee',$1,$2,$3,50000,'TZS',50000,'TZS',null,null,'unverified','provider_api','amount_mismatch','pending_review') returning id`,[schoolA,`pay260101-${tag}-unverified`,invoiceA])).rows[0].id;const payment=await createAllocatedPayment(invoiceA,50000);await denied(as(U.finance,"select public.resolve_unmatched_payment($1,'applied','Expected values are not evidence',$2)",[unverified,payment]),/not verified/i);const row=(await root("select status,provider_amount,evidence_status from public.unmatched_payments where id=$1",[unverified])).rows[0];assert.deepEqual(row,{status:"pending_review",provider_amount:null,evidence_status:"unverified"});});
+
+  test("finance users cannot forge provider evidence by directly updating review rows",async()=>{await denied(as(U.finance,"update public.unmatched_payments set provider_amount=50000,provider_currency='TZS',evidence_status='provider_confirmed',evidence_confirmed_at=now() where id=$1",[unmatchedPaymentId]),/permission denied/i);});
+
   test("Rejects payment already used for another resolution", async () => {
     // Create another unmatched payment
     const unmatched2 = (await root(

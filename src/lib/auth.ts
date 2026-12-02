@@ -4,10 +4,10 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
 import { authPool } from "@/db/auth";
 import { classifyAuthFailure } from "@/lib/auth-errors";
+import {executeOwnerActivationDelivery,executeRegistration,type RegistrationResult} from "@/lib/auth-registration";
 
 export type DeliveryResult={accepted:boolean;delivery:"sent"|"failed";detail?:"configuration"|"transport"|"database"};
 export type OwnerActivationResult={userId:string;account:"created"|"legacy"|"existing";credential:"active"|"activation_pending";delivery:"not_needed"|"sent"|"failed"};
-export type RegistrationResult={status:"created";userId:string}|{status:"accepted_existing"}|{status:"delivery_failed"}|{status:"unavailable"};
 const normalized=(email:string)=>email.trim().toLowerCase();
 const errorKind=(error:unknown):DeliveryResult["detail"]=>{
   const category=classifyAuthFailure(error);return category==="mail_configuration"||category==="configuration"?"configuration":category==="database_schema"?"database":"transport";
@@ -15,22 +15,13 @@ const errorKind=(error:unknown):DeliveryResult["detail"]=>{
 
 /** Better Auth is the only production authentication protocol. Duplicate outcomes remain non-enumerating. */
 export async function registerUser(input:{email:string;password:string;fullName:string}):Promise<RegistrationResult>{
-  const email=normalized(input.email);const requestHeaders=await headers();let outcome:RegistrationResult;
-  try{
-    const result=await auth.api.signUpEmail({body:{email,password:input.password,name:input.fullName.trim(),callbackURL:"/login?verified=1"},headers:requestHeaders});
-    outcome={status:"created",userId:result.user.id};
-  }catch(error){
-    const category=classifyAuthFailure(error);console.error("[auth] registration failed",{category});
-    if(category!=="duplicate")return{status:"unavailable"};
-    outcome={status:"accepted_existing"};
-  }
-  try{
+  const email=normalized(input.email);const requestHeaders=await headers();
+  return executeRegistration({
+    signUp:async()=>{const result=await auth.api.signUpEmail({body:{email,password:input.password,name:input.fullName.trim(),callbackURL:"/login?verified=1"},headers:requestHeaders});return result.user.id;},
     // Better Auth keeps unknown/already-verified addresses non-enumerating and applies a timing floor.
-    await auth.api.sendVerificationEmail({body:{email,callbackURL:"/login?verified=1"},headers:requestHeaders});return outcome;
-  }catch(error){
-    const category=classifyAuthFailure(error);console.error("[auth] registration verification delivery failed",{category});
-    return category==="mail_configuration"||category==="mail_transport"?{status:"delivery_failed"}:{status:"unavailable"};
-  }
+    sendVerification:async()=>{await auth.api.sendVerificationEmail({body:{email,callbackURL:"/login?verified=1"},headers:requestHeaders});},
+    onFailure:(stage,category)=>console.error("[auth] registration operation failed",{stage,category}),
+  });
 }
 export async function verifyLogin(email:string,password:string):Promise<string|null>{
   try{
@@ -80,8 +71,8 @@ export async function provisionOwnerAccount(input:{email:string;fullName:string}
   const credential=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth.account where "userId"=$1 and "providerId"='credential' and password is not null) as ok`,[userId])).rows[0]?.ok??false;
   if(credential&&existing?.verified)return{userId,account,credential:"active",delivery:"not_needed"};
   await authPool.query(`update better_auth."user" set "verificationProvenance"='owner_activation_pending' where id=$1 and not "emailVerified"`,[userId]);
-  const sent=await requestPasswordReset(email);
-  return{userId,account,credential:"activation_pending",delivery:sent.delivery};
+  const delivery=await executeOwnerActivationDelivery(()=>requestPasswordReset(email));
+  return{userId,account,credential:"activation_pending",delivery};
 }
 export async function requestOwnerActivation(email:string):Promise<DeliveryResult>{
   const exists=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth."user" where email=$1) as ok`,[normalized(email)])).rows[0]?.ok;

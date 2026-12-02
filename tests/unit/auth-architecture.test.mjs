@@ -27,3 +27,5 @@ test("production configuration contains no insecure auth fallback or link previe
   assert.match(env, /SMTP_HOST/);
   assert.match(env, /MAIL_FROM/);
 });
+
+test("owner provisioning never returns or renders activation credentials",()=>{const service=readFileSync("src/lib/auth.ts","utf8"),actions=readFileSync("src/app/platform/actions.ts","utf8"),forms=readFileSync("src/app/platform/_components/forms.tsx","utf8");for(const source of [service,actions,forms])assert.doesNotMatch(source,/setupUrl|resetToken|activationLink|copy setup|send on WhatsApp/i);assert.match(actions,/activation email delivery failed/i);});

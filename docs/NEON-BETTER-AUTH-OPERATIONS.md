@@ -4,7 +4,7 @@
 
 Use Neon's pooled connection string as `DATABASE_URL` for the Next.js runtime. Use the direct connection string as `DATABASE_URL_UNPOOLED` only in migration/admin jobs. The migration command refuses the pooled-only configuration.
 
-Create separate secret values for Preview and Production. `AUTH_DATABASE_URL` must connect as `AUTH_DB_ROLE` (default `better_auth_runtime`), not as the application or owner login. Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates this privilege role as `NOLOGIN`; an authorized Neon/operator procedure must configure that exact role as a login without exposing its password. Business DAL queries explicitly enter the RLS application role with `SET LOCAL` inside a transaction. Never place an owner/direct URL in browser-visible variables.
+Create separate secret values for Preview and Production. `AUTH_DATABASE_URL` must connect directly as `AUTH_DB_ROLE` (default `better_auth_runtime`), not through `SET ROLE`, and not as the application or owner login. Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates this privilege role as `NOLOGIN`; an authorized Neon/operator procedure must configure that exact role as `LOGIN NOINHERIT` without exposing its password. It must not be superuser, create-role, create-database, replication or bypass-RLS, and must have no role memberships. Preflight enforces these attributes. Business DAL queries explicitly enter the RLS application role with `SET LOCAL` inside a transaction. Never place an owner/direct URL in browser-visible variables.
 
 Use `sslmode=verify-full` when supported by the Neon connection and trusted CA configuration; test it in Preview before changing Production. `sslmode=require` encrypts but does not provide the same hostname verification guarantee. Node.js 22.x is pinned in `package.json` and CI and must also be selected in Vercel.
 
@@ -19,7 +19,9 @@ Use `sslmode=verify-full` when supported by the Neon connection and trusted CA c
 
 Legacy hashes are not migrated. Users establish a Better Auth password through mailed recovery. UUIDs do not change.
 
-Before migration, record the intended Neon project, branch and database in the change ticket without copying credentials. After migration run `npm run auth:preflight` with the pooled app/auth URLs. An authorized SQL operator may additionally run these read-only checks through the auth connection:
+Before migration, record the intended Neon project, branch, endpoint and database in the change ticket without copying credentials. Generate a non-secret approved target fingerprint from the reviewed direct URL with `DATABASE_URL_UNPOOLED='…' npm run auth:target-fingerprint`, then store that hash as `DATABASE_TARGET_FINGERPRINT` in the matching environment. The hash covers normalized endpoint hostname (pooled/direct forms converge), port and database—not username, password or query parameters. It detects different configured branches/projects/endpoints even when database names match. It does **not** query authoritative Neon control-plane metadata; the owner must still compare the project/branch/endpoint in the Neon Console. Without the expected hash, preflight reports `PARTIAL` and health reports `provider_identity_unverified`, never a full target all-clear.
+
+After migration run `npm run auth:preflight` with the pooled app/auth URLs and expected fingerprint. An authorized SQL operator may additionally run these read-only checks through the auth connection:
 
 ```sql
 select current_database(), current_user;

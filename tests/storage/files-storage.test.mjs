@@ -53,9 +53,10 @@ describe("private file storage", () => {
     const ctx = ctxOf(ownerA, A, ALL);
     const p = await prepareUpload(ctx, input());
     assert.equal((await put(p, body)).status, 200);
-    fileId = await confirmUpload(ctx, p.token);
+    const confirmations=await Promise.all([confirmUpload(ctx,p.token),confirmUpload(ctx,p.token)]);
+    assert.equal(confirmations[0],confirmations[1],"concurrent confirmation is idempotent");fileId=confirmations[0];
     assert.ok(fileId);
-    assert.equal(await confirmUpload(ctx, p.token), fileId);                    // confirming twice is harmless
+    assert.equal(await confirmUpload(ctx, p.token), fileId);                    // confirming again is harmless
     const { list } = await filesOverview(ctx, {});
     assert.ok(list.some((f) => f.id === fileId && f.file_name === "Cheti.pdf"));
   });
@@ -99,6 +100,8 @@ describe("private file storage", () => {
     await rejected(prepareUpload(ctxOf(staffA, A, ["documents.view"]), input()));     // view-only users cannot upload (redirect)
     await rejected(downloadUrl(ctxOf(staffA, A, []), fileId, false));                 // no permission at all
   });
+
+  test("failed deletion is durably queued and a retry completes without duplicate effects",async()=>{const ctx=ctxOf(ownerA,A,ALL);const p=await prepareUpload(ctx,input({name:"Retry.pdf"}));assert.equal((await put(p,body)).status,200);const id=await confirmUpload(ctx,p.token);server.failNextDelete(10);assert.equal(await deleteFile(ctx,id),false);server.resetDeleteFailures();const failed=(await c.query("select deletion_status,deletion_attempts from public.uploaded_files where id=$1",[id])).rows[0];assert.deepEqual(failed,{deletion_status:"failed",deletion_attempts:1});assert.equal(await deleteFile(ctx,id),true);const done=(await c.query("select deletion_status,deletion_attempts from public.uploaded_files where id=$1",[id])).rows[0];assert.deepEqual(done,{deletion_status:"deleted",deletion_attempts:2});assert.equal(await deleteFile(ctx,id),false);});
 
   test("delete removes the record and the stored object", async () => {
     const ctx = ctxOf(ownerA, A, ALL);

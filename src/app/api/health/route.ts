@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { pool } from "@/db";
 import { authPool } from "@/db/auth";
 import { checkAuthDatabaseReadiness,publicReadiness } from "@/lib/auth-db-readiness";
+import {checkDatabaseTargets} from "@/lib/database-target";
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string};
@@ -13,6 +14,8 @@ export async function GET(){
   try{await pool.query("select 1");checks.application_database={status:"ok"};}
   catch{checks.application_database={status:"error",code:"connection_failed"};}
 
+  const target=checkDatabaseTargets(process.env.DATABASE_URL??"",process.env.AUTH_DATABASE_URL??"",process.env.DATABASE_TARGET_FINGERPRINT?.trim());
+  checks.database_target=target.ok?(target.code==="verified"?{status:"ok"}:{status:"warning",code:"provider_identity_unverified"}):{status:"error",code:target.code};
   const auth=await checkAuthDatabaseReadiness(pool,authPool,process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime");
   checks.authentication_database=publicReadiness(auth);
   if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0});
@@ -24,7 +27,7 @@ export async function GET(){
   checks.storage=configured(["R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET"])?{status:"ok"}:{status:"warning",code:"not_configured"};
   checks.sms_provider=configured(["BEEM_API_KEY","BEEM_SECRET_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
 
-  const requiredFailed=[checks.application_database,checks.authentication_database,checks.runtime_configuration].some((c)=>c.status==="error");
+  const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration].some((c)=>c.status==="error");
   const warning=Object.values(checks).some((c)=>c.status==="warning");
   const status=requiredFailed?"unhealthy":warning?"degraded":"healthy";
   return NextResponse.json({status,checks,timestamp:new Date().toISOString()},{status:requiredFailed?503:200,headers:{"Cache-Control":"no-store","X-Health-Status":status}});

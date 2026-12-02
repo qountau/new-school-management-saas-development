@@ -7,20 +7,21 @@ import { parseGraceHours,MIN_CLEANUP_GRACE_HOURS,MAX_CLEANUP_GRACE_HOURS } from 
 import { storage } from "@/lib/storage/r2";
 
 export const dynamic="force-dynamic";export const maxDuration=60;const JOB="r2-cleanup";
-async function maintenanceRows<T>(client:PoolClient,sql:string,params:unknown[]=[]):Promise<T[]>{await client.query("begin");try{await client.query("set local role maintenance_service");const r=await client.query<T&Record<string,unknown>>(sql,params);await client.query("commit");return r.rows as T[];}catch(e){await client.query("rollback").catch(()=>undefined);throw e;}}
+async function maintenanceRows<T>(client:PoolClient,sql:string,params:unknown[]=[],readOnly=false):Promise<T[]>{await client.query(readOnly?"begin read only":"begin");try{await client.query("set local role maintenance_service");const r=await client.query<T&Record<string,unknown>>(sql,params);await client.query("commit");return r.rows as T[];}catch(e){await client.query("rollback").catch(()=>undefined);throw e;}}
 const value=async<T>(client:PoolClient,sql:string,params:unknown[]=[])=>(await maintenanceRows<{value:T}>(client,sql,params))[0]?.value??null;
+const readonlyValue=async<T>(client:PoolClient,sql:string,params:unknown[]=[])=>(await maintenanceRows<{value:T}>(client,sql,params,true))[0]?.value??null;
 async function record(client:PoolClient,id:number|null,dry:boolean,grace:number,c:CleanupCounts,status:string){const result=await value<string>(client,"select public.record_storage_cleanup_run($1,$2,$3,$4,$5,$6,$7,$8,$9) as value",[id,dry,grace,c.scanned,c.references,c.orphans,c.deleted,c.failures,status]);if(!result)throw new Error("cleanup audit unavailable");return Number(result);}
 
 function dependencies(client:PoolClient,grace:number):CleanupDependencies{return{
  acquireLease:()=>value<string>(client,"select public.try_acquire_worker_lease($1,$2) as value",[JOB,120]),
  releaseLease:async(token)=>{await value(client,"select public.release_worker_lease($1,$2::uuid) as value",[JOB,token]);},
  startRun:(c)=>record(client,null,false,grace,c,"running"),finishRun:async(id,c,status)=>{await record(client,id,false,grace,c,status);},
- peekDeletions:(limit)=>maintenanceRows(client,"select * from public.peek_file_deletions($1)",[limit]),claimDeletions:(limit)=>maintenanceRows(client,"select * from public.claim_file_deletions($1)",[limit]),
+ peekDeletions:(limit)=>maintenanceRows(client,"select * from public.peek_file_deletions($1)",[limit],true),claimDeletions:(limit)=>maintenanceRows(client,"select * from public.claim_file_deletions($1)",[limit]),
  finishDeletion:async(id,success,error)=>{await maintenanceRows(client,"select public.finish_file_deletion_worker($1,$2,$3)",[id,success,error]);},
- getCursor:async()=>(await value<string>(client,"select public.storage_cleanup_cursor($1) as value",[JOB]))??null,
+ getCursor:async()=>(await readonlyValue<string>(client,"select public.storage_cleanup_cursor($1) as value",[JOB]))??null,
  advanceCursor:async(token,scanned)=>{await maintenanceRows(client,"select public.advance_storage_cleanup_cursor($1,$2,$3)",[JOB,token,scanned]);},
  listPage:(token)=>storage.listPage({prefix:"uploads/",continuationToken:token,maxKeys:500}),
- referencedPaths:async(keys)=>(await maintenanceRows<{storage_path:string}>(client,"select * from public.storage_referenced_paths($1::text[])",[keys])).map((r)=>r.storage_path),
+ referencedPaths:async(keys)=>(await maintenanceRows<{storage_path:string}>(client,"select * from public.storage_referenced_paths($1::text[])",[keys],true)).map((r)=>r.storage_path),
  remove:(key)=>storage.remove(key),
 };}
 
