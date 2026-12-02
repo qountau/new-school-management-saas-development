@@ -1,92 +1,51 @@
-/** Single source of truth for permission keys and the default role templates. */
+/** Canonical application catalogue; keys mirror public.permissions and provisioning SQL. */
 
 export const PERMISSIONS = [
-  { key: "students.view", module: "students", description: "View student records" },
-  { key: "students.create", module: "students", description: "Register and admit students" },
-  { key: "students.update", module: "students", description: "Edit students, guardians and documents" },
-  { key: "students.archive", module: "students", description: "Change student status / archive" },
-  { key: "academics.view", module: "academics", description: "View academic structure" },
-  { key: "academics.manage", module: "academics", description: "Manage years, terms, classes, subjects" },
-  { key: "attendance.view", module: "attendance", description: "View attendance" },
-  { key: "attendance.record", module: "attendance", description: "Take daily attendance" },
-  { key: "attendance.correct", module: "attendance", description: "Correct recorded attendance" },
-  { key: "finance.view", module: "finance", description: "View invoices, payments and balances" },
-  { key: "finance.record_payment", module: "finance", description: "Record payments and issue receipts" },
-  { key: "finance.manage_fees", module: "finance", description: "Manage fee structures and invoices" },
-  { key: "finance.adjust", module: "finance", description: "Apply discounts, waivers and penalties" },
-  { key: "finance.approve_refund", module: "finance", description: "Reverse payments and approve refunds" },
-  { key: "finance.expenses", module: "finance", description: "Record and view expenses" },
-  { key: "results.view", module: "results", description: "View examinations and approved results" },
-  { key: "results.enter_marks", module: "results", description: "Enter marks for assigned subjects" },
-  { key: "results.manage", module: "results", description: "Create examinations and grading scales" },
-  { key: "results.approve", module: "results", description: "Approve or reopen results" },
-  { key: "staff.view", module: "staff", description: "View staff records" },
-  { key: "staff.manage", module: "staff", description: "Manage employees and departments" },
+  { key: "academics.manage", module: "academics", description: "Manage years, terms, classes, streams and subjects" },
+  { key: "academics.view", module: "academics", description: "View academic structure and teacher assignments" },
   { key: "announcements.manage", module: "communication", description: "Publish announcements" },
-  { key: "reports.view", module: "reports", description: "View reports" },
-  { key: "reports.export", module: "reports", description: "Export reports as CSV" },
-  { key: "settings.manage", module: "administration", description: "Manage school settings and campuses" },
-  { key: "users.manage", module: "administration", description: "Manage users, roles and permissions" },
-  { key: "audit.view", module: "administration", description: "View the audit log" },
-  { key: "portal.family", module: "portal", description: "Parent / guardian portal (own children only)" },
-  { key: "portal.student", module: "portal", description: "Student portal (own record only)" },
+  { key: "attendance.correct", module: "attendance", description: "Correct submitted attendance" },
+  { key: "attendance.record", module: "attendance", description: "Record daily attendance" },
+  { key: "attendance.view", module: "attendance", description: "View attendance records" },
+  { key: "audit.view", module: "administration", description: "View the school audit log" },
+  { key: "documents.manage", module: "students", description: "Upload and remove student documents" },
+  { key: "documents.view", module: "students", description: "View student documents" },
+  { key: "finance.approve_refund", module: "finance", description: "Reverse payments and approve refunds" },
+  { key: "finance.manage_expenses", module: "finance", description: "Record and void expenses" },
+  { key: "finance.manage_fees", module: "finance", description: "Manage fee structures, invoices and adjustments" },
+  { key: "finance.record_payment", module: "finance", description: "Record payments and issue receipts" },
+  { key: "finance.view", module: "finance", description: "View invoices, payments and balances" },
+  { key: "guardians.manage", module: "students", description: "Create and edit guardians and link them to students" },
+  { key: "members.manage", module: "administration", description: "Invite, suspend and assign roles to members" },
+  { key: "messages.send", module: "communication", description: "Send messages to guardians" },
+  { key: "reports.export", module: "reports", description: "Export data to CSV" },
+  { key: "reports.view", module: "reports", description: "View reports and dashboards" },
+  { key: "results.approve", module: "examinations", description: "Approve examination results" },
+  { key: "results.enter_marks", module: "examinations", description: "Enter examination marks" },
+  { key: "results.view", module: "examinations", description: "View examination results" },
+  { key: "roles.manage", module: "administration", description: "Create and edit custom roles" },
+  { key: "settings.manage", module: "administration", description: "Manage school profile, settings and campuses" },
+  { key: "staff.manage", module: "staff", description: "Manage employees and departments" },
+  { key: "staff.view", module: "staff", description: "View employee records" },
+  { key: "students.archive", module: "students", description: "Archive or change student status" },
+  { key: "students.create", module: "students", description: "Register and admit students" },
+  { key: "students.update", module: "students", description: "Edit student records" },
+  { key: "students.view", module: "students", description: "View student records" },
 ] as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
-
-const ALL = PERMISSIONS.map((p) => p.key) as PermissionKey[];
-const nonPortal = ALL.filter((k) => !k.startsWith("portal."));
-
+const ALL = PERMISSIONS.map((permission) => permission.key) as PermissionKey[];
 export type RoleTemplate = { key: string; name: string; description: string; permissions: PermissionKey[] };
-
 export const ROLE_TEMPLATES: RoleTemplate[] = [
-  { key: "owner", name: "School Owner", description: "Full control of the school workspace", permissions: nonPortal },
-  {
-    key: "headmaster",
-    name: "Headmaster / Headmistress",
-    description: "Academic and operational leadership",
-    permissions: nonPortal.filter((k) => !["users.manage", "settings.manage"].includes(k)),
-  },
-  {
-    key: "administrator",
-    name: "School Administrator",
-    description: "Day-to-day administration",
-    permissions: [
-      "students.view", "students.create", "students.update", "students.archive",
-      "academics.view", "academics.manage", "attendance.view", "attendance.record", "attendance.correct",
-      "finance.view", "staff.view", "staff.manage", "announcements.manage", "reports.view",
-      "settings.manage", "users.manage", "results.view",
-    ],
-  },
-  {
-    key: "academic_officer",
-    name: "Academic Officer",
-    description: "Curriculum, examinations and results",
-    permissions: ["students.view", "academics.view", "academics.manage", "attendance.view", "results.view", "results.manage", "reports.view"],
-  },
-  {
-    key: "teacher",
-    name: "Teacher",
-    description: "Classroom teaching, attendance and marks entry",
-    permissions: ["students.view", "academics.view", "attendance.view", "attendance.record", "results.view", "results.enter_marks"],
-  },
-  {
-    key: "accountant",
-    name: "Accountant / Bursar",
-    description: "Fees, payments and expenses",
-    permissions: [
-      "students.view", "finance.view", "finance.record_payment", "finance.manage_fees", "finance.adjust",
-      "finance.expenses", "reports.view", "reports.export",
-    ],
-  },
-  {
-    key: "receptionist",
-    name: "Receptionist",
-    description: "Front desk, admissions and enquiries",
-    permissions: ["students.view", "students.create", "attendance.view"],
-  },
-  { key: "parent", name: "Parent / Guardian", description: "Portal access to own children", permissions: ["portal.family"] },
-  { key: "student", name: "Student", description: "Portal access to own record", permissions: ["portal.student"] },
+  { key: "school_owner", name: "School Owner", description: "Canonical provisioned role template.", permissions: ALL },
+  { key: "headmaster", name: "Headmaster / Headmistress", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.correct", "attendance.record", "attendance.view", "audit.view", "documents.manage", "documents.view", "finance.approve_refund", "finance.view", "guardians.manage", "members.manage", "messages.send", "reports.export", "reports.view", "results.approve", "results.view", "staff.manage", "staff.view", "students.archive", "students.create", "students.update", "students.view"] },
+  { key: "school_admin", name: "School Administrator", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.record", "attendance.view", "documents.manage", "documents.view", "guardians.manage", "members.manage", "messages.send", "reports.view", "settings.manage", "staff.manage", "staff.view", "students.archive", "students.create", "students.update", "students.view"] },
+  { key: "academic_officer", name: "Academic Officer", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.correct", "attendance.view", "messages.send", "reports.view", "results.approve", "results.enter_marks", "results.view", "students.view"] },
+  { key: "teacher", name: "Teacher", description: "Canonical provisioned role template.", permissions: ["academics.view", "attendance.record", "attendance.view", "results.enter_marks", "results.view", "students.view"] },
+  { key: "accountant", name: "Accountant / Bursar", description: "Canonical provisioned role template.", permissions: ["finance.manage_expenses", "finance.manage_fees", "finance.record_payment", "finance.view", "reports.export", "reports.view", "students.view"] },
+  { key: "receptionist", name: "Receptionist", description: "Canonical provisioned role template.", permissions: ["attendance.view", "guardians.manage", "students.create", "students.view"] },
+  { key: "parent", name: "Parent / Guardian", description: "Portal access is determined by the linked record, not broad permissions.", permissions: [] },
+  { key: "student", name: "Student", description: "Portal access is determined by the linked record, not broad permissions.", permissions: [] },
 ];
 
 export const PLANS = [
