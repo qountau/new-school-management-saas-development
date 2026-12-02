@@ -198,18 +198,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Historical evidence lacked trustworthy provenance.
 - **Source files:** unmatched DAL/pages/actions.
 - **Database changes:** `20261202000003`, `000005`, `000008`.
-- **Implementation:** Expected/provider split, observations, immutable resolutions, separate workflows.
+- **Implementation:** Expected/provider split, explicit provenance, immutable observations/resolutions, separate school/platform workflows and settlement-service-only evidence recording.
 - **Test file:** `tests/db/unmatched-payments.test.mjs`, `tests/db/platform-settlement.test.mjs`
-- **Test case:** Wrong invoice/amount/currency/reuse rejection; platform-only application.
-- **Assertion:** Only confirmed matching evidence applies once.
-- **Command:** `npm run test:db`
-- **Expected result:** All cases pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Payment/security suites.
+- **Test case:** Wrong invoice/amount/currency/reuse rejection; `Rejects expected values that have no provider-confirmed provenance`; `finance users cannot forge provider evidence by directly updating review rows`; platform-only application.
+- **Assertion:** Expected values never become evidence; app users cannot forge evidence; only provider-confirmed exact matching evidence applies once.
+- **Command:** `DB_APP_ROLE=authenticated npm run test:db`
+- **Expected result:** 167 DB tests pass.
+- **Actual result:** Focused unmatched 10/10 and full DB 167/167 passed.
+- **Regression tests:** Payment, platform-settlement, tenant-security and RLS suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Production migration/data BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/disposable DB); Production migration/provider data BLOCKED
 
 ## FIN-002
 - **Priority:** P1
