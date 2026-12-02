@@ -179,18 +179,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Broad multi-tenant surface and many security-definer functions.
 - **Source files:** DAL, context/permissions, migrations.
 - **Database changes:** Existing RLS migrations.
-- **Implementation:** Existing RLS/application permission layers.
-- **Test file:** `tests/db/security.test.mjs`, `tests/db/rls-hardening.test.mjs`
-- **Test case:** `School A user cannot insert into or modify School B`; permission/parent/platform negative suites.
-- **Assertion:** Cross-tenant reads/writes and escalation denied.
-- **Command:** `npm run test:db && npm run check:rls && npm run audit:rls`
-- **Expected result:** All pass; no bypass operations.
-- **Actual result:** Baseline pass; final re-audit OPEN.
-- **Regression tests:** Entire DB suite.
+- **Implementation:** RLS/application permission layers, restricted app role, explicit worker roles and hardened security-definer search paths/grants.
+- **Test file:** `tests/db/security.test.mjs`, `tests/db/rls-hardening.test.mjs`, full DB suite.
+- **Test case:** `School A user cannot insert into or modify School B`; suspended-school, parent, permission, platform and role-escalation negative suites.
+- **Assertion:** Cross-tenant reads/writes and escalation denied; every app table operation remains valid under `authenticated`, never owner bypass.
+- **Command:** `DB_APP_ROLE=authenticated npm run test:db && DB_APP_ROLE=authenticated npm run check:rls && DB_APP_ROLE=authenticated npm run audit:rls`
+- **Expected result:** 165 DB tests pass; restricted role/policies pass; static SQL audit reports no owner-bypass dependency.
+- **Actual result:** 165/165 passed; RLS check passed; 236 source files/421 SQL operations and 12 role-switch paths audited with no bypass dependency.
+- **Regression tests:** Entire DB and static DAL SQL suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Production policy state BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/disposable DB); Production roles/policies BLOCKED
 
 ## FIN-001
 - **Priority:** P1
