@@ -10,7 +10,10 @@ export const E2E_REJECT_EMAIL="browser.reject@test.local";
 export const E2E_ROLE_USERS={
  school_admin:"browser.school-admin@test.local",
  headmaster:"browser.headmaster@test.local",
+ academic_officer:"browser.academic-officer@test.local",
  teacher:"browser.teacher@test.local",
  accountant:"browser.accountant@test.local",
  receptionist:"browser.receptionist@test.local",
+ student:"browser.student@test.local",
+ platform_admin:"browser.platform-admin@test.local",
 } as const;

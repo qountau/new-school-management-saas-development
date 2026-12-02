@@ -25,6 +25,10 @@ export default async function setup(){
   await createIdentity(db,E2E_REJECT_EMAIL,"Browser Reject",E2E_ROLE_PASSWORD);
   for(const [role,email] of Object.entries(E2E_ROLE_USERS)){
    const roleUser=await createIdentity(db,email,`Browser ${role}`,E2E_ROLE_PASSWORD);
+   if(role==="platform_admin"){
+    await db.query("insert into public.platform_admins(user_id) values($1)",[roleUser]);
+    continue;
+   }
    const membership=randomUUID();
    await db.query("insert into public.school_memberships(id,school_id,user_id,status,created_by) values($1,$2,$3,'active',$4)",[membership,school,roleUser,id]);
    await db.query("insert into public.membership_roles(school_id,membership_id,role_id) select $1,$2,id from public.roles where school_id=$1 and key=$3",[school,membership,role]);
@@ -42,7 +46,8 @@ export default async function setup(){
   await db.query('insert into better_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,true)',[parentId,"Browser Parent",E2E_PARENT_EMAIL]);
   await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$3,$4)',[parentId,"credential",parentId,parentPassword]);
   await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[parentId,E2E_PARENT_EMAIL,{full_name:"Browser Parent"}]);
-  const student=(await db.query("insert into public.students(school_id,first_name,last_name,gender,date_of_birth) values($1,'Claim','Child','female','2018-01-01') returning id",[school])).rows[0].id;
+  const studentUser=(await db.query('select id from better_auth."user" where email=$1',[E2E_ROLE_USERS.student])).rows[0].id;
+  const student=(await db.query("insert into public.students(school_id,user_id,first_name,last_name,gender,date_of_birth) values($1,$2,'Claim','Child','female','2018-01-01') returning id",[school,studentUser])).rows[0].id;
   const guardian=(await db.query("insert into public.guardians(school_id,full_name,email) values($1,'Browser Parent',$2) returning id",[school,E2E_PARENT_EMAIL])).rows[0].id;
   await db.query("insert into public.student_guardians(school_id,student_id,guardian_id,relationship) values($1,$2,$3,'guardian')",[school,student,guardian]);
   await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);await db.query("select public.create_guardian_invitation($1,$2,$3,14)",[guardian,student,createHash("sha256").update(E2E_GUARDIAN_TOKEN).digest("hex")]);await db.query("commit");

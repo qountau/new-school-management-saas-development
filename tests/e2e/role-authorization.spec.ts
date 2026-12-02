@@ -1,13 +1,13 @@
 import {expect,test,type Page} from "@playwright/test";
 import pg from "pg";
-import {E2E_EMAIL,E2E_JOINER_EMAIL,E2E_PASSWORD,E2E_REJECT_EMAIL,E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
+import {E2E_EMAIL,E2E_JOINER_EMAIL,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_REJECT_EMAIL,E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
 
 async function login(page:Page,email:string,password:string){
  await page.goto("/login");
  await page.locator('[name="email"]').fill(email);
  await page.locator('[name="password"]').fill(password);
  await page.getByRole("button",{name:/sign in/i}).click();
- await expect(page).toHaveURL(/\/(dashboard|join)/,{timeout:30_000});
+ await expect(page).toHaveURL(/\/(dashboard|join|platform)/,{timeout:30_000});
 }
 
 async function staffRequestEvidence(email:string){
@@ -68,12 +68,30 @@ test("platform checkout API rejects unauthorized, malformed and cross-tenant att
  response=await owner.request.post("/api/payments/platform/checkout",{data:{school_id:fixture.school_id,invoice_id:fixture.cross_invoice_id,phone:"0712345678",mno_provider:"Airtel"}});expect([403,404]).toContain(response.status());await owner.close();
 });
 
-test("representative roles receive only their authorized primary navigation",async({browser})=>{
+test("maintained role matrix enforces browser route boundaries",async({browser})=>{
  const expectations=[
-  [E2E_ROLE_USERS.headmaster,"/students",true],
-  [E2E_ROLE_USERS.accountant,"/finance",true],
-  [E2E_ROLE_USERS.receptionist,"/students",true],
-  [E2E_ROLE_USERS.teacher,"/finance",false],
+  [E2E_EMAIL,E2E_PASSWORD,"/settings",true],
+  [E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD,"/settings",true],
+  [E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD,"/finance",false],
+  [E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD,"/audit",true],
+  [E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD,"/settings",false],
+  [E2E_ROLE_USERS.academic_officer,E2E_ROLE_PASSWORD,"/exams",true],
+  [E2E_ROLE_USERS.academic_officer,E2E_ROLE_PASSWORD,"/finance",false],
+  [E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD,"/attendance",true],
+  [E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD,"/finance",false],
+  [E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD,"/finance",true],
+  [E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD,"/attendance",false],
+  [E2E_ROLE_USERS.receptionist,E2E_ROLE_PASSWORD,"/students/new",true],
+  [E2E_ROLE_USERS.receptionist,E2E_ROLE_PASSWORD,"/finance",false],
+  [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/my-children",true],
+  [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/students",false],
+  [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/dashboard",true],
+  [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/students",false],
+  [E2E_ROLE_USERS.platform_admin,E2E_ROLE_PASSWORD,"/platform/schools",true],
  ] as const;
- for(const [email,href,visible] of expectations){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);const link=page.locator(`a[href="${href}"]`);if(visible)await expect(link.first()).toBeVisible();else await expect(link).toHaveCount(0);await page.close();}
+ for(const [email,password,path,allowed] of expectations){
+  const page=await browser.newPage();await login(page,email,password);await page.goto(path);
+  if(allowed)await expect(page).toHaveURL(new RegExp(`${path.replaceAll("/","\\/")}(?:$|\\?)`));else await expect(page).toHaveURL(/\/forbidden/);
+  await page.close();
+ }
 });
