@@ -36,6 +36,7 @@ Permanent IDs are not repurposed. The current prompt's “AUTH-003 email verific
 |---|---|---|---|
 | AUTH-007 | P1 | Database-name equality can produce a misleading auth target all-clear — resolved by endpoint/database fingerprint with explicit control-plane limitation | Baseline review; repository RESOLVED, Neon Console evidence BLOCKED |
 | STO-003 | P1 | Repeated/concurrent user deletion requests could issue duplicate R2 DELETE operations because pending/deleted rows remained claimable | STO-002 lifecycle test; repository RESOLVED via migration `20261202000010`, real R2 BLOCKED |
+| PAY-001 | P1 | School AzamPay environment could silently fall back to sandbox when canonical `AZAMPAY_ENVIRONMENT` was missing/misspelled | Repository RESOLVED at `bd28343`; BLOCKED — OWNER ACTION REQUIRED: authorized sandbox transaction and Vercel name/scope evidence |
 | OPS-006 | P1 | Historical Vercel failure is superseded by a successful deployment status on `6520340`, but runtime health/alias/protection remain unverified | Refreshed baseline; deployment status RESOLVED, runtime acceptance BLOCKED — OWNER ACTION REQUIRED |
 
 ## Sequential execution rule

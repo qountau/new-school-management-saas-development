@@ -13,6 +13,14 @@
 | **Sandbox** | `https://authenticator-sandbox.azampay.co.tz` | `https://sandbox.azampay.co.tz` |
 | **Production** | `https://authenticator.azampay.co.tz` | `https://checkout.azampay.co.tz` |
 
+### Environment selection and credential boundaries
+
+School payments use exactly `AZAMPAY_ENVIRONMENT=sandbox|production`; `AZAMPAY_ENV` is not supported. When online payments are enabled, a missing or invalid canonical value fails readiness and gateway construction instead of silently selecting sandbox. Keep `sandbox` explicit until an authorized sandbox transaction passes—never set `production` to clear readiness.
+
+Each school's client ID, client secret and API key are encrypted in its `payment_gateways` row. They are not read from project-level `AZAMPAY_CLIENT_ID`, `AZAMPAY_CLIENT_SECRET` or `AZAMPAY_API_KEY`. `AZAMPAY_APP_NAME` is the only project-level school client label. Platform subscription billing is a separate trust boundary using only `PLATFORM_AZAMPAY_*`; never copy school gateway credentials into those variables.
+
+Host allowlisting, mock HTTP and database settlement tests are repository evidence, not real-provider acceptance. An authorized sandbox acceptance must record non-secret transaction/reference IDs, exact amount/currency, polling outcome and idempotent duplicate result without logging access tokens or credentials.
+
 ## 2. Authentication — Generate Token
 
 **Endpoint:** `POST {authHost}/AppRegistration/GenerateToken`

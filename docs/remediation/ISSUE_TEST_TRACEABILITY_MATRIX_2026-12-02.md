@@ -242,6 +242,23 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Owner action:** Export or screenshot variable *names and scopes only* for Preview and Production plus inherited/team settings; confirm canonical names, remove legacy keys only after a staged redeploy, and keep credentials distinct by environment. Never send values.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository contract RESOLVED; deployment inventory absent)
 
+## PAY-001
+- **Priority:** P1
+- **Finding:** School gateway code used `AZAMPAY_ENVIRONMENT` but a prior deployment inventory showed `AZAMPAY_ENV`; absence silently selected sandbox.
+- **Reproduction/root cause:** `toAzamPayConfig` mapped every value except exact `production`—including missing, typo or invalid values—to sandbox. School credentials actually come from encrypted tenant rows, while health incorrectly looked for unused project-level school credential variables.
+- **Impact:** Enabled payment flows could call the wrong provider environment, fail unexpectedly or give operators misleading readiness. Production must never be selected implicitly.
+- **Implementation:** Canonical explicit parser; missing/invalid mode fails gateway construction; enabled school payments fail health without canonical mode; disabled payments remain a warning; per-school encrypted credential boundary and platform `PLATFORM_AZAMPAY_*` boundary are documented separately; health never claims provider acceptance.
+- **Source files:** `src/lib/payments/azampay/environment.ts`, `src/lib/payments/gateway.ts`, `src/lib/payments/azampay/config.ts`, `src/app/api/health/route.ts`, `.env.example`, `docs/payments/AZAMPAY_API_CONTRACT.md`
+- **Database changes:** None.
+- **Test files/cases:** `tests/unit/azampay-environment.test.mjs` explicit sandbox/production and typo/invalid negatives; `tests/unit/azampay-client.test.mjs` actual allowlist plus POST no-retry/timeout and GET one-retry behavior; `tests/auth/health-route.test.mjs` enabled-without-mode 503; `tests/db/online-payments.test.mjs` exact settlement/idempotency/late-success behavior.
+- **Command:** Focused AzamPay unit tests; `npm test`; `npm run test:auth`; focused online-payments DB test; `npm run typecheck && npm run lint`.
+- **Expected assertions:** Only explicit canonical modes pass; `AZAMPAY_ENV` does not; sandbox hosts are exact allowlist; production cannot be selected by fallback; POST is not retried; GET retries once; enabled missing mode returns sanitized 503; settlement safeguards remain intact.
+- **Actual result:** At implementation commit `bd28343`, focused AzamPay 22/22, full unit 177/177, auth 10/10 and online-payments DB 8/8 passed; typecheck/lint passed after the environment parser type correction.
+- **Security/independent review:** No environment was switched to Production, no provider request was made, credentials remain encrypted per school, platform credentials remain separate, and readiness reports `school_credentials_unverified` rather than success after local configuration.
+- **External evidence:** Vercel variable names/scopes and real AzamPay sandbox behavior are unavailable.
+- **Owner action:** Confirm `AZAMPAY_ENVIRONMENT=sandbox` by name/scope in Preview, remove `AZAMPAY_ENV` only after staged confirmation, use one approved pilot school, execute a real sandbox checkout/status poll, verify exact amount/currency/reference plus duplicate polling/idempotency, then leave Production disabled pending separate approval.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository behavior RESOLVED; provider sandbox acceptance absent)
+
 ## OPS-002
 - **Priority:** P1
 - **Finding:** Scheduled workers require bounded authenticated idempotent operation.
