@@ -39,7 +39,7 @@ export async function registerSchool(_prev: ActionState, fd: FormData): Promise<
     if (!row) return { ok: false, messageKey: "err.generic", ts: Date.now() };
     (await cookies()).set("school_hint", row.id, {
       httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 365,
-      secure: process.env.NODE_ENV === "production" && process.env.COOKIE_INSECURE !== "1",
+      secure: process.env.NODE_ENV === "production",
     });
     redirect("/dashboard");
   });

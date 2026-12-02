@@ -2,7 +2,7 @@
 // Run:  node --test tests/db/
 // Everything runs inside ONE transaction that is rolled back at the end, so no
 // test data remains in the database. Queries run under the `authenticated`
-// role with the JWT subject set, exactly like Supabase/PostgREST does.
+// role with the JWT subject set, using transaction-local PostgreSQL request identity.
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";

@@ -72,9 +72,10 @@ export async function withSettlementRole<T>(fn: (c: PoolClient) => Promise<T>): 
 
 export async function recordUnmatched(order: PlatformOrderRef, v: Extract<ProviderVerdict, { kind: "paid_unverifiable" }>) {
   await withSettlementRole((c) =>
-    c.query("select public.record_unmatched_payment('platform_subscription',$1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+    c.query("select public.record_unmatched_payment_evidence('platform_subscription',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [
       order.school_id, order.order_id, order.invoice_id,
-      v.amount ?? order.amount, /^[A-Z]{3}$/.test(v.currency ?? "") ? v.currency : order.currency,
+      order.amount, order.currency,
+      v.amount ?? null, /^[A-Z]{3}$/.test(v.currency ?? "") ? v.currency : null,
       v.transId, v.reference,
       v.reason === "amount-mismatch" || v.reason === "no-identifier" ? "amount_mismatch" : "currency_mismatch",
       "open",

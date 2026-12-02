@@ -57,5 +57,5 @@ verify an end-to-end payment before `ONLINE_PAYMENTS_ENABLED=on`.
 7. Verify `/api/cron/sms` returns 200 (or 503 until enabled) and `/api/health`.
 
 ## Files to read first
-`docs/SECURITY-ROLLOUT.md`, `docs/SMS-DELIVERY.md`, `docs/STATUS.md`, `supabase/migrations/20261129000001..000007`,
+`docs/SECURITY-ROLLOUT.md`, `docs/SMS-DELIVERY.md`, `docs/STATUS.md`, `db/migrations/20261129000001..000007`,
 `src/lib/payments/secret-box.ts`, `src/lib/sms/*`, `tests/db/*`.

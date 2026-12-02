@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { ActionState } from "@/lib/action-types";
 import { failed, parseForm, safe } from "@/lib/actions";
-import { registerUser, startSession, usesSupabaseAuth, verifyLogin } from "@/lib/auth";
+import { registerUser, startSession, verifyLogin } from "@/lib/auth";
 import { email, text } from "@/lib/validation";
 
 const loginSchema = z.object({ email, password: text(1, 200) });
@@ -15,6 +15,7 @@ export async function login(_prev: ActionState, fd: FormData): Promise<ActionSta
     if (!p.ok) return p.state;
     const userId = await verifyLogin(p.data.email, p.data.password);
     if (!userId) return failed("err.signIn"); // same message for unknown user, bad password and throttling
+    if (userId === "mfa-required") redirect("/two-factor");
     await startSession(userId);
     redirect("/dashboard");
   });
@@ -36,10 +37,8 @@ export async function register(_prev: ActionState, fd: FormData): Promise<Action
     if (!userId) return failed("err.emailTaken");
     await startSession(userId);
     // Portal access for parents is granted ONLY through a single-use invitation
-    // link handed out by the school (see /claim). Never auto-link by email here:
-    // registration alone must not unlock a child's records.
-    // Supabase may require email confirmation and therefore may not issue a
-    // session at sign-up; send the user to the verification-aware login screen.
-    redirect(usesSupabaseAuth() ? "/login?verify=1" : "/join");
+    // link handed out by the school (see /claim). Registration never unlocks a
+    // child's records. Better Auth requires verified email before sign-in.
+    redirect("/login?verify=1");
   });
 }

@@ -16,7 +16,7 @@ Do **not** set `COOKIE_INSECURE`. Prefer running migrations yourself (step 2) ov
 
 ## 2. Create the schema
 ```bash
-DATABASE_URL="<unpooled url>" npm run migrate        # applies supabase/local + supabase/migrations (19 files)
+DATABASE_URL="<unpooled url>" npm run migrate        # applies supabase/local + db/migrations (19 files)
 ```
 
 ## 3. Create YOUR account (once)

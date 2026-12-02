@@ -2,7 +2,7 @@
  * Preview calculator — the TypeScript mirror of public.compute_fee_lines().
  *
  * The specification lives in docs/finance/FEE_CALCULATION_SPEC.md and in the
- * header of supabase/migrations/20261130000013_fee_engine_v2.sql.  The database
+ * header of db/migrations/20261130000013_fee_engine_v2.sql.  The database
  * function is authoritative for invoicing; tests/db/fee-engine.test.mjs proves
  * both produce identical line totals.
  */

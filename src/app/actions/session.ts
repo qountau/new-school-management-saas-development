@@ -13,7 +13,7 @@ const cookieBase = {
   sameSite: "lax" as const,
   path: "/",
   maxAge: 60 * 60 * 24 * 365,
-  secure: process.env.NODE_ENV === "production" && process.env.COOKIE_INSECURE !== "1",
+  secure: process.env.NODE_ENV === "production",
 };
 
 export async function logout(): Promise<void> {

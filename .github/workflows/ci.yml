@@ -26,14 +26,10 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      DATABASE_URL_UNPOOLED: postgres://postgres:postgres@localhost:5432/shuledesk_test
       DB_APP_ROLE: authenticated
-      AUTH_SECRET: ci-only-secret-ci-only-secret-ci-only-secret
-      AUTH_PROVIDER: supabase
-      NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-not-a-production-key
-      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-not-a-production-key
+      BETTER_AUTH_SECRET: ci-only-better-auth-secret-ci-only-better-auth-secret
       APP_URL: https://example.invalid
-      COOKIE_INSECURE: "true"
     steps:
       - name: Check out full history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -85,6 +81,14 @@ jobs:
             exit 1
           fi
 
+      - name: Block obsolete hosted-service dependencies and insecure auth fallbacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Eq '"@supabase/' package.json package-lock.json; then echo "Obsolete application dependency found"; exit 1; fi
+          if git grep -nEi 'NEXT_PUBLIC_SUPABASE|SUPABASE_SERVICE_ROLE_KEY|AUTH_PROVIDER|COOKIE_INSECURE|reset_preview' -- src .env.example package.json; then
+            echo "Obsolete credential or auth fallback found"; exit 1
+          fi
       - name: Dependency vulnerability gate
         run: npm audit --audit-level=moderate
       - name: Production build

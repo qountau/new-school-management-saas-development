@@ -13,7 +13,7 @@ Your summary says the other project has 40+ tables, ~40 pages and ~870 Kiswahili
 | Take | Why | Conflict risk |
 |---|---|---|
 | `tests/db/security.test.mjs` | Verifies tenant isolation, roles, finance integrity against **any** database that has the same table/function names | none (new file). If names differ, adapt the 15 or so SQL names at the top of each test |
-| `supabase/migrations/…0009`, `…0010` ideas | corrective check removal, export audit | low |
+| `db/migrations/…0009`, `…0010` ideas | corrective check removal, export audit | low |
 | Immutability triggers, anti-escalation triggers, `invoice_balances` view, `record_payment()` idempotency | strongest finance/RBAC integrity pieces | **medium**: only if the other project lacks them; compare function bodies first |
 | `src/components/ui/*`, `src/app/globals.css` tokens, `docs/design-system.md` | design system and animations | medium (class names `.btn`, `.panel`, `.input`, `.badge`, `.data-table` may clash) |
 | `public/sw.js` | privacy-safe service worker (caches only static assets) | low |
@@ -22,7 +22,7 @@ Your summary says the other project has 40+ tables, ~40 pages and ~870 Kiswahili
 ## Do NOT do
 
 - Do not run both sets of migrations on the same database. Migration file names (`20260101000001_…`) are sequential, not production timestamps; rename to real Supabase timestamps (`supabase migration new`) before merging.
-- Do not copy `supabase/local/00_supabase_shim.sql` to Supabase (sandbox only).
+- Do not copy `db/bootstrap/00_postgres_compat.sql` to Supabase (sandbox only).
 - Do not keep `src/lib/auth.ts` in production.
 
 ## Contract the app expects from the database
@@ -42,7 +42,7 @@ Functions: `is_school_member, has_permission, my_permissions, my_role_keys, my_s
 ```bash
 cd <project folder>
 npm install
-node scripts/migrate.mjs                      # applies supabase/migrations to DATABASE_URL (sandbox only)
+node scripts/migrate.mjs                      # applies db/migrations to DATABASE_URL (sandbox only)
 node --test tests/db/security.test.mjs        # 32 database security tests
 node --test tests/unit/lib.test.mjs           # 6 unit tests
 npm run build

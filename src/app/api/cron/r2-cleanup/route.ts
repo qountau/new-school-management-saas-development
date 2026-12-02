@@ -7,7 +7,20 @@ import { findCleanupCandidates, parseGraceHours, MIN_CLEANUP_GRACE_HOURS, MAX_CL
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-const CLEANUP_LOCK = 727_204;
+const CLEANUP_LEASE = "r2-cleanup";
+
+async function leaseCall<T>(client: PoolClient, sql: string, params: unknown[]): Promise<T | null> {
+  await client.query("begin");
+  try {
+    await client.query("set local role maintenance_service");
+    const value = (await client.query<{ value: T }>(sql, params)).rows[0]?.value ?? null;
+    await client.query("commit");
+    return value;
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  }
+}
 
 type Counts = {
   scanned: number;
@@ -58,16 +71,13 @@ async function handle(req: NextRequest) {
   }
 
   const client = await pool.connect();
-  let locked = false;
+  let leaseToken: string | null = null;
   let runId: number | null = null;
   const counts: Counts = { scanned: 0, references: 0, orphans: 0, deleted: 0, failures: 0 };
   try {
-    locked = (await client.query<{ locked: boolean }>(
-      "select pg_try_advisory_lock($1) as locked", [CLEANUP_LOCK],
-    )).rows[0]?.locked ?? false;
-    if (!locked) {
-      return NextResponse.json({ success: true, skipped: true, reason: "cleanup-already-running" });
-    }
+    leaseToken = await leaseCall<string>(client,
+      "select public.try_acquire_worker_lease($1,$2) as value", [CLEANUP_LEASE, 120]);
+    if (!leaseToken) return NextResponse.json({ success: true, skipped: true, reason: "cleanup-already-running" });
 
     runId = await recordRun(client, null, dryRun, graceHours, counts, "running");
 
@@ -119,7 +129,8 @@ async function handle(req: NextRequest) {
     // Never expose database, object keys, bucket names, or provider errors.
     return NextResponse.json({ error: "Cleanup failed", run_id: runId }, { status: 500 });
   } finally {
-    if (locked) await client.query("select pg_advisory_unlock($1)", [CLEANUP_LOCK]).catch(() => undefined);
+    if (leaseToken) await leaseCall(client,
+      "select public.release_worker_lease($1,$2::uuid) as value", [CLEANUP_LEASE, leaseToken]).catch(() => undefined);
     client.release();
   }
 }

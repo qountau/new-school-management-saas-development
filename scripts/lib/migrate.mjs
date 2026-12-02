@@ -1,12 +1,10 @@
-// Local sandbox migration runner (plain PostgreSQL).
-// On real Supabase use `supabase db push` instead; the SQL files in
-// supabase/migrations are the single source of truth for both.
+// Forward-only PostgreSQL migration runner. Invoke it only with the direct Neon URL.
+// db/migrations is the single source of truth.
 //
 // Guarantees:
 //   * deterministic order      - files are applied by (version, filename)
 //   * unique versions          - two files may never share a version prefix
-//                                (Supabase rejects duplicates; this is how the
-//                                20261130000012 conflict that broke CI arose)
+//                                (duplicate versions are always rejected)
 //   * atomic migrations        - each file runs in ONE transaction together with
 //                                its history row, so a failure leaves no
 //                                partially applied schema
@@ -30,7 +28,7 @@ export function validateMigrationFiles(files) {
     if (seen.has(version)) {
       throw new Error(
         `Duplicate migration version ${version}: "${seen.get(version)}" and "${f}". ` +
-          `Every migration must have a unique version (Supabase and this runner both require it).`,
+          `Every migration must have a unique version.`,
       );
     }
     seen.set(version, f);
@@ -39,7 +37,7 @@ export function validateMigrationFiles(files) {
 }
 
 export async function runLocalMigrations(databaseUrl, root = process.cwd(), log = console.log) {
-  const dir = join(root, "supabase/migrations");
+  const dir = join(root, "db/migrations");
   const files = validateMigrationFiles(readdirSync(dir).filter((f) => f.endsWith(".sql")).sort());
 
   const client = new pg.Client({ connectionString: databaseUrl });
@@ -49,7 +47,7 @@ export async function runLocalMigrations(databaseUrl, root = process.cwd(), log 
     // Serialise concurrent runners (e.g. several server workers booting).
     await client.query("select pg_advisory_lock(727001)");
     locked = true;
-    await client.query(readFileSync(join(root, "supabase/local/00_supabase_shim.sql"), "utf8"));
+    await client.query(readFileSync(join(root, "db/bootstrap/00_postgres_compat.sql"), "utf8"));
     await client.query(
       "create table if not exists public._local_migrations (name text primary key, applied_at timestamptz not null default now())",
     );
