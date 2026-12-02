@@ -3,11 +3,13 @@ import { pool } from "@/db";
 import { bearerMatches } from "@/lib/payments/bearer";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
  * Daily automatic invoicing for every school that has auto_invoicing enabled.
  *
- * Schedule: 03:00 UTC (06:00 EAT) daily — Vercel Hobby plan supports 1x/day.
+ * Schedule: 02:00 UTC (05:00 EAT) daily — Vercel Hobby plan supports 1x/day.
  *
  * Vercel Cron sends "Authorization: Bearer $CRON_SECRET"; anything else is refused.
  * Safe to run more than once a day: existing invoices are skipped by the

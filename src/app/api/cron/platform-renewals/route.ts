@@ -3,6 +3,8 @@ import { bearerMatches } from "@/lib/payments/bearer";
 import { asPlatformAdmin } from "@/lib/cron/platform-admin";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /** Daily SaaS renewal invoicing; each school renews in ITS persisted billing cycle (monthly/quarterly/annual). */
 export async function GET(req: NextRequest) {

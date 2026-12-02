@@ -1,39 +1,44 @@
 # ShuleDesk master issue register — 2026-12-02
 
-Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A repository issue reaches PASS only with named passing evidence in the traceability matrix. External acceptance remains separately BLOCKED where applicable.
+Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `OPEN`. The table keeps repository and external evidence separate: repository work may be RESOLVED while the overall release issue remains blocked on an owner-controlled environment.
 
 | Sequence | ID | Priority | Finding | Repository status | External status |
 |---:|---|---|---|---|---|
-| 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | PASS | Production preflight BLOCKED |
-| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | PASS | Neon Console identity evidence BLOCKED |
-| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | PASS | Neon role setup BLOCKED |
-| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | PASS | SMTP acceptance BLOCKED |
-| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | PASS | Browser/SMTP acceptance BLOCKED |
-| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | PASS | Browser authenticator acceptance BLOCKED |
-| 7 | STO-001 | P1 | R2 dry-run read-only guarantee | PASS | Real R2 acceptance BLOCKED |
-| 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | PASS | Real R2 acceptance BLOCKED |
-| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | PASS | Production health BLOCKED |
-| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | PASS | Production policy state BLOCKED |
-| 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | PASS | Production migration/data BLOCKED |
-| 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | PASS | Provider sandbox/Production BLOCKED |
-| 13 | OPS-001 | P1 | Environment/provider readiness | IN PROGRESS | Vercel/provider access BLOCKED |
-| 14 | OPS-002 | P1 | Scheduled worker reliability | OPEN | Observed schedules BLOCKED |
-| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | OPEN | Browser environment BLOCKED |
-| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | OPEN | Browser/providers BLOCKED |
-| 17 | OPS-003 | P2 | Vercel access/runtime/deployment configuration | OPEN | Vercel access BLOCKED |
-| 18 | OPS-004 | P2 | Branch protection and required CI governance | OPEN | GitHub permission BLOCKED |
-| 19 | OPS-005 | P2 | TLS and Node.js consistency | OPEN | Neon/Vercel verification BLOCKED |
-| 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | OPEN | — |
-| 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | OPEN | — |
+| 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/preflight and post-deploy health |
+| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon Console target and Vercel scope comparison |
+| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon role setup |
+| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production SMTP delivery and sender-domain evidence |
+| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Browser/SMTP acceptance |
+| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Browser authenticator acceptance |
+| 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production private R2 dry-run evidence |
+| 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production R2 CORS/checksum/lifecycle evidence |
+| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production health |
+| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production role/policy fingerprint and negative acceptance |
+| 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/data |
+| 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Provider sandbox/Production |
+| 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
+| 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
+| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: provider-backed Preview auth acceptance |
+| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production provider acceptance |
+| 17 | OPS-003 | P1 | Vercel access/runtime/deployment configuration | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: project scopes, alias, protection, logs and exact-commit runtime acceptance |
+| 18 | OPS-004 | P2 | Branch protection and required CI governance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: ruleset, required check and review evidence |
+| 19 | OPS-005 | P2 | TLS and Node.js consistency | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon verify-full and Vercel Node evidence |
+| 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | RESOLVED | RESOLVED |
+| 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | RESOLVED | RESOLVED |
+
+## Current-prompt ID crosswalk
+
+Permanent IDs are not repurposed. The current prompt's “AUTH-003 email verification and recovery delivery” maps to existing permanent issue `AUTH-004`; its `AUTH-002 / OPS-001` target/environment work maps to existing `AUTH-002` plus `OPS-001`. The current prompt's payment environment finding will receive a new permanent `PAY-001` row when that sequential issue starts.
 
 ## Newly confirmed defects
 
 | ID | Priority | Finding | Discovery |
 |---|---|---|---|
-| AUTH-007 | P1 | Database-name equality can produce a misleading auth target all-clear — resolved by endpoint/database fingerprint with explicit control-plane limitation | Baseline review; repository PASS, Neon Console evidence BLOCKED |
-| STO-003 | P1 | Repeated/concurrent user deletion requests could issue duplicate R2 DELETE operations because pending/deleted rows remained claimable | STO-002 lifecycle test; repository PASS via migration `20261202000010`, real R2 BLOCKED |
-| OPS-006 | P1 | Latest Vercel deployment failed; failure cause is unavailable without owner credentials | GitHub status for commit `73b1575` |
+| AUTH-007 | P1 | Database-name equality can produce a misleading auth target all-clear — resolved by endpoint/database fingerprint with explicit control-plane limitation | Baseline review; repository RESOLVED, Neon Console evidence BLOCKED |
+| STO-003 | P1 | Repeated/concurrent user deletion requests could issue duplicate R2 DELETE operations because pending/deleted rows remained claimable | STO-002 lifecycle test; repository RESOLVED via migration `20261202000010`, real R2 BLOCKED |
+| PAY-001 | P1 | School AzamPay environment could silently fall back to sandbox when canonical `AZAMPAY_ENVIRONMENT` was missing/misspelled | Repository RESOLVED at `bd28343`; BLOCKED — OWNER ACTION REQUIRED: authorized sandbox transaction and Vercel name/scope evidence |
+| OPS-006 | P1 | Historical Vercel failure is superseded by a successful deployment status on `6520340`, but runtime health/alias/protection remain unverified | Refreshed baseline; deployment status RESOLVED, runtime acceptance BLOCKED — OWNER ACTION REQUIRED |
 
 ## Sequential execution rule
 
-Only the current issue may be implemented. After focused tests, regression tests, review and matrix update, its repository status is closed as PASS/BLOCKED before the next issue begins. External portions remain BLOCKED without owner evidence even when repository status passes.
+Only the current issue may be implemented. After focused tests, regression tests, independent review and matrix update, its repository status becomes RESOLVED or remains OPEN before the next issue begins. Any owner-controlled acceptance remains `BLOCKED — OWNER ACTION REQUIRED` without direct evidence.

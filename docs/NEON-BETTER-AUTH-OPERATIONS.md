@@ -38,7 +38,9 @@ Expect six tables, schema usage, and all table checks true. `/api/health` must r
 
 ## Mail
 
-Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM`. Restrict the sender domain and configure SPF, DKIM and DMARC. Missing settings cause delivery to fail; the application never displays a secret link as fallback. Test unknown-address responses for identical user-visible behavior.
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM` separately in Preview and Production. `/api/health` treats missing or malformed mandatory mail configuration as unhealthy; an `ok` configuration check proves only presence/shape, not delivery. The application never prints or displays verification, recovery or activation links as a fallback.
+
+Before acceptance, verify the sender domain with the SMTP provider and record non-secret evidence for: one valid SPF policy authorizing the provider; provider-issued DKIM selector(s) resolving and signing; a DMARC record with aligned From/DKIM or From/SPF domains (start with monitored policy, then enforce according to the owner's rollout); aligned bounce/return-path handling; and an approved `MAIL_FROM` identity. In Preview, deliver registration verification, unknown-address recovery, known-address recovery and owner activation to controlled recipient mailboxes. Confirm delivery, expiry/single use, spam disposition and that unknown/known reset requests have the same public response. Inspect logs to confirm no address beyond operational necessity and no token or one-time URL is emitted. Repeat Production smoke delivery only under approval; never paste received links into tickets or chat.
 
 ## Platform administrator MFA
 

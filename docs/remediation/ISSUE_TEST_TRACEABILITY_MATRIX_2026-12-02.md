@@ -4,41 +4,38 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## AUTH-001
 - **Priority:** P0
-- **Finding:** Better Auth Production schema mismatch.
-- **Root cause:** Migrated `rateLimit` model lacked the synthetic `id` required by installed Better Auth 1.7.29; Production may additionally target an unmigrated/wrong database.
-- **Source files:** `src/lib/better-auth.ts`, `src/db/auth.ts`, `scripts/auth-db-preflight.mjs`
-- **Database changes:** `20261202000001`, `000004`, `000006`, `000009`
-- **Implementation:** Schema-qualified adapter, forward ID/key correction, runtime preflight.
-- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`, `tests/auth/better-auth-schema.test.mjs`
-- **Test case:** `Better Auth adapter uses the migrated schema for user, session and verification lifecycle`; `migrated Better Auth schema matches the exact installed adapter models`; `auth runtime role cannot read unrelated business or financial tables`
-- **Assertion:** Real adapter initializes and performs user/session/verification operations; every installed 1.7.29 model field has the correct PostgreSQL type/nullability, every model has text `id` primary key, required unique keys exist, and the auth role cannot read business/financial tables.
-- **Command:** `npm run test:auth && npm run test:migrations && npm run test:db`
-- **Expected result:** 3/3 auth tests, upgrade/idempotency and 163 DB tests pass without `SCHEMA_MISMATCH`.
-- **Actual result:** 3/3 auth tests passed; 39 base + 14 upgrade/idempotency passed; 163/163 DB tests passed.
-- **Regression tests:** `tests/db/better-auth.test.mjs`; migration upgrade suite.
-- **CI run:** `46894492673`, job `143507100326`, PASS.
-- **Commit SHA:** `73b1575ac2a235a180e3a34b671f3db5342dc68e`
-- **External verification:** Production migration/connection preflight BLOCKED.
-- **Status:** PASS (repository); Production application remains BLOCKED pending owner-run migration/preflight
+- **Finding:** Production previously reported a Better Auth schema mismatch for the six required models.
+- **Reproduction:** Repository-side reproduction established that the migrated `rateLimit` model originally lacked the synthetic text `id` required by installed Better Auth 1.7.29. The refreshed Production deployment has only a successful Vercel commit status; no Production preflight, health response or runtime log is available, so the live failure cannot be reclassified as resolved.
+- **Root cause:** Confirmed repository defect was an adapter/migration contract mismatch for `rateLimit.id`. Production may independently remain unmigrated, target the wrong Neon branch/database, use the wrong role or lack grants; no authorized evidence distinguishes those possibilities.
+- **Impact:** Registration, login, sessions, recovery and MFA can fail at runtime. Treating deployment success as recovery would risk releasing an unusable authentication system.
+- **Plan/implementation:** Preserve canonical forward migrations; use schema-qualified Better Auth 1.7.29, exact metadata tests, separate restricted auth login, approved target fingerprint, sanitized readiness and owner-run migration/preflight. No Production mutation is performed by repository automation.
+- **Source files:** `src/lib/better-auth.ts`, `src/db/auth.ts`, `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mts`, `src/app/api/health/route.ts`
+- **Database changes:** `20261202000001_better_auth_identity.sql`, `20261202000004_better_auth_rate_limits.sql`, `20261202000006_auth_role_isolation_and_totp_replay.sql`, `20261202000009_cleanup_dry_run_and_auth_diagnostics.sql`
+- **Test files/cases:** `tests/auth/better-auth-schema.test.mjs` — exact installed adapter model contract and unrelated-table denial; `tests/auth/better-auth-http.test.mjs` — verification/recovery/session/MFA lifecycle; `tests/db/better-auth.test.mjs` — role isolation, lifecycle and atomic replay denial; `tests/auth/health-route.test.mjs` — target/role fail-closed readiness.
+- **Focused command:** Empty disposable PostgreSQL database → `npm run migrate`; configure isolated `better_auth_runtime` login; `npm run auth:preflight && npm run test:auth && npx tsx --test tests/db/better-auth.test.mjs && npm run test:migrations`.
+- **Expected assertions:** 54 forward migrations apply; fingerprint/database/direct role/schema/tables/columns/CRUD pass; exact adapter schema matches; auth role cannot access unrelated data or assume privileged roles; full lifecycle succeeds and negative/replay cases fail; upgrade/idempotency converges.
+- **Actual result at commit:** On refreshed master `65203407ad4fce896f361c4d947a88b842ce1a5b`, 54/54 fresh migrations applied, auth preflight passed, auth tests 7/7 passed, focused Better Auth DB tests 7/7 passed, and migration verification passed 39 base + 15 upgrade with zero on rerun. Exit code 0.
+- **Regression/independent review:** Exact-master GitHub Actions run `46908763107`, job `143558112593`, passed all configured gates. Review confirmed no startup migration, owner runtime credential, weakened RLS, exposed target detail or ad hoc schema path was introduced.
+- **External evidence:** Vercel reports deployment completed for exact master commit `6520340`, deployment `7ntavowdD3CEWuCpZBq8CR97nB4m`. Deployment status is not schema/runtime evidence.
+- **Owner action:** In an approved restored/Preview Neon branch, verify project/branch/endpoint/database in Neon Console, take/verify backup, run canonical migration, configure the direct restricted auth login, generate/approve the target fingerprint, run preflight and lifecycle smoke tests, then repeat the migration/preflight/deploy/health/runtime-log check in Production under change approval. Record sanitized outputs and rollback evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository and isolated integration work RESOLVED; live Production acceptance absent)
 
 ## AUTH-002
 - **Priority:** P1
-- **Finding:** Database-name equality cannot prove the same Neon project/branch.
-- **Root cause:** PostgreSQL exposes database/role but not authoritative Neon project/branch identity through current readiness contract.
-- **Source files:** `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mjs`
-- **Database changes:** None yet.
-- **Implementation:** Non-secret SHA-256 target fingerprint over normalized endpoint/port/database; pooled/direct Neon host normalization; app/auth endpoint comparison; approved expected fingerprint; explicit `PARTIAL`/health warning when control-plane identity is not configured.
-- **Test file:** `tests/unit/database-target.test.mjs`, `tests/unit/auth-db-readiness.test.mjs`
-- **Test case:** `different Neon endpoints fail even when database names match`; `different database names fail on the same endpoint`; `approved target fingerprint verifies and a different project fingerprint fails`; `absence of an approved fingerprint is explicit rather than a misleading all-clear`
-- **Assertion:** Same-name different endpoints fail, wrong DB fails, approved hash verifies, missing expected identity cannot report full verification, and output contains no URL credentials.
-- **Command:** `npm test`; `DATABASE_URL_UNPOOLED=… npm run auth:target-fingerprint`; verified `npm run auth:preflight`.
-- **Expected result:** Six target tests pass and preflight reports PASSED only with matching expected fingerprint.
-- **Actual result:** 158/158 unit tests passed; fingerprint was 64 hex characters; verified preflight passed.
-- **Regression tests:** Auth readiness suite and health production build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Exact Neon project/branch BLOCKED.
-- **Status:** PASS (repository); authoritative Neon Console project/branch comparison remains BLOCKED
+- **Finding:** Database-name equality alone cannot prove Neon target identity, and app/auth URLs must not share a login.
+- **Reproduction/root cause:** PostgreSQL does not expose authoritative Neon project/branch metadata. Earlier readiness compared database names but did not independently enforce separate application/authentication session users.
+- **Impact:** Same-name databases on another endpoint or a shared over-privileged login can produce a misleading all-clear and expand credential blast radius.
+- **Implementation:** SHA-256 fingerprint over normalized endpoint/port/database; pooled/direct Neon host normalization; approved expected fingerprint; explicit partial status without it; direct non-admin auth-role checks; separate app/auth session-user denial in readiness and preflight. Runtime source never reads `DATABASE_URL_UNPOOLED`.
+- **Source files:** `src/lib/database-target.ts`, `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mts`, `src/db/auth.ts`, `src/app/api/health/route.ts`
+- **Database changes:** None.
+- **Test files/cases:** `tests/unit/database-target.test.mjs`; `tests/unit/auth-db-readiness.test.mjs` — `wrong database, shared login, restricted privileges and wrong role fail closed`; `tests/unit/environment-contract.test.mjs` — unpooled URL excluded from runtime; `tests/auth/health-route.test.mjs` target/role negatives.
+- **Command:** `npm test`; verified isolated `npm run auth:preflight`; negative same-login preflight invocation; `npm run test:auth`; `npm run typecheck && npm run lint`.
+- **Expected assertions:** Different endpoint/database/hash or same login fails without connection detail; absent expected fingerprint is partial; approved fingerprint plus separate restricted login passes; no runtime owner URL dependency.
+- **Actual result:** At implementation commit `fb5126f`, 170/170 unit and 7/7 auth tests passed; typecheck/lint passed. Verified preflight passed. Same-login preflight exited nonzero with the stable category and emitted no URL, host or password.
+- **Security/independent review:** Fingerprint excludes credentials/query values and is not represented as Neon control-plane proof. The new check compares actual database session users, not URL text alone.
+- **External evidence:** Vercel environment inventory is unavailable. GitHub secret-name API returns 403; repository has no GitHub Environments. Authoritative Neon Console identity remains unavailable.
+- **Owner action:** Compare project, branch, endpoint and database in Neon Console; compare only variable names/scopes in Vercel project and inherited/team settings; confirm separate Preview/Production credentials; store the approved fingerprint and run sanitized preflight/health without sharing values.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository implementation RESOLVED; authoritative environment identity absent)
 
 ## AUTH-003
 - **Priority:** P1
@@ -57,26 +54,24 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Neon login/grants BLOCKED.
-- **Status:** PASS (repository); Neon role creation/attributes remain BLOCKED pending owner verification
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository); Neon role creation/attributes remain BLOCKED pending owner verification
 
 ## AUTH-004
 - **Priority:** P1
-- **Finding:** Auth and delivery failures require secure classification.
-- **Root cause:** Better Auth signup queues automatic mail errors unless delivery is explicitly awaited.
-- **Source files:** `src/lib/auth.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, auth/platform actions.
+- **Finding:** Email verification, recovery and owner activation are mandatory authentication capabilities; missing SMTP must not look release-ready. This is the permanent-ID equivalent of the current prompt's email-delivery `AUTH-003`.
+- **Reproduction/root cause:** Vercel/team variable scopes and real SMTP are unavailable to this session. Repository health previously treated absent SMTP as a non-failing warning even though verified email is required.
+- **Impact:** Users can create pending identities but cannot verify, recover credentials or activate owner access. Returning HTTP 200 health could permit deployment of unusable authentication.
+- **Implementation:** Explicitly awaited verification delivery; non-enumerating duplicate/reset behavior; categorized configuration/transport failures; no admin fallback links; validated mail configuration; mandatory mail health failure; local SMTP transport integration; sender-domain acceptance runbook.
+- **Source files:** `src/lib/auth.ts`, `src/lib/auth-registration.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, `src/lib/mail.ts`, `src/lib/mail-config.ts`, `src/app/api/health/route.ts`, auth/platform actions.
 - **Database changes:** None.
-- **Implementation:** Testable registration orchestration explicitly awaits verification delivery; duplicate and successful submissions share the same public delivery path; database/config failures become unavailable; SMTP failures become delivery failures; Better Auth logging emits only safe level/category; owner activation uses explicit delivery outcome and no admin-visible credentials.
-- **Test file:** `tests/unit/auth-registration.test.mjs`, `tests/unit/auth-errors.test.mjs`, `tests/unit/auth-architecture.test.mjs`
-- **Test case:** `duplicate registration remains non-enumerating and follows the same verification delivery path`; `unexpected auth or database failure is unavailable, never duplicate`; `SMTP configuration and transport failures surface as delivery failures`; `owner activation delivery failure is explicit`; `owner provisioning never returns or renders activation credentials`
-- **Assertion:** Correct distinct internal/user outcomes, duplicate anti-enumeration, no link/credential exposure and no sensitive diagnostic logging.
-- **Command:** `npm test && npm run test:auth && npm run typecheck`
-- **Expected result:** 166 unit tests (after architecture case), 3 auth tests and typecheck pass.
-- **Actual result:** 166/166 unit, 3/3 auth and typecheck passed.
-- **Regression tests:** Exact auth adapter schema/lifecycle and production build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Real SMTP delivery BLOCKED.
-- **Status:** OPEN
+- **Test files/cases:** `tests/unit/auth-registration.test.mjs` duplicate/non-enumeration and delivery failures; `tests/unit/mail-config.test.mjs` missing/invalid/sanitized readiness; `tests/auth/mail-delivery.test.mjs` — `SMTP transport delivers a verification message without fallback output`; `tests/auth/health-route.test.mjs` — mandatory mail fail-closed; `tests/unit/auth-architecture.test.mjs` — no activation credential exposure.
+- **Command:** `npm test && npm run test:auth && npm run typecheck && npm run lint`.
+- **Expected assertions:** Missing/invalid mail yields sanitized 503 readiness; local authenticated SMTP receives exact message; duplicate/unknown outcomes do not enumerate; delivery errors remain explicit; no token/link fallback exists.
+- **Actual result:** At implementation commit `9b2ac16`, unit 173/173 and auth 9/9 passed; typecheck and lint passed. The local SMTP fixture accepted a verification message through Nodemailer without logging its one-time URL.
+- **Security/independent review:** Health returns categories only. SMTP credentials and message content are absent from readiness/log output. The integration fixture is not represented as external-provider acceptance.
+- **External evidence:** Vercel SMTP variable names/scopes, provider account, sender-domain DNS and delivery to real mailboxes are unavailable.
+- **Owner action:** Verify Preview/Production variable names/scopes without exposing values; verify provider sender identity plus SPF/DKIM/DMARC alignment; execute controlled Preview registration, known/unknown recovery and owner-activation delivery; inspect safe logs/spam/expiry/single-use; repeat approved Production smoke delivery.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/local SMTP integration RESOLVED; real provider/domain delivery absent)
 
 ## AUTH-005
 - **Priority:** P1
@@ -95,7 +90,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Browser/SMTP BLOCKED.
-- **Status:** PASS (repository HTTP/DB); hosted browser and real SMTP acceptance BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository HTTP/DB); hosted browser and real SMTP acceptance BLOCKED
 
 ## AUTH-006
 - **Priority:** P1
@@ -114,7 +109,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Browser authenticator BLOCKED.
-- **Status:** PASS (repository); hosted browser/authenticator acceptance BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository); hosted browser/authenticator acceptance BLOCKED
 
 ## STO-001
 - **Priority:** P1
@@ -132,8 +127,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Normal cleanup mutation/partial-failure/lease tests and entire DB suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** Real R2 BLOCKED.
-- **Status:** PASS (repository/emulator); real private R2 acceptance BLOCKED
+- **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Configuration parser now rejects partial/malformed targets and health reports configured storage as unverified rather than accepted.
+- **External verification:** No Cloudflare control-plane/bucket credentials are available. Non-Production private-bucket dry-run, pagination and zero-mutation evidence are absent.
+- **Owner action:** Configure an approved private non-Production bucket and least-privilege token; run authenticated cleanup dry-run across representative referenced/orphan objects and multiple pages; prove no object, cursor, lease, audit or deletion-state mutation; retain sanitized timestamps/counts.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/emulator RESOLVED)
 
 ## STO-002
 - **Priority:** P1
@@ -151,8 +148,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Cleanup, RLS and full DB suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** R2 CORS/checksum BLOCKED.
-- **Status:** PASS (repository/local S3 fixture); real private R2 lifecycle/CORS/checksum acceptance BLOCKED
+- **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Negative configuration tests cover absent, partial, malformed account/bucket and credential-bearing/malformed custom endpoints.
+- **External verification:** No Cloudflare control-plane/bucket credentials are available. Real private-bucket token scope, CORS, checksum and lifecycle acceptance are absent.
+- **Owner action:** In an approved non-Production Preview deployment, prove private/public-access settings, bucket-only token scope, exact-origin CORS, authorized upload/download bytes, cross-school/no-permission denial, checksum/size rejection, deletion retry/idempotency and cleanup behavior. Record non-secret evidence identified in `docs/R2-SETUP.md`.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/local S3 lifecycle RESOLVED)
 
 ## HEALTH-001
 - **Priority:** P1
@@ -171,7 +170,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Production health BLOCKED.
-- **Status:** PASS (repository/disposable DB); Production health acceptance BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); Production health acceptance BLOCKED
 
 ## SEC-001
 - **Priority:** P1
@@ -189,8 +188,11 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Entire DB and static DAL SQL suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** Production policy state BLOCKED.
-- **Status:** PASS (repository/disposable DB); Production roles/policies BLOCKED
+- **Refreshed validation:** At exact repository head `04eb76c`, focused tenant/RLS tests passed 48/48 and full DB passed 167/167 using `DB_APP_ROLE=authenticated`; `check:rls` passed; static audit covered 239 source files, 421 SQL operations, 25 dynamic paths and 12 role-switch paths with no owner-bypass dependency. No source gap was found, so no authorization or policy was weakened or changed.
+- **Independent/security review:** Verified application-role execution, write-policy coverage, cross-tenant CRUD denial, unaffiliated/suspended access denial, composite tenant keys, document path scoping, parent-child boundaries, platform-admin exclusion from student/finance data, role escalation denial and finance immutability. Existing security-definer functions remain explicit reviewed boundaries.
+- **External verification:** Production database identity, migration set, role memberships/grants, RLS enable/force state and real negative behavior remain inaccessible.
+- **Owner action:** On the approved Production target, record a sanitized target/migration fingerprint; verify the application connection is the non-owner runtime login; export non-secret role memberships/grants and RLS enable/force/policy inventory; run the approved read-only RLS check and controlled cross-tenant negative acceptance without exposing tenant data. Do not mutate Production without explicit approval.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB RESOLVED)
 
 ## FIN-001
 - **Priority:** P1
@@ -209,7 +211,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Production migration/data BLOCKED.
-- **Status:** PASS (repository/disposable DB); Production migration/provider data BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); Production migration/provider data BLOCKED
 
 ## FIN-002
 - **Priority:** P1
@@ -228,178 +230,158 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** AzamPay sandbox/Production BLOCKED.
-- **Status:** PASS (repository/disposable DB); AzamPay sandbox/Production acceptance BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); AzamPay sandbox/Production acceptance BLOCKED
 
 ## OPS-001
 - **Priority:** P1
-- **Finding:** Environment/provider readiness and legacy keys.
-- **Root cause:** Runtime/provider configuration spans Vercel/GitHub and cannot be proven from source.
-- **Source files:** `.env.example`, service modules, CI.
+- **Finding:** Runtime/provider environment names and deployment scopes must match the repository contract without legacy aliases creating false readiness.
+- **Reproduction/root cause:** Active source, `.env.example`, Vercel, inherited/team variables and GitHub Actions are separate inventories. This integration cannot inspect Vercel settings and GitHub rejects secret-name listing with 403.
+- **Impact:** Missing/misspelled values can disable authentication delivery, payments, storage or workers; stale values can mislead operators even when unused.
+- **Implementation:** Canonical active keys, documented bounded worker settings, static runtime contract tests, CI obsolete-key scan, runtime exclusion of migration URL, explicit provider readiness categories. Corrected stale storage-test `AUTH_SECRET` reference to `BETTER_AUTH_SECRET`.
+- **Source files:** `.env.example`, `tests/unit/environment-contract.test.mjs`, `tests/storage/files-storage.test.mjs`, `.github/workflows/ci.yml`, provider modules.
 - **Database changes:** None.
-- **Implementation:** Current key names and sanitized config health.
-- **Test file:** `tests/unit/auth-architecture.test.mjs`; CI obsolete-key scan.
-- **Test case:** `production configuration contains no insecure auth fallback or link preview`
-- **Assertion:** Current runtime contract has no Supabase/auth fallback.
-- **Command:** `npm test` plus CI credential gates.
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Variable names/scopes BLOCKED.
-- **Status:** OPEN
+- **Test cases:** `active runtime code contains no obsolete or misspelled environment keys`; `unpooled owner URL is never read by deployed runtime source`; `database, auth, provider and worker runtime contracts are documented`; existing insecure-fallback and sanitized-health cases.
+- **Command:** `npm test && npm run typecheck && npm run lint && npm run test:auth`.
+- **Expected assertions:** No active `AUTH_PROVIDER`, `AUTH_SECRET`, `CON_SECRET`, `SCHOOL_WEBHOOK_SECRRET` or `AZAMPAY_ENV`; canonical required names documented; migration owner URL absent from deployed source; health remains sanitized.
+- **Actual result:** At implementation commit `fb5126f`, 170/170 unit and 7/7 auth tests passed; typecheck/lint passed.
+- **Security/independent review:** No secret values were retrieved, printed or committed. No provider mode was switched and no stale external variable was deleted without scope/usage confirmation.
+- **External evidence:** Vercel project/team variable names and scopes unavailable; GitHub Actions secret-name inventory denied with 403. No Production or provider call was made.
+- **Owner action:** Export or screenshot variable *names and scopes only* for Preview and Production plus inherited/team settings; confirm canonical names, remove legacy keys only after a staged redeploy, and keep credentials distinct by environment. Never send values.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository contract RESOLVED; deployment inventory absent)
+
+## PAY-001
+- **Priority:** P1
+- **Finding:** School gateway code used `AZAMPAY_ENVIRONMENT` but a prior deployment inventory showed `AZAMPAY_ENV`; absence silently selected sandbox.
+- **Reproduction/root cause:** `toAzamPayConfig` mapped every value except exact `production`—including missing, typo or invalid values—to sandbox. School credentials actually come from encrypted tenant rows, while health incorrectly looked for unused project-level school credential variables.
+- **Impact:** Enabled payment flows could call the wrong provider environment, fail unexpectedly or give operators misleading readiness. Production must never be selected implicitly.
+- **Implementation:** Canonical explicit parser; missing/invalid mode fails gateway construction; enabled school payments fail health without canonical mode; disabled payments remain a warning; per-school encrypted credential boundary and platform `PLATFORM_AZAMPAY_*` boundary are documented separately; health never claims provider acceptance.
+- **Source files:** `src/lib/payments/azampay/environment.ts`, `src/lib/payments/gateway.ts`, `src/lib/payments/azampay/config.ts`, `src/app/api/health/route.ts`, `.env.example`, `docs/payments/AZAMPAY_API_CONTRACT.md`
+- **Database changes:** None.
+- **Test files/cases:** `tests/unit/azampay-environment.test.mjs` explicit sandbox/production and typo/invalid negatives; `tests/unit/azampay-client.test.mjs` actual allowlist plus POST no-retry/timeout and GET one-retry behavior; `tests/auth/health-route.test.mjs` enabled-without-mode 503; `tests/db/online-payments.test.mjs` exact settlement/idempotency/late-success behavior.
+- **Command:** Focused AzamPay unit tests; `npm test`; `npm run test:auth`; focused online-payments DB test; `npm run typecheck && npm run lint`.
+- **Expected assertions:** Only explicit canonical modes pass; `AZAMPAY_ENV` does not; sandbox hosts are exact allowlist; production cannot be selected by fallback; POST is not retried; GET retries once; enabled missing mode returns sanitized 503; settlement safeguards remain intact.
+- **Actual result:** At implementation commit `bd28343`, focused AzamPay 22/22, full unit 177/177, auth 10/10 and online-payments DB 8/8 passed; typecheck/lint passed after the environment parser type correction.
+- **Security/independent review:** No environment was switched to Production, no provider request was made, credentials remain encrypted per school, platform credentials remain separate, and readiness reports `school_credentials_unverified` rather than success after local configuration.
+- **External evidence:** Vercel variable names/scopes and real AzamPay sandbox behavior are unavailable.
+- **Owner action:** Confirm `AZAMPAY_ENVIRONMENT=sandbox` by name/scope in Preview, remove `AZAMPAY_ENV` only after staged confirmation, use one approved pilot school, execute a real sandbox checkout/status poll, verify exact amount/currency/reference plus duplicate polling/idempotency, then leave Production disabled pending separate approval.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository behavior RESOLVED; provider sandbox acceptance absent)
 
 ## OPS-002
 - **Priority:** P1
-- **Finding:** Scheduled workers require bounded authenticated idempotent operation.
-- **Root cause:** External schedule alone is not execution evidence.
-- **Source files:** cron routes, workflow, `vercel.json`, worker services.
-- **Database changes:** Worker lease migrations.
-- **Implementation:** Bearer auth, leases, limits, retries and schedules.
-- **Test file:** reconciliation, reminder, SMS and DB worker tests.
-- **Test case:** queue bounded/fair/retried; SMS claim/requeue cap.
-- **Assertion:** Concurrent workers do not duplicate work.
-- **Command:** `npm test && npm run test:db`
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass; observed schedule BLOCKED.
-- **Regression tests:** Build/source audit.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** GitHub/Vercel run history BLOCKED.
-- **Status:** OPEN
+- **Finding:** Five-minute reconciliation exists in source but has no observed manual/scheduled execution or secret-scope evidence.
+- **Reproduction/root cause:** `gh run list --workflow reconcile-payments.yml` returned no runs. GitHub secret-name listing returned 403. External schedule configuration and execution cannot be inferred from source.
+- **Impact:** Browser-independent payment settlement may be delayed or never run; late success and provider outages may remain unresolved despite correct worker code.
+- **Implementation:** Five-minute/manual workflow, authenticated HTTPS call, non-overlap concurrency group, bounded HTTP attempts/job timeout, validated tally and failure on errors; daily Vercel fallback; DB leases/fair claims/backoff/tail checks; sanitized worker logging; workflow/config regression tests; corrected schedule/default comments.
+- **Source files:** `.github/workflows/reconcile-payments.yml`, `vercel.json`, `src/app/api/cron/platform-sync/route.ts`, `src/lib/payments/platform-reconcile-core.ts`, `.env.example`, `docs/operations/payment-reconciliation.md`
+- **Database changes:** Existing reconciliation queue/lease migrations; no new migration.
+- **Test files/cases:** `tests/unit/reconciliation-workflow.test.mjs` five-minute/auth/budget/concurrency and daily fallback; `tests/unit/platform-reconcile.test.mjs` exact provider evidence, bounds/backoff/redaction/safe errors; `tests/db/platform-settlement.test.mjs` fair claims, overlapping leases, outage, expiry, late success, permissions.
+- **Command:** Focused workflow/reconciliation unit tests; focused platform-settlement DB test; `npm run typecheck && npm run lint && npm test`.
+- **Expected assertions:** Schedule exactly five minutes; jobs do not overlap; endpoint uses secret; provider traffic bounded; errors surface; exact amount/currency/reference required; duplicate/overlap/outage/lease expiry/late-success policies hold; logs exclude raw errors.
+- **Actual result:** At implementation commit `c267f61`, focused unit 14/14, platform settlement DB 34/34 and full unit 180/180 passed; typecheck/lint passed.
+- **Security/independent review:** No workflow dispatch or provider call was made without approval. Retries are bounded; POST settlement remains DB-idempotent; logger emits only stable categories.
+- **External evidence:** No workflow runs are visible. Secret names/scopes and notification settings are inaccessible.
+- **Owner action:** Configure `RECONCILIATION_APP_URL` and matching `CRON_SECRET` by name in GitHub; select approved sandbox/Preview URL; manually dispatch; verify sanitized tally and database outcomes; observe repeated five-minute runs including an overlapping/timeout exercise; configure failed/missing-run alerting and retain evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository worker/scheduler RESOLVED; observed execution absent)
 
 ## QA-001
 - **Priority:** P1
-- **Finding:** Missing HTTP/browser auth and route coverage.
-- **Root cause:** Local suite emphasizes DB/service integration.
-- **Source files:** Tests and auth/routes.
-- **Database changes:** None.
-- **Implementation:** Adapter test baseline; expansion OPEN.
-- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`
-- **Test case:** Adapter lifecycle.
-- **Assertion:** Core persistence works.
-- **Command:** `npm run test:auth`
-- **Expected result:** Pass.
-- **Actual result:** 1/1; browser journeys NOT TESTED.
-- **Regression tests:** CI.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Browser BLOCKED.
-- **Status:** OPEN
+- **Finding:** CI lacked a real browser boundary for redirects, login/session cookies, server actions and protected route rendering.
+- **Root cause:** Existing HTTP/DB suites execute framework and auth logic without a browser runtime.
+- **Implementation:** Playwright Chromium suite with disposable verified credential fixture, cleanup, real Next dev server, unauthenticated protected-route denial, UI login and session redirect. CI installs pinned Playwright Chromium and runs the suite against the migrated isolated-role database.
+- **Source files:** `playwright.config.ts`, `tests/e2e/*`, `package.json`, `.github/workflows/ci.yml`.
+- **Database changes:** None; setup creates and teardown removes controlled fixture records and restores registration setting.
+- **Tests:** `tests/e2e/auth-feature.spec.ts`; existing `tests/auth/*` remains adjacent auth coverage.
+- **Expected assertions:** Anonymous `/students` redirects to login without content; verified credentials establish browser session; user reaches onboarding; fixture cleanup restores state.
+- **Actual result:** Exact-source hosted CI run `46931434585` at `ce25b3f` passed both Chromium journeys (2/2) against fresh migrated PostgreSQL; the same run passed all adjacent gates. Local browser execution is not claimed because `cdn.playwright.dev` is outside sandbox network access.
+- **Security/independent review:** Fixed non-secret test credentials are test-only; no bypass route or Production dependency exists; the suite requires CI's fresh disposable database, restores the global registration setting, and service teardown discards fixture rows; trace/screenshot artifacts are ignored locally and retained for seven days only on failure.
+- **External verification:** Hosted repository browser CI passed; provider-backed Preview browser evidence remains absent.
+- **Owner action:** Repeat login/session/redirect acceptance against approved Preview with real SMTP verification flow and intended deployment protection.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (CI browser suite implemented; execution evidence absent)
 
 ## QA-002
 - **Priority:** P1
-- **Finding:** Full feature preservation/acceptance evidence.
-- **Root cause:** Broad product lacks automated browser suite.
-- **Source files:** All app/DAL/business services.
-- **Database changes:** All canonical migrations.
-- **Implementation:** Existing unit/DB/storage suites protect business operations.
-- **Test file:** Entire named suite; browser suite absent.
-- **Test case:** Platform onboarding, academics, finance, tenant, storage and worker cases listed in baseline.
-- **Assertion:** Persistence, permissions and outcomes remain correct.
-- **Command:** `npm run ci`
-- **Expected result:** All configured gates pass.
-- **Actual result:** Baseline pass; browser acceptance BLOCKED.
-- **Regression tests:** Full CI.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Browser/providers BLOCKED.
-- **Status:** OPEN
+- **Finding:** Page-load smoke tests do not prove persistence, permissions or feature preservation.
+- **Root cause:** Broad product behavior was covered at DB/service level but not connected to a browser journey.
+- **Implementation:** Controlled setup creates the owner/school through the same credential hashing, identity bridge and `register_school` database boundary; the browser journey signs in through the UI, reaches dashboard, creates a student through the authorized feature form and asserts the persisted student detail. Onboarding persistence remains independently covered by its atomic DB integration suite. Full unit/auth/DB/storage/migration/RLS/build gates remain mandatory adjacent coverage.
+- **Source files:** `tests/e2e/auth-feature.spec.ts`, CI and all existing named suites.
+- **Database changes:** None.
+- **Tests:** Playwright owner/onboarding/student journey plus full `npm run ci` feature suites.
+- **Expected assertions:** Authorized owner operations persist and render; anonymous denial holds; feature suite preserves tenant/finance/storage/auth outcomes.
+- **Actual result:** Hosted run `46931434585` passed the two Chromium journeys and every configured gate on exact source `ce25b3f`. Existing refreshed local DB 167/167, storage 9/9 and focused security 48/48 evidence also remains valid.
+- **Security/independent review:** Journey uses normal login, permission and server-action paths; it does not inject a session or bypass RLS. Fixture seeding is confined to test setup and CI disposable PostgreSQL.
+- **External verification:** Real SMTP/R2/AzamPay/Beem and Production feature acceptance are absent.
+- **Owner action:** Execute the release acceptance matrix in approved Preview using non-Production providers and representative roles; retain persistence and negative-permission evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository browser journey implemented; hosted/provider acceptance absent)
 
 ## OPS-003
-- **Priority:** P2
-- **Finding:** Vercel access/runtime/deployment configuration.
-- **Root cause:** External project settings and latest deployment failure unavailable locally.
-- **Source files:** `package.json`, `vercel.json`, operations docs.
+- **Priority:** P1
+- **Finding:** Vercel access/runtime/deployment configuration cannot be accepted from a commit status or local build; several daily cron routes did not declare bounded Vercel duration.
+- **Reproduction/root cause:** Source inspection found five of seven `vercel.json` cron routes lacked `maxDuration`; schedule comments for invoices/reminders were stale. The available integration exposes only a successful deployment status for old master `6520340`, not project settings, variable names/scopes, alias, protection, logs or health.
+- **Impact:** Jobs could inherit unsuitable runtime limits; operators could trust incorrect schedule documentation; a successful build/deployment could mask broken identity/auth/provider/runtime configuration.
+- **Implementation:** All seven cron routes explicitly use Node, force dynamic execution and a 60-second maximum; stale UTC/EAT comments corrected; static regression maps every configured cron to a present authenticated bounded route and locks CI/package Node major; owner acceptance runbook added.
+- **Source files:** `vercel.json`, `package.json`, `.github/workflows/ci.yml`, `src/app/api/cron/*/route.ts`, `docs/operations/vercel-runtime.md`.
 - **Database changes:** None.
-- **Implementation:** Node 22 repository target and owner guidance.
-- **Test file:** Production build.
-- **Test case:** Next build.
-- **Assertion:** Repository builds under Node 22.
-- **Command:** `npm run build`
-- **Expected result:** Pass.
-- **Actual result:** Local/CI pass; Vercel FAIL.
-- **Regression tests:** CI.
-- **CI run:** GitHub PASS; Vercel deployment failed.
-- **Commit SHA:** `73b1575...`
-- **External verification:** BLOCKED by Vercel credentials/approval.
-- **Status:** BLOCKED
+- **Tests:** `tests/unit/vercel-runtime-config.test.mjs`, `tests/unit/reconciliation-workflow.test.mjs`, full unit/typecheck/lint and production build.
+- **Expected assertions:** Seven unique valid schedules; each route is Node/force-dynamic/60 seconds and bearer protected; Node major matches CI; build succeeds with safe configuration contract.
+- **Actual result:** At implementation commit `6db647e`, focused configuration tests passed 4/4, full unit passed 185/185, typecheck/lint passed and `next build` passed. Two initial build-fixture attempts correctly failed closed for mismatched auth role and missing `DB_APP_ROLE`; corrected non-secret fixture passed.
+- **Security/independent review:** No Vercel setting, environment, deployment, alias or provider job was mutated. Runtime owner URL remains excluded; bearer handling unchanged; duration increase is bounded at 60 seconds and does not add retries.
+- **External evidence:** Old-master deployment `7ntavowdD3CEWuCpZBq8CR97nB4m` completed. Current exact commit has no hosted deployment/CI evidence. Runtime settings, variable scopes, Production alias/protection, health and logs are unavailable.
+- **Owner action:** Execute `docs/operations/vercel-runtime.md` in approved Preview and Production: prove project/settings and variable-name scopes without values, exact commit/deployment/alias, intended access protection, sanitized health/logs, browser behavior, bounded cron negatives/idempotency and rollback/governance.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository runtime contract RESOLVED)
 
 ## OPS-004
 - **Priority:** P2
-- **Finding:** Branch protection and required checks governance.
-- **Root cause:** Integration lacks branch-protection API permission.
-- **Source files:** CI workflow/docs.
+- **Finding:** Required CI and review governance cannot be inferred from a workflow file.
+- **Root cause:** Branch-protection/secret APIs return `403 Resource not accessible by integration`; visible rulesets/environments are empty.
+- **Implementation:** Least-privilege pinned CI includes type/lint/unit, migrations, auth, DB, storage, browser, RLS/static SQL, secret/history, dependency and build gates. Governance owner requirements are recorded; no unauthorized setting change was made.
+- **Source files:** `.github/workflows/ci.yml`, final release report/checklist.
 - **Database changes:** None.
-- **Implementation:** Required workflow exists; settings recommendations documented.
-- **Test file:** Hosted CI.
-- **Test case:** `verify` job.
-- **Assertion:** All gates pass.
-- **Command:** `gh run view 46894492673`
-- **Expected result:** Success.
-- **Actual result:** Success; protection query 403.
-- **Regression tests:** N/A.
-- **CI run:** PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** BLOCKED.
-- **Status:** BLOCKED
+- **Tests:** Hosted `verify` job and local workflow/config/traceability tests.
+- **Expected assertions:** Exact commit passes every required gate; merge requires the named check and review; direct bypass is limited and auditable.
+- **Actual result:** Previous exact-master run `46908763107` passed before current changes. Current exact-commit hosted CI and branch rules are not yet evidenced; branch/ruleset API returned 403.
+- **External verification:** Repository governance settings and required reviewers remain owner-controlled.
+- **Owner action:** Require current CI `verify` for `master`, require at least one independent approval, dismiss stale approvals, block force-push/deletion and direct push except documented emergency actors; capture non-secret ruleset/check evidence and exact-commit run URL.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (CI workflow RESOLVED)
 
 ## OPS-005
 - **Priority:** P2
-- **Finding:** TLS and Node consistency.
-- **Root cause:** External Neon/Vercel behavior cannot be inferred from docs.
-- **Source files:** `.env.example`, `package.json`, CI, operations docs.
+- **Finding:** TLS and Node consistency must be explicit and externally verified.
+- **Root cause:** Provider settings cannot be inferred from repository docs; mismatched runtime majors and permissive database TLS can produce environment-only failures.
+- **Implementation:** Node `22.x` is aligned in package and CI and mechanically tested; Neon examples require `sslmode=verify-full`; runtime URLs and migration owner URL are separated; Vercel owner procedure verifies runtime setting.
+- **Source files:** `.env.example`, `package.json`, `.github/workflows/ci.yml`, `docs/NEON-BETTER-AUTH-OPERATIONS.md`, `docs/operations/vercel-runtime.md`.
 - **Database changes:** None.
-- **Implementation:** Node 22 pin and Preview-first verify-full instructions.
-- **Test file:** CI build.
-- **Test case:** Production build under Node 22.
-- **Assertion:** Build succeeds.
-- **Command:** `npm run build`
-- **Expected result:** Pass.
-- **Actual result:** Pass; Neon TLS/Vercel selection BLOCKED.
-- **Regression tests:** CI.
-- **CI run:** PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** BLOCKED.
-- **Status:** OPEN
+- **Tests:** `tests/unit/vercel-runtime-config.test.mjs`; production build.
+- **Expected assertions:** Package/CI major match, build passes, hosted runtime selects Node 22 and both database connections validate certificates.
+- **Actual result:** At `6db647e`, Node contract test and production build passed. Provider TLS handshake and Vercel runtime setting are not available.
+- **External verification:** Neon `verify-full` and Vercel Node selection absent.
+- **Owner action:** Verify Preview then Production pooled app/auth connections with `sslmode=verify-full`, record sanitized success, select Node 22 in Vercel, deploy exact commit and retain build/runtime version evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository consistency RESOLVED)
 
 ## DOC-001
 - **Priority:** P2
-- **Finding:** Stale operational instructions.
-- **Root cause:** Historical phases remained discoverable.
-- **Source files:** README and docs listed in issue.
+- **Finding:** Historical Supabase/Drizzle/bootstrap and stale schedule/provider instructions could be mistaken for active operations.
+- **Root cause:** Multi-phase documentation remained discoverable after architecture changed.
+- **Implementation:** Historical documents are prominently superseded; active Neon/Better Auth/R2/payment/scheduler/Vercel procedures and canonical migration path are explicit; schedule/default comments corrected; CI blocks obsolete active runtime dependencies/fallback keys.
+- **Source files:** README, active operations docs, historical warning headers, CI obsolete scan.
 - **Database changes:** None.
-- **Implementation:** Current Neon/Better Auth/R2 docs; historical warnings.
-- **Test file:** CI obsolete-key/dependency scan.
-- **Test case:** Block obsolete hosted-service dependencies/fallbacks.
-- **Assertion:** Active runtime docs/config do not require Supabase.
-- **Command:** CI verify.
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass; final review OPEN.
-- **Regression tests:** Documentation grep.
-- **CI run:** PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** None.
-- **Status:** OPEN
+- **Tests:** CI obsolete dependency/key scan, environment contract and runtime configuration tests.
+- **Expected assertions:** Active runtime/config does not require Supabase or startup schema push; canonical names/schedules match source.
+- **Actual result:** Active scans pass in full unit 185/185 at `ca16c2f`; documentation changes through current issue reviewed with `git diff --check`.
+- **External verification:** None required for repository documentation correctness; provider procedures still require their separately listed owner acceptance.
+- **Status:** RESOLVED
 
 ## DOC-002
 - **Priority:** P2
-- **Finding:** Formal matrix and completeness CI gate required.
-- **Root cause:** Existing checklist was not mechanically checked.
-- **Source files:** This matrix, issue register, future checker/CI.
+- **Finding:** Issue-to-test traceability could silently become incomplete or use unapproved outcomes.
+- **Root cause:** Register and matrix were manually maintained without a failing completeness check.
+- **Implementation:** `tests/unit/traceability.test.mjs` parses all permanent IDs (main and newly confirmed tables), requires exactly one matrix section and mandatory priority/finding/tests/actual/status fields, and restricts status vocabulary. It runs in normal unit CI.
+- **Source files:** Master register, traceability matrix, `tests/unit/traceability.test.mjs`.
 - **Database changes:** None.
-- **Implementation:** Matrix created; checker OPEN.
-- **Test file:** Not yet created.
-- **Test case:** Traceability completeness.
-- **Assertion:** Every register ID and mandatory field exists.
-- **Command:** NOT TESTED.
-- **Expected result:** Fail closed on omission.
-- **Actual result:** NOT TESTED.
-- **Regression tests:** CI.
-- **CI run:** Not yet included.
-- **Commit SHA:** Pending.
-- **External verification:** None.
-- **Status:** OPEN
+- **Tests:** `tests/unit/traceability.test.mjs` two completeness/status cases.
+- **Expected assertions:** Missing/duplicate IDs, missing evidence fields and unapproved status labels fail CI.
+- **Actual result:** Focused traceability passed 2/2 after intentionally exposing and correcting legacy `PASS`/`BLOCKED` labels and parser field variants.
+- **External verification:** Exact-commit hosted CI remains required under OPS-004, but repository completeness enforcement is implemented.
+- **Status:** RESOLVED
 
 ## STO-003
 - **Priority:** P1
@@ -418,7 +400,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** Pending hosted run.
 - **Commit SHA:** Pending issue commit.
 - **External verification:** Real R2 transient-error acceptance BLOCKED.
-- **Status:** PASS (repository/emulator)
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/emulator)
 
 ## AUTH-007
 - **Priority:** P1
@@ -437,7 +419,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** Pending on current commit.
 - **Commit SHA:** Pending current issue commit.
 - **External verification:** Neon Console project/branch metadata BLOCKED.
-- **Status:** PASS (repository)
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository)
 
 ## OPS-006
 - **Priority:** P1
@@ -456,4 +438,4 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** GitHub PASS, Vercel FAIL.
 - **Commit SHA:** `73b1575...`
 - **External verification:** BLOCKED.
-- **Status:** BLOCKED
+- **Status:** BLOCKED — OWNER ACTION REQUIRED

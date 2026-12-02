@@ -107,3 +107,11 @@ export function nextCheckDelaySeconds(attempts: number, status: string): number 
   if (attempts < 15) return 300;
   return 900;
 }
+
+/** Stable log category only; provider bodies, URLs, references and raw messages are never logged. */
+export function reconciliationErrorCategory(error:unknown):"provider_error"|"timeout"|"unexpected"{
+  const name=error instanceof Error?error.name:"";
+  if(name==="AbortError")return"timeout";
+  if(name==="AzamPayError")return"provider_error";
+  return"unexpected";
+}

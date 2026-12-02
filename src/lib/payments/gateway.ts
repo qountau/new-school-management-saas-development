@@ -5,7 +5,8 @@ import "server-only";
 import { headers } from "next/headers";
 import { pool } from "@/db";
 import { decryptSecret } from "./secret-box";
-import { type AzamPayConfig, type AzamPayEnvironment } from "./azampay/config";
+import { type AzamPayConfig } from "./azampay/config";
+import {schoolAzamPayEnvironment} from "./azampay/environment";
 
 export type GatewayRow = {
   school_id: string;
@@ -33,13 +34,11 @@ export function toAzamPayConfig(row: {
   api_key: string | null;
   api_secret: string | null;
 }): AzamPayConfig {
-  const env: AzamPayEnvironment =
-    (process.env.AZAMPAY_ENVIRONMENT as AzamPayEnvironment) === "production"
-      ? "production"
-      : "sandbox";
+  const environment=schoolAzamPayEnvironment();
+  if(!environment.ok)throw new Error("AZAMPAY_ENVIRONMENT must be explicitly set to sandbox or production");
 
   return {
-    environment: env,
+    environment: environment.environment,
     appName: process.env.AZAMPAY_APP_NAME?.trim() ?? "shule-desk",
     clientId: row.vendor_id?.trim() ?? "",
     clientSecret: row.api_secret?.trim() ?? "",

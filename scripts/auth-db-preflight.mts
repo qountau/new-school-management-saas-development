@@ -14,7 +14,7 @@ const columns=["user.id","user.email","session.id","session.token","account.id",
 const app=new pg.Client({connectionString:appUrl});const auth=new pg.Client({connectionString:authUrl});
 try{
  await Promise.all([app.connect(),auth.connect()]);
- const a=(await app.query("select current_database() db")).rows[0];
+ const a=(await app.query("select current_database() db,session_user role")).rows[0];
  const b=(await auth.query(`select current_database() db,current_user role,
    has_schema_privilege(current_user,'better_auth','USAGE') schema_ok,
    array(select x from unnest($1::text[]) x where to_regclass(format('better_auth.%I',x)) is null order by x) missing,
@@ -26,6 +26,7 @@ try{
  const expected=process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime";
  const failures=[];
  if(a.db!==b.db)failures.push("application and authentication URLs target different database names");
+ if(a.role===b.role)failures.push("application and authentication URLs use the same database login");
  if(b.role!==expected)failures.push("authentication connection uses an unexpected role");
  if(!b.direct_login)failures.push("authentication URL does not log in directly as the expected role");
  if(!b.role_safe)failures.push("authentication role has login/inheritance or administrative attributes outside the least-privilege contract");
