@@ -4,7 +4,7 @@ AzamPay MNO checkout is treated as **polling-only**: settlement is completed by 
 
 ## Effective schedule
 
-The observed Vercel team is on the Hobby plan, where this repository keeps only a **daily** safety invocation in `vercel.json` (`0 1 * * *`). Daily execution is not frequent enough for payment reconciliation and is not represented as such.
+The repository keeps only a **daily** safety invocation in `vercel.json` (`0 1 * * *`), compatible with the previously reported Hobby-plan constraint. Current Vercel plan/settings were not independently reverified. Daily execution is not frequent enough for payment reconciliation and is not represented as such.
 
 The supported high-frequency scheduler is `.github/workflows/reconcile-payments.yml`:
 
@@ -15,7 +15,7 @@ The supported high-frequency scheduler is `.github/workflows/reconcile-payments.
 - Concurrency group prevents overlapping workflow jobs; the database also uses leases and `FOR UPDATE SKIP LOCKED`.
 - The workflow fails on HTTP errors or a nonzero worker `errors` count.
 
-GitHub scheduled workflows run only from the default branch and can be delayed by the platform. The owner must configure the two secrets, enable scheduled Actions, and monitor run history before enabling platform payments. If an infrastructure scheduler with a stronger SLA is adopted later, it can call the same authenticated/idempotent endpoint every 1–2 minutes.
+GitHub scheduled workflows run only from the default branch and can be delayed by the platform. As of the refreshed 2026-12-02 baseline, the workflow has **no visible manual or scheduled runs**; the integration cannot list secret names (`403`). The owner must configure the two secrets, enable scheduled Actions, manually dispatch once in the approved sandbox/Preview environment, then observe repeated five-minute runs and configure failure/missing-run notifications before enabling platform payments. If an infrastructure scheduler with a stronger SLA is adopted later, it can call the same authenticated/idempotent endpoint every 1–2 minutes.
 
 ## Worker behavior
 

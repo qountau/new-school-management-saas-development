@@ -261,22 +261,20 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## OPS-002
 - **Priority:** P1
-- **Finding:** Scheduled workers require bounded authenticated idempotent operation.
-- **Root cause:** External schedule alone is not execution evidence.
-- **Source files:** cron routes, workflow, `vercel.json`, worker services.
-- **Database changes:** Worker lease migrations.
-- **Implementation:** Bearer auth, leases, limits, retries and schedules.
-- **Test file:** reconciliation, reminder, SMS and DB worker tests.
-- **Test case:** queue bounded/fair/retried; SMS claim/requeue cap.
-- **Assertion:** Concurrent workers do not duplicate work.
-- **Command:** `npm test && npm run test:db`
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass; observed schedule BLOCKED.
-- **Regression tests:** Build/source audit.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** GitHub/Vercel run history BLOCKED.
-- **Status:** OPEN
+- **Finding:** Five-minute reconciliation exists in source but has no observed manual/scheduled execution or secret-scope evidence.
+- **Reproduction/root cause:** `gh run list --workflow reconcile-payments.yml` returned no runs. GitHub secret-name listing returned 403. External schedule configuration and execution cannot be inferred from source.
+- **Impact:** Browser-independent payment settlement may be delayed or never run; late success and provider outages may remain unresolved despite correct worker code.
+- **Implementation:** Five-minute/manual workflow, authenticated HTTPS call, non-overlap concurrency group, bounded HTTP attempts/job timeout, validated tally and failure on errors; daily Vercel fallback; DB leases/fair claims/backoff/tail checks; sanitized worker logging; workflow/config regression tests; corrected schedule/default comments.
+- **Source files:** `.github/workflows/reconcile-payments.yml`, `vercel.json`, `src/app/api/cron/platform-sync/route.ts`, `src/lib/payments/platform-reconcile-core.ts`, `.env.example`, `docs/operations/payment-reconciliation.md`
+- **Database changes:** Existing reconciliation queue/lease migrations; no new migration.
+- **Test files/cases:** `tests/unit/reconciliation-workflow.test.mjs` five-minute/auth/budget/concurrency and daily fallback; `tests/unit/platform-reconcile.test.mjs` exact provider evidence, bounds/backoff/redaction/safe errors; `tests/db/platform-settlement.test.mjs` fair claims, overlapping leases, outage, expiry, late success, permissions.
+- **Command:** Focused workflow/reconciliation unit tests; focused platform-settlement DB test; `npm run typecheck && npm run lint && npm test`.
+- **Expected assertions:** Schedule exactly five minutes; jobs do not overlap; endpoint uses secret; provider traffic bounded; errors surface; exact amount/currency/reference required; duplicate/overlap/outage/lease expiry/late-success policies hold; logs exclude raw errors.
+- **Actual result:** At implementation commit `c267f61`, focused unit 14/14, platform settlement DB 34/34 and full unit 180/180 passed; typecheck/lint passed.
+- **Security/independent review:** No workflow dispatch or provider call was made without approval. Retries are bounded; POST settlement remains DB-idempotent; logger emits only stable categories.
+- **External evidence:** No workflow runs are visible. Secret names/scopes and notification settings are inaccessible.
+- **Owner action:** Configure `RECONCILIATION_APP_URL` and matching `CRON_SECRET` by name in GitHub; select approved sandbox/Preview URL; manually dispatch; verify sanitized tally and database outcomes; observe repeated five-minute runs including an overlapping/timeout exercise; configure failed/missing-run alerting and retain evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository worker/scheduler RESOLVED; observed execution absent)
 
 ## QA-001
 - **Priority:** P1

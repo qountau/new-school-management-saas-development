@@ -17,7 +17,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | Production migration/data BLOCKED |
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | Provider sandbox/Production BLOCKED |
 | 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
-| 14 | OPS-002 | P1 | Scheduled worker reliability | OPEN | Observed schedules BLOCKED |
+| 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
 | 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | OPEN | Browser environment BLOCKED |
 | 16 | QA-002 | P1 | Full existing-feature regression/acceptance | OPEN | Browser/providers BLOCKED |
 | 17 | OPS-003 | P2 | Vercel access/runtime/deployment configuration | OPEN | Vercel access BLOCKED |
