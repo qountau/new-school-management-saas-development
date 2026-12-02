@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {checkDatabaseTargets,databaseTarget} from "../../src/lib/database-target.ts";
+const url=(host,db="shuledesk",user="app")=>`postgresql://${user}:secret@${host}/${db}?sslmode=verify-full`;
+test("Neon pooled and direct hostnames normalize to the same non-secret target identity",()=>{const pooled=databaseTarget(url("ep-blue-tree-pooler.eu-central-1.aws.neon.tech"));const direct=databaseTarget(url("ep-blue-tree.eu-central-1.aws.neon.tech"));assert.equal(pooled.fingerprint,direct.fingerprint);assert.doesNotMatch(pooled.fingerprint,/secret|app|neon\.tech/);});
+test("different Neon endpoints fail even when database names match",()=>assert.equal(checkDatabaseTargets(url("ep-branch-a-pooler.neon.tech"),url("ep-branch-b-pooler.neon.tech","shuledesk","auth")).code,"different_endpoint"));
+test("different database names fail on the same endpoint",()=>assert.equal(checkDatabaseTargets(url("ep-branch-pooler.neon.tech","one"),url("ep-branch-pooler.neon.tech","two","auth")).code,"different_database"));
+test("approved target fingerprint verifies and a different project fingerprint fails",()=>{const app=url("ep-approved-pooler.neon.tech"),auth=url("ep-approved-pooler.neon.tech","shuledesk","auth"),expected=databaseTarget(app).fingerprint;assert.equal(checkDatabaseTargets(app,auth,expected).code,"verified");assert.equal(checkDatabaseTargets(app,auth,"0".repeat(64)).code,"expected_mismatch");});
+test("absence of an approved fingerprint is explicit rather than a misleading all-clear",()=>assert.deepEqual(checkDatabaseTargets(url("ep-a-pooler.neon.tech"),url("ep-a-pooler.neon.tech","shuledesk","auth")).code,"expected_not_configured"));
+test("invalid configuration fails without returning connection data",()=>{const r=checkDatabaseTargets("not-a-url",url("ep-a.neon.tech"));assert.deepEqual(r,{ok:false,code:"invalid_configuration"});assert.doesNotMatch(JSON.stringify(r),/secret|neon\.tech/);});

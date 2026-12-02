@@ -19,7 +19,9 @@ Use `sslmode=verify-full` when supported by the Neon connection and trusted CA c
 
 Legacy hashes are not migrated. Users establish a Better Auth password through mailed recovery. UUIDs do not change.
 
-Before migration, record the intended Neon project, branch and database in the change ticket without copying credentials. After migration run `npm run auth:preflight` with the pooled app/auth URLs. An authorized SQL operator may additionally run these read-only checks through the auth connection:
+Before migration, record the intended Neon project, branch, endpoint and database in the change ticket without copying credentials. Generate a non-secret approved target fingerprint from the reviewed direct URL with `DATABASE_URL_UNPOOLED='…' npm run auth:target-fingerprint`, then store that hash as `DATABASE_TARGET_FINGERPRINT` in the matching environment. The hash covers normalized endpoint hostname (pooled/direct forms converge), port and database—not username, password or query parameters. It detects different configured branches/projects/endpoints even when database names match. It does **not** query authoritative Neon control-plane metadata; the owner must still compare the project/branch/endpoint in the Neon Console. Without the expected hash, preflight reports `PARTIAL` and health reports `provider_identity_unverified`, never a full target all-clear.
+
+After migration run `npm run auth:preflight` with the pooled app/auth URLs and expected fingerprint. An authorized SQL operator may additionally run these read-only checks through the auth connection:
 
 ```sql
 select current_database(), current_user;

@@ -1,9 +1,14 @@
 import "dotenv/config";
 import pg from "pg";
+import {checkDatabaseTargets,databaseTarget} from "../src/lib/database-target";
 
 const appUrl=process.env.DATABASE_URL?.trim();
 const authUrl=process.env.AUTH_DATABASE_URL?.trim();
+if(process.argv.includes("--print-target-fingerprint")){const source=process.env.DATABASE_URL_UNPOOLED?.trim()||appUrl;if(!source){console.error("TARGET FINGERPRINT FAILED: DATABASE_URL_UNPOOLED or DATABASE_URL is required.");process.exit(1);}console.log(databaseTarget(source).fingerprint);process.exit(0);}
 if(!appUrl||!authUrl){console.error("AUTH PREFLIGHT FAILED: DATABASE_URL and AUTH_DATABASE_URL are required (values are never printed).");process.exit(1);}
+const target=checkDatabaseTargets(appUrl,authUrl,process.env.DATABASE_TARGET_FINGERPRINT?.trim());
+if(!target.ok){console.error(`AUTH PREFLIGHT FAILED: database target check ${target.code}. No connection details were printed.`);process.exit(1);}
+const targetWarning=target.code==="expected_not_configured";
 const required=["user","session","account","verification","twoFactor","rateLimit"];
 const columns=["user.id","user.email","session.id","session.token","account.id","account.userId","verification.id","verification.identifier","twoFactor.id","twoFactor.userId","rateLimit.id","rateLimit.key"];
 const app=new pg.Client({connectionString:appUrl});const auth=new pg.Client({connectionString:authUrl});
@@ -23,5 +28,5 @@ try{
  if(b.missing.length)failures.push(`required Better Auth tables missing: ${b.missing.join(", ")}`);
  if(b.missing_columns.length)failures.push(`Better Auth schema columns missing: ${b.missing_columns.join(", ")}`);
  if(!b.privileges_ok)failures.push("authentication role lacks required table privileges");
- if(failures.length){for(const f of failures)console.error(`AUTH PREFLIGHT FAILED: ${f}`);process.exitCode=1;}else console.log("AUTH PREFLIGHT PASSED: same database name, expected role, required schema/tables, and runtime privileges verified.");
+ if(failures.length){for(const f of failures)console.error(`AUTH PREFLIGHT FAILED: ${f}`);process.exitCode=1;}else if(targetWarning)console.log("AUTH PREFLIGHT PARTIAL: configured endpoint/database match and schema/role checks passed; provider project/branch is not independently verified until DATABASE_TARGET_FINGERPRINT is configured.");else console.log("AUTH PREFLIGHT PASSED: expected target fingerprint, database, role, schema/tables/columns and runtime privileges verified.");
 }catch{console.error("AUTH PREFLIGHT FAILED: connection or readiness check failed; provider details were suppressed.");process.exitCode=1;}finally{await Promise.all([app.end().catch(()=>{}),auth.end().catch(()=>{})]);}

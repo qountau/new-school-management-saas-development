@@ -58,6 +58,7 @@ jobs:
           PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
           alter role better_auth_runtime login password 'ci-auth-only';
           SQL
+          echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
       - name: Better Auth schema and restricted-role preflight
         run: npm run auth:preflight
       - name: Previous-state upgrade and migration idempotency

@@ -27,18 +27,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** PostgreSQL exposes database/role but not authoritative Neon project/branch identity through current readiness contract.
 - **Source files:** `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mjs`
 - **Database changes:** None yet.
-- **Implementation:** Baseline name/schema/role checks only; stronger target identity OPEN.
-- **Test file:** `tests/unit/auth-db-readiness.test.mjs`
-- **Test case:** `wrong database, restricted privileges and wrong role fail closed`
-- **Assertion:** Mismatched database name fails.
-- **Command:** `npm test`
-- **Expected result:** Name mismatch detected without secrets.
-- **Actual result:** Baseline pass; same-name different endpoint remains untested.
-- **Regression tests:** Auth preflight and health build.
+- **Implementation:** Non-secret SHA-256 target fingerprint over normalized endpoint/port/database; pooled/direct Neon host normalization; app/auth endpoint comparison; approved expected fingerprint; explicit `PARTIAL`/health warning when control-plane identity is not configured.
+- **Test file:** `tests/unit/database-target.test.mjs`, `tests/unit/auth-db-readiness.test.mjs`
+- **Test case:** `different Neon endpoints fail even when database names match`; `different database names fail on the same endpoint`; `approved target fingerprint verifies and a different project fingerprint fails`; `absence of an approved fingerprint is explicit rather than a misleading all-clear`
+- **Assertion:** Same-name different endpoints fail, wrong DB fails, approved hash verifies, missing expected identity cannot report full verification, and output contains no URL credentials.
+- **Command:** `npm test`; `DATABASE_URL_UNPOOLED=… npm run auth:target-fingerprint`; verified `npm run auth:preflight`.
+- **Expected result:** Six target tests pass and preflight reports PASSED only with matching expected fingerprint.
+- **Actual result:** 158/158 unit tests passed; fingerprint was 64 hex characters; verified preflight passed.
+- **Regression tests:** Auth readiness suite and health production build.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Exact Neon project/branch BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository); authoritative Neon Console project/branch comparison remains BLOCKED
 
 ## AUTH-003
 - **Priority:** P1
@@ -407,18 +407,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** No authoritative expected endpoint identity contract.
 - **Source files:** Readiness/preflight.
 - **Database changes:** Potential marker strategy under AUTH-002.
-- **Implementation:** OPEN.
-- **Test file:** Future readiness test.
-- **Test case:** Same DB name, different target identity.
-- **Assertion:** Must not return full verified target.
-- **Command:** NOT TESTED.
-- **Expected result:** Distinct target fails or is explicitly unverified.
-- **Actual result:** NOT TESTED.
-- **Regression tests:** Auth readiness.
-- **CI run:** Pending.
-- **Commit SHA:** Pending.
-- **External verification:** Neon metadata BLOCKED.
-- **Status:** OPEN
+- **Implementation:** Resolved with normalized endpoint/port/database fingerprint and explicit expected-target contract; no provider-control-plane claim is made.
+- **Test file:** `tests/unit/database-target.test.mjs`
+- **Test case:** `different Neon endpoints fail even when database names match`; `absence of an approved fingerprint is explicit rather than a misleading all-clear`
+- **Assertion:** Same database name cannot mask a different configured endpoint and missing approval remains visibly unverified.
+- **Command:** `npm test`
+- **Expected result:** Target identity tests pass.
+- **Actual result:** All six target tests passed within 158/158 unit tests.
+- **Regression tests:** Auth readiness/preflight.
+- **CI run:** Pending on current commit.
+- **Commit SHA:** Pending current issue commit.
+- **External verification:** Neon Console project/branch metadata BLOCKED.
+- **Status:** PASS (repository)
 
 ## OPS-006
 - **Priority:** P1

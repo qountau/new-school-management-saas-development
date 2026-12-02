@@ -5,8 +5,8 @@ Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A reposito
 | Sequence | ID | Priority | Finding | Repository status | External status |
 |---:|---|---|---|---|---|
 | 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | PASS | Production preflight BLOCKED |
-| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | OPEN | Neon identity evidence BLOCKED |
-| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | OPEN | Neon role setup BLOCKED |
+| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | PASS | Neon Console identity evidence BLOCKED |
+| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | IN PROGRESS | Neon role setup BLOCKED |
 | 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | OPEN | SMTP acceptance BLOCKED |
 | 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | OPEN | Browser/SMTP acceptance BLOCKED |
 | 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | OPEN | Browser MFA acceptance BLOCKED |
@@ -30,7 +30,7 @@ Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A reposito
 
 | ID | Priority | Finding | Discovery |
 |---|---|---|---|
-| AUTH-007 | P1 | Database-name equality can produce a misleading auth target all-clear | Baseline review of `auth-db-readiness.ts` |
+| AUTH-007 | P1 | Database-name equality can produce a misleading auth target all-clear — resolved by endpoint/database fingerprint with explicit control-plane limitation | Baseline review; repository PASS, Neon Console evidence BLOCKED |
 | OPS-006 | P1 | Latest Vercel deployment failed; failure cause is unavailable without owner credentials | GitHub status for commit `73b1575` |
 
 ## Sequential execution rule

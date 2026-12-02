@@ -19,10 +19,11 @@ npm ci
 DATABASE_URL_UNPOOLED='postgresql://…direct…?sslmode=verify-full' npm run migrate
 DATABASE_URL='postgresql://…app…' \
 AUTH_DATABASE_URL='postgresql://…auth…' \
-AUTH_DB_ROLE=better_auth_runtime npm run auth:preflight
+AUTH_DB_ROLE=better_auth_runtime \
+DATABASE_TARGET_FINGERPRINT='<approved non-secret hash>' npm run auth:preflight
 ```
 
-Migrations never run at application startup. The preflight is read-only and suppresses credentials/provider errors. It verifies the database name, expected role, `better_auth` schema, required tables and runtime privileges.
+Generate the approved hash first with `DATABASE_URL_UNPOOLED='…' npm run auth:target-fingerprint`. Migrations never run at application startup. The preflight is read-only and suppresses credentials/provider errors. It verifies configured endpoint identity, database, expected role, `better_auth` schema, required tables/columns and runtime privileges. The hash is not Neon control-plane proof, so the owner must also confirm project/branch/endpoint in Neon Console.
 
 Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates the privilege role as `NOLOGIN`. For a fresh self-managed PostgreSQL installation, an authorized database owner must enable the exact role as a login and set its password through a secure provider/operator channel. On Neon, create/configure the corresponding role using the approved Neon role procedure, then apply the migration grants. Do not use the application or owner login as `AUTH_DATABASE_URL`.
 
