@@ -27,7 +27,7 @@ function shutdown(signal,code=0){
  proxy?.close();
  if(nextProcess?.pid){try{process.kill(-nextProcess.pid,signal);}catch{/* already stopped */}}
  rmSync(tlsDir,{recursive:true,force:true});
- setTimeout(()=>process.exit(code),100).unref();
+ setTimeout(()=>process.exit(code),100);
 }
 
 for(const signal of ["SIGINT","SIGTERM"])process.on(signal,()=>shutdown(signal,signal==="SIGINT"?130:0));
