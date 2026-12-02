@@ -293,7 +293,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Tests:** `tests/e2e/auth-feature.spec.ts`; existing `tests/auth/*` remains adjacent auth coverage.
 - **Expected assertions:** Anonymous `/students` redirects to login without content; verified credentials establish browser session; user reaches onboarding; fixture cleanup restores state.
 - **Actual result:** At implementation commit `ca16c2f`, Playwright discovered exactly 2 Chromium tests; fixture setup/teardown passed against disposable PostgreSQL; typecheck/lint and full unit 185/185 passed. Browser execution is not claimed: Chromium download failed locally because `cdn.playwright.dev` is outside sandbox network access.
-- **Security/independent review:** Fixed non-secret test credentials are test-only; no bypass route or Production dependency exists; fixture data is cleaned even after test completion; trace/screenshot artifacts are ignored and retained only on failure.
+- **Security/independent review:** Fixed non-secret test credentials are test-only; no bypass route or Production dependency exists; the suite requires CI's fresh disposable database, restores the global registration setting, and service teardown discards fixture rows; trace/screenshot artifacts are ignored locally and retained for seven days only on failure.
 - **External verification:** Hosted exact-commit browser CI and Preview browser evidence are absent.
 - **Owner action:** Allow the pinned CI browser installation, run exact-commit CI, then repeat login/session/redirect acceptance against approved Preview with real SMTP verification flow and intended deployment protection.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (CI browser suite implemented; execution evidence absent)
@@ -302,7 +302,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Priority:** P1
 - **Finding:** Page-load smoke tests do not prove persistence, permissions or feature preservation.
 - **Root cause:** Broad product behavior was covered at DB/service level but not connected to a browser journey.
-- **Implementation:** Browser journey signs in through the UI, persists a new school through the onboarding server action, reaches dashboard, creates a student through the authorized feature form and asserts the persisted student detail. Full unit/auth/DB/storage/migration/RLS/build gates remain mandatory adjacent coverage.
+- **Implementation:** Controlled setup creates the owner/school through the same credential hashing, identity bridge and `register_school` database boundary; the browser journey signs in through the UI, reaches dashboard, creates a student through the authorized feature form and asserts the persisted student detail. Onboarding persistence remains independently covered by its atomic DB integration suite. Full unit/auth/DB/storage/migration/RLS/build gates remain mandatory adjacent coverage.
 - **Source files:** `tests/e2e/auth-feature.spec.ts`, CI and all existing named suites.
 - **Database changes:** None.
 - **Tests:** Playwright owner/onboarding/student journey plus full `npm run ci` feature suites.

@@ -13,7 +13,7 @@ CI now fails when a permanent ID is missing/duplicated, evidence fields are abse
 
 ## Repository outcome
 
-Repository work is resolved for AUTH-001/002/004, PAY-001, OPS-001/002/003, STO-001/002, SEC-001, QA-001/002 and DOC-001/002. Key additions include strict SMTP and R2 configuration readiness, explicit AzamPay environment selection, separate app/auth database identities, bounded authenticated cron runtimes, sanitized reconciliation errors, scheduler/config regression tests, Playwright auth/onboarding/student persistence acceptance and traceability enforcement.
+Repository work is resolved for AUTH-001/002/004, PAY-001, OPS-001/002/003, STO-001/002, SEC-001, QA-001/002 and DOC-001/002. Key additions include strict SMTP and R2 configuration readiness, explicit AzamPay environment selection, separate app/auth database identities, bounded authenticated cron runtimes, sanitized reconciliation errors, scheduler/config regression tests, Playwright auth/session/student persistence acceptance with controlled school fixture and traceability enforcement.
 
 No architecture was replaced: Next.js, TypeScript, Neon PostgreSQL, Better Auth, Kysely/SQL, private Cloudflare R2, Vercel and GitHub Actions remain. No Supabase runtime dependency or startup migration path was introduced.
 
