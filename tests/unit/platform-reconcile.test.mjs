@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  evaluateProviderStatus, createRunLimiter, nextCheckDelaySeconds, redactProviderResponse,
+  evaluateProviderStatus, createRunLimiter, nextCheckDelaySeconds, redactProviderResponse,reconciliationErrorCategory,
   MIN_BROWSER_POLL_GAP_SECONDS,
 } from "../../src/lib/payments/platform-reconcile-core.ts";
 
@@ -66,6 +66,8 @@ describe("run limiter bounds provider traffic", () => {
     assert.ok(granted <= 5, `granted ${granted}`);
   });
 });
+
+test("worker logging reduces failures to stable categories",()=>{assert.equal(reconciliationErrorCategory(Object.assign(new Error("provider response with token"),{name:"AzamPayError"})),"provider_error");assert.equal(reconciliationErrorCategory(Object.assign(new Error("private host"),{name:"AbortError"})),"timeout");assert.equal(reconciliationErrorCategory(new Error("raw database detail")),"unexpected");});
 
 describe("retry policy", () => {
   test("backoff is monotonic and capped", () => {

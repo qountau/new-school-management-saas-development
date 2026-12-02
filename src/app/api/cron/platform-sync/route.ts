@@ -3,7 +3,7 @@ import { bearerMatches } from "@/lib/payments/bearer";
 import {
   reconcilePlatformOrder, platformProviderConfig, withSettlementRole, type PlatformOrderRef,
 } from "@/lib/payments/platform-settlement";
-import { createRunLimiter, DEFAULT_RUN_BUDGET } from "@/lib/payments/platform-reconcile-core";
+import { createRunLimiter, DEFAULT_RUN_BUDGET,reconciliationErrorCategory } from "@/lib/payments/platform-reconcile-core";
 import { pool } from "@/db";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ const int = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
  *
  * The provider's MNO checkout has no callback URL, so correctness must never
  * depend on the customer's browser staying open.  This worker runs every
- * minute or two (vercel.json / docs/operations/payment-reconciliation.md) and:
+ * five minutes through GitHub Actions, with a daily Vercel fallback, and:
  *
  *  - CLAIMS due orders with FOR UPDATE SKIP LOCKED + a lease, so overlapping
  *    runs never process the same order and a crashed run self-heals;
@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
       else tally.errors++;
     } catch (e) {
       tally.errors++;
-      console.error("[platform-reconcile] order failed", order.order_id, (e as Error).message);
+      console.error("[platform-reconcile] order failed",{category:reconciliationErrorCategory(e)});
     }
   }
   return NextResponse.json(tally);
