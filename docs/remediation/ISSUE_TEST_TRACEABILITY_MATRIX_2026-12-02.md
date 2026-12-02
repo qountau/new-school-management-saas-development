@@ -292,10 +292,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Database changes:** None; setup creates and teardown removes controlled fixture records and restores registration setting.
 - **Tests:** `tests/e2e/auth-feature.spec.ts`; existing `tests/auth/*` remains adjacent auth coverage.
 - **Expected assertions:** Anonymous `/students` redirects to login without content; verified credentials establish browser session; user reaches onboarding; fixture cleanup restores state.
-- **Actual result:** At implementation commit `ca16c2f`, Playwright discovered exactly 2 Chromium tests; fixture setup/teardown passed against disposable PostgreSQL; typecheck/lint and full unit 185/185 passed. Browser execution is not claimed: Chromium download failed locally because `cdn.playwright.dev` is outside sandbox network access.
+- **Actual result:** Exact-source hosted CI run `46931434585` at `ce25b3f` passed both Chromium journeys (2/2) against fresh migrated PostgreSQL; the same run passed all adjacent gates. Local browser execution is not claimed because `cdn.playwright.dev` is outside sandbox network access.
 - **Security/independent review:** Fixed non-secret test credentials are test-only; no bypass route or Production dependency exists; the suite requires CI's fresh disposable database, restores the global registration setting, and service teardown discards fixture rows; trace/screenshot artifacts are ignored locally and retained for seven days only on failure.
-- **External verification:** Hosted exact-commit browser CI and Preview browser evidence are absent.
-- **Owner action:** Allow the pinned CI browser installation, run exact-commit CI, then repeat login/session/redirect acceptance against approved Preview with real SMTP verification flow and intended deployment protection.
+- **External verification:** Hosted repository browser CI passed; provider-backed Preview browser evidence remains absent.
+- **Owner action:** Repeat login/session/redirect acceptance against approved Preview with real SMTP verification flow and intended deployment protection.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (CI browser suite implemented; execution evidence absent)
 
 ## QA-002
@@ -307,10 +307,10 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Database changes:** None.
 - **Tests:** Playwright owner/onboarding/student journey plus full `npm run ci` feature suites.
 - **Expected assertions:** Authorized owner operations persist and render; anonymous denial holds; feature suite preserves tenant/finance/storage/auth outcomes.
-- **Actual result:** At `ca16c2f`, browser test discovery (2/2), disposable fixture setup/teardown, typecheck/lint and full unit 185/185 passed. Existing refreshed DB 167/167, storage 9/9 and focused security 48/48 evidence remains valid. Actual Chromium journey and current full CI are pending hosted execution.
+- **Actual result:** Hosted run `46931434585` passed the two Chromium journeys and every configured gate on exact source `ce25b3f`. Existing refreshed local DB 167/167, storage 9/9 and focused security 48/48 evidence also remains valid.
 - **Security/independent review:** Journey uses normal login, permission and server-action paths; it does not inject a session or bypass RLS. Fixture seeding is confined to test setup and CI disposable PostgreSQL.
-- **External verification:** Hosted browser, real SMTP/R2/AzamPay/Beem and Production feature acceptance are absent.
-- **Owner action:** Obtain exact-commit CI pass, inspect browser artifacts only on failure, then execute the release acceptance matrix in approved Preview using non-Production providers and representative roles; retain persistence and negative-permission evidence.
+- **External verification:** Real SMTP/R2/AzamPay/Beem and Production feature acceptance are absent.
+- **Owner action:** Execute the release acceptance matrix in approved Preview using non-Production providers and representative roles; retain persistence and negative-permission evidence.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository browser journey implemented; hosted/provider acceptance absent)
 
 ## OPS-003

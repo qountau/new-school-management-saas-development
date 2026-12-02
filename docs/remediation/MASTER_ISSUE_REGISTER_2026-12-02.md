@@ -18,8 +18,8 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Provider sandbox/Production |
 | 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
 | 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
-| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: exact-commit hosted Chromium run and Preview auth acceptance |
-| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: exact-commit browser/provider acceptance |
+| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: provider-backed Preview auth acceptance |
+| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production provider acceptance |
 | 17 | OPS-003 | P1 | Vercel access/runtime/deployment configuration | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: project scopes, alias, protection, logs and exact-commit runtime acceptance |
 | 18 | OPS-004 | P2 | Branch protection and required CI governance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: ruleset, required check and review evidence |
 | 19 | OPS-005 | P2 | TLS and Node.js consistency | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon verify-full and Vercel Node evidence |
