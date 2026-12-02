@@ -1,0 +1,6 @@
+import "server-only";
+import type { Ctx } from "@/lib/context";
+import { one,rows,withUser } from "@/lib/db";
+import { isUuid } from "./guard";
+export async function platformUnmatched(ctx:Ctx){if(!ctx.isPlatformAdmin)throw new Error("Forbidden");return withUser(ctx.userId,(db)=>rows<{id:string;school_name:string;order_id:string;expected_amount:string;expected_currency:string;provider_amount:string|null;provider_currency:string|null;evidence_status:string;reason:string;last_seen_at:Date}>(db,`select u.id,s.name school_name,u.order_id,u.expected_amount::text,u.expected_currency,u.provider_amount::text,u.provider_currency,u.evidence_status,u.reason,u.last_seen_at from public.unmatched_payments u join public.schools s on s.id=u.school_id where u.domain='platform_subscription' and u.status='pending_review' order by u.last_seen_at desc limit 100`));}
+export async function resolvePlatformUnmatched(ctx:Ctx,input:{id:string;resolution:"applied"|"refund_required"|"dismissed";note:string}){if(!ctx.isPlatformAdmin||!isUuid(input.id))throw new Error("Forbidden");return withUser(ctx.userId,(db)=>input.resolution==="applied"?one(db,"select public.apply_unmatched_platform_payment($1,$2)",[input.id,input.note]):one(db,"select public.resolve_unmatched_platform_review($1,$2,$3)",[input.id,input.resolution,input.note]));}

@@ -24,7 +24,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
     <>
       <PageHeader title={t("nav.payments")} description={t("fin.paymentsHint")} actions={<>
         {can(ctx, "reports.export") && <a className="btn btn-secondary" href="/api/export/payments"><Download className="size-4" aria-hidden />{t("common.exportCsv")}</a>}
-        {can(ctx, "finance.record_payment") && <Link href="/finance/payments/new" className="btn btn-primary"><Plus className="size-4" aria-hidden />{t("dash.recordPayment")}</Link>}
+        {can(ctx,"finance.record_payment")&&<><Link href="/finance/unmatched-payments" className="btn btn-secondary">Unmatched review</Link><Link href="/finance/payments/new" className="btn btn-primary"><Plus className="size-4" aria-hidden />{t("dash.recordPayment")}</Link></>}
       </>} />
       <Section>
         <form method="get" className="flex flex-col gap-3 border-b border-line p-4 sm:flex-row">

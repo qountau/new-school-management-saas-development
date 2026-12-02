@@ -1,94 +1,92 @@
-# Engineering remediation report — Neon, Better Auth and private R2
+# ShuleDesk second-pass engineering remediation report
 
 **Date:** 2026-12-02
-**Baseline:** `e6d571bb7f50ccc0f3442c21ed2b1e44a0ed77ed`
-**Target branch:** `arena/3d0426f8-new-school-management-saas-dev`
+**Branch:** `arena/3d0426f8-new-school-management-saas-dev`
+**Baseline:** `cc0e716f5fdc4f4770fb2719afef19c89f6b8d8a`
+**Decision:** code-complete and locally verified; **not authorized or verified for Production deployment**.
 
-## Release decision
+## Executive assessment
 
-**NO-GO — BLOCKED — OWNER ACTION REQUIRED.**
+This pass preserves the Next.js/TypeScript, Neon PostgreSQL, Better Auth, Kysely/SQL, private Cloudflare R2, Vercel and GitHub Actions architecture. It removes legacy bootstrap SQL from the deployment path, strengthens migration integrity, separates Better Auth database access, corrects unverifiable historical payment evidence, adds audited review workflows, makes storage quota/deletion state persistent, and replaces state-changing GET reauthentication.
 
-The code and disposable-PostgreSQL verification may pass, but Production release remains blocked until the owner configures a real Neon Preview branch, SMTP, private R2, GitHub/Vercel secrets, enrolls every human platform administrator in TOTP, executes identity/recovery rehearsals, and obtains successful AzamPay/Beem sandbox evidence. No Production deployment, credential rotation, payment, destructive cleanup or external-data mutation was performed.
+No Production database, R2 bucket, payment/refund, credential, deployment, or live scheduler was changed. Real Neon role behavior, SMTP delivery, AzamPay callbacks, Cloudflare R2 lifecycle behavior, Vercel execution, and GitHub scheduling remain owner-controlled release checks.
 
-## Architecture decision
+## Status matrix
 
-Self-managed Better Auth was selected. Neon Managed Better Auth was evaluated conceptually but not selected because this release requires application-controlled, server-enforced TOTP enrollment, recovery codes, short freshness/step-up rules, database isolation tests and an explicit stable UUID migration. No verified evidence available in this environment established that the managed offering met all mandatory controls. This is not a claim that the managed product cannot support them.
+| Area | Implemented | Local evidence | Live status |
+|---|---|---|---|
+| Migration runner | Direct URL requirement, advisory lock, checksum/drift detection, validated filenames, per-file transactions | Fresh 52-migration run and previous-state upgrade/idempotency passed | Not run on Neon |
+| Payment evidence | Legacy provider values cleared unless provenance exists; expected/provider evidence separated; immutable observations and resolutions | DB suite 160/160 passed | Provider sandbox not tested |
+| School unmatched review | Tenant-scoped list/detail, evidence history and audited decisions | Typecheck, RLS audit, DB tests and build passed | Not deployed |
+| Platform unmatched review | Separate platform-admin workflow and audited apply/refund/dismiss decisions | DB tests and build passed | Not deployed |
+| Better Auth isolation | Dedicated `AUTH_DATABASE_URL`, `better_auth_runtime` privileges/RLS and narrow identity bridge | Fresh migration, role-isolation DB tests and build with a distinct login passed | Neon roles not configured |
+| Verification/activation | Conservative legacy verification provenance; owner activation secret delivered by email and not returned to admins | Typecheck/unit/build passed | SMTP delivery not tested |
+| Password/session controls | Shared password policy and session revocation on reset | Unit/source/build checks passed | Browser/live-email flow not tested |
+| TOTP | Persistent atomic replay-consumption guard; browser-only QR rendering | Migration/typecheck/build passed | End-to-end authenticator flow not browser-tested |
+| Reauthentication | GET mutation removed; page plus POST server action added | Source/typecheck/build passed | Browser flow not tested |
+| Uploads | Atomic quota reservation, idempotent confirmation, size/type/checksum checks | Storage emulator 8/8 passed | Real R2 not tested |
+| Deletion | Pending/failed/deleted lifecycle and bounded worker retries | Storage tests and build passed | Real R2 retry behavior not tested |
+| Cleanup | One bounded page/run, persisted cursor, lease, reference batching and grace period | Unit/storage tests and RLS audit passed | Live bucket and cron not tested |
+| Reconciliation | Existing GitHub five-minute schedule and Vercel fallback preserved | Repository configuration/source tests only | Live schedule execution not verified |
+| Dependency security | Locked QR dependency; audit clean | `npm audit --audit-level=moderate`: 0 vulnerabilities | Re-run before release |
 
-Runtime uses Neon's pooled `DATABASE_URL`; migrations require direct `DATABASE_URL_UNPOOLED`. Better Auth stores users, credentials, sessions, verification records, endpoint rate limits and MFA secrets in the isolated `better_auth` schema. Private R2 stores file bytes. PostgreSQL remains the business and authorization source of truth.
+## Exact verification results
 
-## Identity migration and compatibility
+Executed against disposable PostgreSQL on `127.0.0.1:5434`; no Production systems were contacted.
 
-Migration `20261202000001_better_auth_identity.sql` creates Better Auth tables and copies each existing identity using the exact existing UUID. The existing `auth.users` table is retained only as a compatibility identity anchor because business foreign keys reference it. It no longer owns production passwords, sessions, reset tokens or MFA. A Better Auth user hook creates/updates the matching compatibility identity for new users.
+- Fresh migration: **52/52 migrations applied**.
+- Previous-state upgrade: **39 prerequisite/base + 13 upgrade migrations**, canonical settlement contract, and idempotent rerun passed.
+- `npm run ci`: **exit 0**.
+  - TypeScript: passed.
+  - ESLint: passed with one pre-existing internal-navigation warning.
+  - Unit tests: **138/138 passed**.
+  - Database integration/isolation tests: **162/162 passed**, including concurrent persistent TOTP replay consumption.
+  - Storage emulator tests: **8/8 passed**.
+  - Restricted-role RLS gate: passed.
+  - Static SQL/RLS audit: **232 source files / 421 SQL operations**, no operation bypassed RLS for `authenticated`.
+  - Production build: passed; **49 static-generation entries**, all routes compiled.
+- `npm audit --audit-level=moderate`: **0 vulnerabilities**.
+- `git diff --check`: passed.
 
-Legacy password hashes are deliberately not copied into Better Auth. Existing users are marked as previously verified based on the trusted migrated account population, but must use Better Auth's mailed recovery flow to establish a Better Auth credential. New users must verify email before sign-in. Password reset revokes all sessions. Sessions are database-backed, individually revocable and multi-device capable.
+The hosted GitHub Actions run and its pinned Gitleaks action are not represented as passed until the branch is pushed and GitHub reports success.
 
-Rollback is forward-only: restore from the pre-migration backup or deploy a new corrective migration. Do not edit or remove applied SQL files.
+## Material implementation notes
 
-## Authentication controls
+1. Historical unmatched rows are not retroactively labelled provider-confirmed. Expected order amount/currency remain available; provider amount/currency are nullable and require explicit provenance.
+2. New verified settlement callbacks continue through the established settlement API, which now records provider evidence explicitly.
+3. Applying an unmatched payment requires confirmed evidence and database-level status guards. Platform and school workflows are intentionally separate.
+4. Better Auth and application pools must use different URL usernames in Production. The deployment role must have only the grants established for `better_auth_runtime`; the application role receives no Better Auth table access.
+5. Migration files are checksum-tracked. A changed previously-applied file fails closed; do not “repair” this by deleting migration history.
+6. Deleted files immediately disappear from reads, while metadata remains for retry/audit until object deletion succeeds.
+7. TOTP QR data is rendered in-browser from the enrollment response and is not placed in a URL or server log.
 
-- Better Auth is the only application authentication dependency.
-- Production fails closed without `APP_URL`, a 32+ character `BETTER_AUTH_SECRET`, database connectivity, or mail settings when delivery is required.
-- Verification and reset messages use configured SMTP; links are never returned to administrators, rendered as previews or logged.
-- Endpoint throttling is database-backed.
-- TOTP and recovery codes are provided by Better Auth's two-factor plugin.
-- Trusted-device bypass is disabled and MFA failures have account lockout.
-- A platform administrator without enrolled MFA is redirected to enrollment.
-- Platform operations require an MFA-authenticated session created within ten minutes; older sessions must reauthenticate.
-- Setup and recovery tokens are Better Auth-managed, short-lived and one-time.
+## Remaining blockers and limitations
 
-## PostgreSQL and RLS
+- Configure and verify separate Neon direct migration, pooled application, and Better Auth credentials/roles in Preview.
+- Exercise registration, email verification, legacy activation, recovery, global session revocation, TOTP enrollment/replay/recovery, and POST reauthentication in a real browser.
+- Verify SMTP sender/domain and delivery without exposing links in logs or admin UI.
+- Run provider-sandbox late-payment, duplicate callback, mismatched evidence and reconciliation tests without real charges/refunds.
+- Run R2 upload, checksum metadata, deletion retry and multi-page cleanup against a non-Production bucket.
+- Confirm GitHub scheduled workflows and Vercel cron invocation logs in an authorized Preview deployment.
+- Perform accessibility/browser regression checks for the new review and security pages.
+- Establish backup/restore evidence, monitoring/alerts, retention policy and incident runbooks.
+- Older historical documents mentioning Supabase or Drizzle describe superseded phases; README and this report are authoritative for the current runtime.
 
-All prior RLS and transaction-local identity boundaries remain. Runtime DAL operations use `SET LOCAL ROLE` and transaction-local request identity. Better Auth tables have RLS enabled and no application-role grants. Migrations run through a direct owner connection. Session-level advisory locks are not used by runtime workers; R2 cleanup now uses an expiring tokenized row lease. Transaction-level advisory locks remain valid for short atomic database operations.
+## Deployment checklist (approval required)
 
-Automated settlement and scheduled work now resolve to explicit, credential-less system actors (`…0101` and `…0102`) instead of selecting the first human administrator. They have no Better Auth credential account.
+1. Review this branch and obtain approval for Preview migration and auth-policy changes.
+2. Back up the target database and prove restore in a disposable environment.
+3. Create least-privilege Neon roles and set distinct `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, and `AUTH_DATABASE_URL`; verify usernames differ.
+4. Run the migration command once using the direct URL; retain output and checksum history.
+5. Configure Better Auth secret, trusted origin, SMTP, R2, payment, cron and worker secrets in Preview only.
+6. Execute the browser/auth, payment sandbox, R2 and scheduler checks listed above.
+7. Review unmatched-payment queues before any apply/refund decision; never infer provider evidence.
+8. Run GitHub CI and require all checks, including Gitleaks and dependency audit.
+9. Obtain explicit Production authorization, schedule maintenance/rollback, then deploy and monitor.
+10. Rotate any temporary Preview credentials and document the release evidence.
 
-## Financial evidence
+## Delivery
 
-`unmatched_payments` now records expected amount/currency separately from nullable provider amount/currency. Missing provider evidence remains `NULL`; application fallbacks that substituted order values were removed. Provider responses logged to payment events are allow-listed summaries, not raw response bodies. Existing immutable rows were backfilled as historical evidence and remain auditable.
+Direct branch archive:
 
-## Reconciliation
-
-GitHub invokes `/api/cron/platform-sync` every five minutes. The HTTP retry budget now fits the five-minute job timeout. Worker output must contain every non-negative integer tally and cannot report more outcomes than claimed orders. The daily Vercel schedule remains a fallback, not a five-minute SLA.
-
-## Private R2
-
-Upload keys are generated server-side under the tenant prefix. Signed intents bind tenant, actor, object key, filename, MIME type, size, SHA-256 and expiry. Confirmation performs HEAD size/type verification before metadata insertion. Downloads require tenant permission before a short-lived URL is issued. A 5 GiB school quota and per-user hourly limit are checked. Cleanup paginates the application prefix, excludes referenced/new objects, records audit counts and uses a pooled-safe lease. Production destructive cleanup was not run.
-
-## CI gates
-
-CI covers locked install, TypeScript, lint, unit tests, forward migrations, previous-state upgrade/idempotency, database/RLS isolation, storage integration, static SQL write audit, full-history secret scanning, tracked-secret patterns, obsolete auth dependency/fallback scanning, dependency audit and production build.
-
-## Required owner runbook
-
-1. Create Neon Production and Preview branches and separate least-privilege runtime/direct-owner credentials.
-2. Back up Production and rehearse all forward migrations against a restored Preview copy.
-3. Configure `APP_URL`, `BETTER_AUTH_SECRET`, SMTP, R2, cron, AzamPay and Beem secrets in Vercel/GitHub; never commit values.
-4. Verify DNS/email deliverability and perform registration, verification, recovery, global session revocation, two-device session revocation, TOTP, recovery-code and lockout tests.
-5. Bootstrap the first owner with `npm run bootstrap:owner -- owner@example.com "Name"`; confirm email delivery and enroll TOTP immediately.
-6. Validate cross-tenant RLS using restricted Neon roles.
-7. Run R2 self-test only against a non-Production bucket; test dry-run cleanup before deletion.
-8. Obtain AzamPay and Beem sandbox evidence; do not make a real payment as a release test.
-9. Run the complete verification list from `README.md`, archive logs, then reassess the NO-GO decision.
-
-## Verification classification
-
-Local commands and exact counts belong in the final pull-request report. Neon Preview/Production, SMTP deliverability, R2 account policy, Vercel deployment, GitHub scheduled invocation, AzamPay and Beem are **NOT VERIFIED / BLOCKED — OWNER ACTION REQUIRED** in this sandbox.
-
-## Local verification results
-
-Disposable PostgreSQL 16 and local application checks on 2026-12-02:
-
-- TypeScript: PASS.
-- ESLint: PASS with one pre-existing Next.js navigation warning, zero errors.
-- Unit: PASS, 138/138 tests across 30 suites.
-- Migration upgrade: PASS, 38 prior-state + 9 forward upgrades; idempotent rerun.
-- Database/RLS/finance/auth integration: PASS, 160/160 tests across 42 suites.
-- Private storage integration: PASS, 8/8 tests.
-- Restricted-role RLS gate: PASS.
-- Static SQL/write audit: PASS, 221 source files and 410 SQL operations; zero bypass-dependent operations.
-- Dependency audit: PASS, zero known vulnerabilities.
-- Next.js Production build: PASS, 47 routes generated/validated.
-- Better Auth live local session endpoint: PASS (`200`, unauthenticated result `null`).
-- Missing SMTP signup behavior: PASS fail-closed check (`500`, transaction rolled back, no user persisted).
-
-External provider and hosted-environment checks remain NOT VERIFIED as stated above.
+`https://github.com/qountau/new-school-management-saas-development/archive/refs/heads/arena/3d0426f8-new-school-management-saas-dev.zip`

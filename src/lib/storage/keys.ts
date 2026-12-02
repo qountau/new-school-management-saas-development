@@ -32,7 +32,7 @@ export const sha256HexToBase64 = (hex: string) => Buffer.from(hex, "hex").toStri
 
 // ---- upload intent: what the server agreed to, signed so the browser cannot change it afterwards -------------
 export type UploadIntent = {
-  key: string; schoolId: string; userId: string; studentId: string | null; docType: string | null;
+  reservationId?: string; key: string; schoolId: string; userId: string; studentId: string | null; docType: string | null;
   name: string; mime: string; size: number; sha256: string; exp: number; // exp = epoch seconds
 };
 const mac = (payload: string, secret: string) => createHmac("sha256", secret).update(`upload-intent:${payload}`).digest("base64url");

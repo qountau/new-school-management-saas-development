@@ -1,13 +1,11 @@
 "use server";
 
-import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { pool } from "@/db";
 import { one, withUser } from "@/lib/db";
-import { createPasswordSetupLink, createUser } from "@/lib/auth";
-import { sendSetupLinkSms } from "@/lib/sms/dispatch";
+import { provisionOwnerAccount, requestOwnerActivation } from "@/lib/auth";
 import { normalizeToE164 } from "@/lib/phone";
 import { requirePlatformAdmin } from "@/lib/context";
 import { slugify } from "@/lib/format";
@@ -64,40 +62,21 @@ export async function createSchoolAction(_prev: PlatformResult, fd: FormData): P
   if (d.owner_phone?.trim() && !ownerPhone) return fail("Enter a valid owner phone number (e.g. 0712 345 678 or +255712345678).");
   const slug = d.slug ? slugify(d.slug) : slugify(d.name);
   try {
-    const existing = await pool.query<{ id: string }>("select id from auth.users where lower(email) = $1", [email]);
-    let ownerId: string | null = existing.rows[0]?.id ?? null;
-    const isNew = ownerId === null;
-    if (!ownerId) ownerId = await createUser({ email, password: randomBytes(24).toString("base64url"), fullName: d.owner_name });
-    if (!ownerId) return fail("Could not create the owner account. Try again.");
-    const owner: string = ownerId;
+    const activation=await provisionOwnerAccount({email,fullName:d.owner_name});
+    if(activation.delivery==="failed") return fail("The owner account is pending, but activation email delivery failed. Check mail configuration and retry activation.");
+    const owner=activation.userId;
     if (ownerPhone) await pool.query("update public.profiles set phone = $1, updated_at = now() where id = $2", [ownerPhone, owner]);
 
     const schoolId = await withUser(ctx.userId, async (db) =>
       (await one<{ s: string }>(db, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as s",
         [owner, d.name, slug, d.school_type, d.region ?? null, d.district ?? null, d.phone ?? null, d.email ?? null, d.plan, d.trial_days]))!.s);
 
-    let link: string | undefined;
-    if (isNew) {
-      link = (await createPasswordSetupLink(email)) ?? undefined;
-      await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.account_created', $1, $2)", [schoolId, owner]));
-    }
-    let linkNote: string | undefined;
-    if (isNew && link) {
-      const sent = await sendSetupLinkSms(owner, link);
-      if (sent.ok) {
-        linkNote = " The link was also sent to the owner's phone by SMS.";
-        await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.setup_link_sms_sent', $1, $2)", [schoolId, email]));
-      } else if (ownerPhone) {
-        linkNote = ` The SMS could not be sent (${sent.detail ?? "unknown error"}). Send the link below instead.`;
-      }
-    }
-    revalidatePath("/platform", "layout");
-    return ok(
-      isNew
-        ? `“${d.name}” is ready. A short-lived, one-time password setup link was sent directly to ${email}.`
-        : `“${d.name}” is ready. ${email} already has an account and keeps using their current password.`,
-      { link },
-    );
+    await withUser(ctx.userId,(db)=>one(db,"select public.write_platform_audit('owner.account_linked', $1, $2)",[schoolId,owner]));
+    revalidatePath("/platform","layout");
+    const message=activation.credential==="active"
+      ? `“${d.name}” is ready. The existing verified owner account was linked without changing its credential.`
+      : `“${d.name}” is ready. Password activation instructions were delivered directly to ${email}.`;
+    return ok(message);
   } catch (e) {
     return dbMessage(e);
   }
@@ -149,12 +128,9 @@ export async function issueSetupLinkAction(_prev: PlatformResult, fd: FormData):
   try {
     const school = await platformSchool(ctx, p.data.school_id);
     if (!school || !school.owners.some((o) => o.email?.toLowerCase() === p.data.email.toLowerCase())) return fail("That person is not an owner of this school.");
-    const link = await createPasswordSetupLink(p.data.email);
-    if (!link) return fail("No account found for that email.");
-    const uid = (await pool.query<{ id: string }>("select id from auth.users where lower(email) = $1", [p.data.email.toLowerCase()])).rows[0]?.id;
-    const sent = uid ? await sendSetupLinkSms(uid, link) : { ok: false as const, detail: "no account" };
-    await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.setup_link_issued', $1, $2)", [p.data.school_id, p.data.email.toLowerCase()]));
-    if (sent.ok) await withUser(ctx.userId, (db) => one(db, "select public.write_platform_audit('owner.setup_link_sms_sent', $1, $2)", [p.data.school_id, p.data.email.toLowerCase()]));
-    return ok(`New one-time setup link created. It expires according to the configured authentication policy.${sent.ok ? " It was also sent to the owner's phone by SMS." : ""}`, { link });
+    const delivery=await requestOwnerActivation(p.data.email);
+    if(delivery.delivery==="failed") return fail("Activation email delivery failed. Check the mail service and retry.");
+    await withUser(ctx.userId,(db)=>one(db,"select public.write_platform_audit('owner.activation_requested', $1, $2)",[p.data.school_id,p.data.email.toLowerCase()]));
+    return ok("If the owner account requires activation, instructions were delivered to its verified email channel.");
   } catch (e) { return dbMessage(e); }
 }

@@ -1,5 +1,7 @@
 # ShuleDesk architecture and dependency map
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 Verified against branch `arena/3d0426f8-new-school-management-saas-dev`, base commit `5ddef9bf9abefb0f29ef463c22f1bc081991191b`, on 2026-12-02.
 
 ## Runtime layers

@@ -1,5 +1,7 @@
 # 01 — Analysis & architecture (first-task deliverables)
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 State at start: the repository was an empty Next.js 16 + Drizzle + PostgreSQL template (no schema, no pages).
 No original "School Management System requirements document" file exists in the repository, so requirements were taken from the master prompt.
 

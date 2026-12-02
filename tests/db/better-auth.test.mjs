@@ -2,6 +2,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import pg from "pg";
+import { createHash, randomUUID } from "node:crypto";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 before(() => c.connect());
@@ -25,6 +26,35 @@ test("credential, session, verification and MFA tables are isolated from applica
       await c.query("begin");
       await c.query("set local role authenticated");
     }
+  } finally { await c.query("rollback"); }
+});
+
+test("TOTP replay consumption is persistent and atomic across connections", async () => {
+  const user = randomUUID();
+  await c.query(`insert into auth.users(id,email) values($1,$2)`, [user, `replay-${user}@test.local`]);
+  await c.query(`insert into better_auth."user"(id,name,email,"verificationProvenance") values($1,'Replay Test',$2,'test')`, [user, `replay-${user}@test.local`]);
+  const digest = createHash("sha256").update(randomUUID()).digest("hex");
+  const clients = [new pg.Client({ connectionString: process.env.DATABASE_URL }), new pg.Client({ connectionString: process.env.DATABASE_URL })];
+  await Promise.all(clients.map((client) => client.connect()));
+  try {
+    const results = await Promise.all(clients.map(async (client) => {
+      await client.query("begin");
+      await client.query("set local role better_auth_runtime");
+      const result = await client.query("select better_auth.consume_totp_code($1,$2,120) accepted", [user, digest]);
+      await client.query("commit");
+      return result.rows[0].accepted;
+    }));
+    assert.deepEqual(results.sort(), [false, true]);
+  } finally {
+    await Promise.all(clients.map((client) => client.end()));
+  }
+});
+
+test("application role cannot invoke the TOTP replay guard", async () => {
+  await c.query("begin");
+  try {
+    await c.query("set local role authenticated");
+    await assert.rejects(c.query("select better_auth.consume_totp_code($1,$2,120)", [randomUUID(), "a".repeat(64)]), /permission denied/i);
   } finally { await c.query("rollback"); }
 });
 

@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { ActionState } from "@/lib/action-types";
 import { done, failed, parseForm, safe } from "@/lib/actions";
 import { requestPasswordReset, resetPassword } from "@/lib/auth";
-import { email, text } from "@/lib/validation";
+import { email } from "@/lib/validation";
+import { passwordSchema } from "@/lib/password-policy";
 
 const requestSchema = z.object({ email });
 
@@ -14,15 +15,15 @@ export async function requestReset(_p: ActionState, fd: FormData): Promise<Actio
   return safe(async () => {
     const p = parseForm(requestSchema, fd);
     if (!p.ok) return p.state;
-    await requestPasswordReset(p.data.email);
+    const delivery=await requestPasswordReset(p.data.email);
+    if(delivery.delivery==="failed") return failed("err.generic");
     return done("auth.resetSent");
   });
 }
 
 const confirmSchema = z.object({
   token: z.string({ message: "v.required" }).min(10, { message: "v.invalid" }).max(200),
-  password: z.string({ message: "v.required" }).min(8, { message: "v.password" }).max(200, { message: "v.tooLong" })
-    .regex(/[A-Za-z]/, { message: "v.password" }).regex(/\d/, { message: "v.password" }),
+  password: passwordSchema,
 });
 
 export async function confirmPasswordReset(_p: ActionState, fd: FormData): Promise<ActionState> {

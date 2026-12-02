@@ -203,7 +203,7 @@ describe("P1-8 late-payment policy: a late success is queued for review, never a
     await root("update public.platform_subscription_invoices set status='void', void_reason='Voided by admin' where id=$1", [inv2]);
     const u = await q1("select id from public.unmatched_payments where order_id=$1", [o2.order_id]);
     await denied(as(U.platform, "select public.apply_unmatched_platform_payment($1,'try to apply to void invoice')", [u.id]), /not open/);
-    assert.equal((await as(U.platform, "select public.resolve_unmatched_payment($1,'refund_required','Refund via AzamPay portal') r", [u.id])).rows[0].r.status, "refund_required");
+    assert.equal((await as(U.platform, "select public.resolve_unmatched_platform_review($1,'refund_required','Refund via AzamPay portal') r", [u.id])).rows[0].r.status, "refund_required");
   });
 });
 

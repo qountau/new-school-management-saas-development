@@ -1,0 +1,18 @@
+import { Pool } from "pg";
+
+const authUrl=process.env.AUTH_DATABASE_URL?.trim();
+if(!authUrl) throw new Error("AUTH_DATABASE_URL is required for Better Auth");
+if(process.env.NODE_ENV==="production"){
+  const app=process.env.DATABASE_URL?.trim();
+  if(!app) throw new Error("DATABASE_URL is required");
+  const appUser=new URL(app).username; const authUser=new URL(authUrl).username;
+  if(!appUser||!authUser||appUser===authUser) throw new Error("AUTH_DATABASE_URL must use a dedicated database role in production");
+}
+const globalAuth=globalThis as typeof globalThis&{__shuledeskAuthPool?:Pool};
+export const authPool=globalAuth.__shuledeskAuthPool??new Pool({
+  connectionString:authUrl,max:Number(process.env.AUTH_DB_POOL_MAX??5),idleTimeoutMillis:30_000,
+  connectionTimeoutMillis:10_000,statement_timeout:20_000,idle_in_transaction_session_timeout:20_000,
+  application_name:"shuledesk-better-auth",
+});
+authPool.on("error",(error)=>console.error("[auth-db] idle client error",error.message));
+if(process.env.NODE_ENV!=="production") globalAuth.__shuledeskAuthPool=authPool;

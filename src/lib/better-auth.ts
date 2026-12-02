@@ -1,9 +1,11 @@
 import "server-only";
+import { createHmac } from "node:crypto";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 import { nextCookies } from "better-auth/next-js";
 import { PostgresDialect } from "kysely";
-import { pool } from "@/db";
+import { authPool } from "@/db/auth";
 import { sendAuthEmail } from "@/lib/mail";
 
 function required(name: string): string {
@@ -23,7 +25,7 @@ export const auth = betterAuth({
   appName: "ShuleDesk",
   baseURL,
   secret,
-  database: { dialect: new PostgresDialect({ pool }), type: "postgres", casing: "camel", transaction: true, schemaName: "better_auth" },
+  database: { dialect: new PostgresDialect({ pool: authPool }), type: "postgres", casing: "camel", transaction: true, schemaName: "better_auth" },
   advanced: {
     database: { generateId: "uuid" },
     useSecureCookies: process.env.NODE_ENV === "production",
@@ -34,8 +36,12 @@ export const auth = betterAuth({
     minPasswordLength: 10,
     maxPasswordLength: 128,
     requireEmailVerification: true,
-    revokeSessionsOnPasswordReset: true,
     resetPasswordTokenExpiresIn: 60 * 60,
+    revokeSessionsOnPasswordReset: true,
+    onPasswordReset:async({user})=>{
+      const row=(await authPool.query<{p:string|null}>(`select "verificationProvenance" as p from better_auth."user" where id=$1`,[user.id])).rows[0];
+      if(row?.p==="owner_activation_pending") await authPool.query(`update better_auth."user" set "emailVerified"=true,"verificationProvenance"='owner_activation_email' where id=$1`,[user.id]);
+    },
     sendResetPassword: async ({ user, token }) => {
       const url = `${baseURL}/reset/${encodeURIComponent(token)}`;
       await sendAuthEmail({
@@ -75,17 +81,26 @@ export const auth = betterAuth({
         after: async (user) => {
           // Compatibility identity only: business FKs continue to use this UUID.
           // Better Auth exclusively owns passwords, sessions, verification and MFA.
-          await pool.query(
-            `insert into auth.users (id, email, encrypted_password, raw_user_meta_data)
-             values ($1::uuid, lower($2), null, jsonb_build_object('full_name',$3::text))
-             on conflict (id) do update set email=excluded.email`,
-            [user.id, user.email, user.name],
-          );
+          await authPool.query("select public.sync_better_auth_identity($1::uuid,$2,$3)", [user.id,user.email,user.name]);
         },
       },
       update: {
         after: async (user) => {
-          await pool.query("update auth.users set email=lower($2) where id=$1::uuid", [user.id, user.email]);
+          await authPool.query("select public.sync_better_auth_identity($1::uuid,$2,$3)", [user.id,user.email,user.name]);
+          if(user.emailVerified) await authPool.query(`update better_auth."user" set "verificationProvenance"='better_auth' where id=$1`,[user.id]);
+        },
+      },
+    },
+    session:{
+      create:{
+        before:async(session,context)=>{
+          if(context?.path==="/two-factor/verify-totp"){
+            const code=typeof context.body?.code==="string"?context.body.code:"";
+            if(!/^\d{6}$/.test(code)) throw new APIError("BAD_REQUEST",{message:"Invalid two-factor code"});
+            const digest=createHmac("sha256",secret).update(`totp:${session.userId}:${code}`).digest("hex");
+            const consumed=(await authPool.query<{ok:boolean}>("select better_auth.consume_totp_code($1,$2,120) as ok",[session.userId,digest])).rows[0]?.ok;
+            if(!consumed) throw new APIError("BAD_REQUEST",{message:"This two-factor code has already been used"});
+          }
         },
       },
     },

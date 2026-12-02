@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SchoolCtx } from "@/lib/context";
 import { one, rows, withUser } from "@/lib/db";
-import { ALLOWED_MIME, MAX_FILE_BYTES, buildObjectKey, isKeyForSchool, safeFileName, signIntent, validateUpload, verifyIntent } from "@/lib/storage/keys";
+import { ALLOWED_MIME, MAX_FILE_BYTES, buildObjectKey, isKeyForSchool, safeFileName, sha256HexToBase64, signIntent, validateUpload, verifyIntent } from "@/lib/storage/keys";
 import { storage, storageConfigured } from "@/lib/storage/r2";
 import { need } from "./guard";
 import { isUuid } from "./guard";
@@ -36,22 +36,24 @@ export async function prepareUpload(ctx: SchoolCtx, i: { studentId: string | nul
   if (bad === "size") throw fail(`File must be between 1 byte and ${MAX_FILE_BYTES / 1024 / 1024} MB`);
   if (bad) throw fail("Invalid file");
   if (!(DOC_TYPES as readonly string[]).includes(i.docType)) throw fail("Invalid document type");
-  const usage = await withUser(ctx.userId, (db) => one<{ bytes: string; recent: string }>(db,
-    `select coalesce(sum(size_bytes),0)::text as bytes,
-            count(*) filter (where uploaded_by=auth.uid() and created_at > now()-interval '1 hour')::text as recent
-       from public.uploaded_files where school_id=$1`, [ctx.schoolId]));
-  if (BigInt(usage?.bytes ?? "0") + BigInt(i.size) > 5n * 1024n * 1024n * 1024n) throw fail("School storage quota exceeded", "55000");
-  if (Number(usage?.recent ?? "0") >= 100) throw fail("Upload rate limit exceeded. Try again later.", "55000");
   if (i.studentId) {
     if (!isUuid(i.studentId)) throw fail("Invalid student");
     const ok = await withUser(ctx.userId, (db) => one(db, "select 1 as ok from public.students where school_id = $1 and id = $2", [ctx.schoolId, i.studentId]));
     if (!ok) throw fail("Student not found", "P0002");
   }
-  const name = safeFileName(i.name);
-  const key = buildObjectKey(ctx.schoolId, name, randomUUID());
-  const intent = { key, schoolId: ctx.schoolId, userId: ctx.userId, studentId: i.studentId, docType: i.docType, name, mime: i.mime, size: i.size, sha256: i.sha256, exp: Math.floor(Date.now() / 1000) + INTENT_TTL_SECONDS };
-  const signed = await storage.presignUpload({ key, mime: i.mime, size: i.size, sha256: i.sha256, expiresIn: 300 });
-  return { token: signIntent(intent, secret()), url: signed.url, headers: signed.headers };
+  const name=safeFileName(i.name);const key=buildObjectKey(ctx.schoolId,name,randomUUID());
+  const reservation=await withUser(ctx.userId,(db)=>one<{id:string}>(db,
+    "select public.reserve_file_upload($1,$2,$3,$4,$5,$6,$7,$8) as id",
+    [ctx.schoolId,key,name,i.mime,i.size,i.sha256,i.studentId,i.docType]));
+  if(!reservation?.id) throw fail("Could not reserve upload quota","55000");
+  const intent={reservationId:reservation.id,key,schoolId:ctx.schoolId,userId:ctx.userId,studentId:i.studentId,docType:i.docType,name,mime:i.mime,size:i.size,sha256:i.sha256,exp:Math.floor(Date.now()/1000)+INTENT_TTL_SECONDS};
+  try{
+    const signed=await storage.presignUpload({key,mime:i.mime,size:i.size,sha256:i.sha256,expiresIn:300});
+    return{token:signIntent(intent,secret()),url:signed.url,headers:signed.headers};
+  }catch(error){
+    await withUser(ctx.userId,(db)=>db.query("select public.release_file_upload($1)",[reservation.id])).catch(()=>undefined);
+    throw error;
+  }
 }
 
 /**
@@ -61,24 +63,21 @@ export async function prepareUpload(ctx: SchoolCtx, i: { studentId: string | nul
 export async function confirmUpload(ctx: SchoolCtx, token: string): Promise<string> {
   need(ctx, "documents.manage");
   const intent = verifyIntent(token, secret());
-  if (!intent || intent.userId !== ctx.userId || intent.schoolId !== ctx.schoolId || !isKeyForSchool(intent.key, ctx.schoolId)) {
-    throw fail("This upload has expired. Please try again.");
-  }
-  const existing = await withUser(ctx.userId, (db) => one<{ id: string }>(db, "select id from public.uploaded_files where school_id = $1 and storage_path = $2", [ctx.schoolId, intent.key]));
-  if (existing) return existing.id; // confirming twice is harmless
-  const head = await storage.head(intent.key);
-  if (!head) throw fail("The upload did not finish. Please try again.");
-  if (head.size !== intent.size || (head.contentType && head.contentType !== intent.mime)) {
-    await storage.remove(intent.key).catch(() => undefined);
+  if(!intent?.reservationId||!isUuid(intent.reservationId)||intent.userId!==ctx.userId||intent.schoolId!==ctx.schoolId||!isKeyForSchool(intent.key,ctx.schoolId)) throw fail("This upload has expired. Please try again.");
+  const reservation=await withUser(ctx.userId,(db)=>one<{object_key:string;expected_size:number;expected_mime:string;expected_sha256:string;status:string;uploaded_file_id:string|null}>(db,
+    "select object_key,expected_size,expected_mime,expected_sha256,status,uploaded_file_id from public.upload_reservations where id=$1",[intent.reservationId]));
+  if(!reservation||reservation.object_key!==intent.key) throw fail("This upload has expired. Please try again.");
+  if(reservation.status==="completed"&&reservation.uploaded_file_id)return reservation.uploaded_file_id;
+  const head=await storage.head(intent.key);
+  if(!head)throw fail("The upload did not finish. Please try again.");
+  const checksumOk=head.checksumSha256===null||head.checksumSha256===sha256HexToBase64(reservation.expected_sha256);
+  if(head.size!==reservation.expected_size||(head.contentType&&head.contentType!==reservation.expected_mime)||!checksumOk){
+    await storage.remove(intent.key).catch(()=>undefined);
+    await withUser(ctx.userId,(db)=>db.query("select public.release_file_upload($1)",[intent.reservationId])).catch(()=>undefined);
     throw fail("The uploaded file did not match what was approved. Please try again.");
   }
-  return withUser(ctx.userId, async (db) => {
-    const r = await one<{ id: string }>(db,
-      `insert into public.uploaded_files (school_id, student_id, doc_type, file_name, mime_type, size_bytes, sha256, storage_path, uploaded_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,auth.uid()) returning id`,
-      [ctx.schoolId, intent.studentId, intent.docType, intent.name, intent.mime, intent.size, intent.sha256, intent.key]);
-    return r!.id;
-  });
+  const completed=await withUser(ctx.userId,(db)=>one<{id:string}>(db,"select public.complete_file_upload($1) as id",[intent.reservationId]));
+  if(!completed?.id)throw fail("Could not complete upload","55000");return completed.id;
 }
 
 /** Short-lived private link for one file. Membership and permission are checked here, never by guessing the key. */
@@ -86,7 +85,7 @@ export async function downloadUrl(ctx: SchoolCtx, id: string, inline: boolean): 
   need(ctx, "documents.view");
   if (!isUuid(id)) return null;
   const f = await withUser(ctx.userId, (db) => one<{ storage_path: string; file_name: string; mime_type: string }>(db,
-    "select storage_path, file_name, mime_type from public.uploaded_files where school_id = $1 and id = $2", [ctx.schoolId, id]));
+    "select storage_path, file_name, mime_type from public.uploaded_files where school_id = $1 and id = $2 and deletion_status = 'active'", [ctx.schoolId, id]));
   if (!f || !isKeyForSchool(f.storage_path, ctx.schoolId)) return null;
   return storage.presignDownload({ key: f.storage_path, fileName: f.file_name, mime: f.mime_type, inline });
 }
@@ -106,7 +105,7 @@ export async function filesOverview(ctx: SchoolCtx, f: { studentId?: string }) {
        from public.uploaded_files f
        left join public.students st on st.school_id = f.school_id and st.id = f.student_id
        left join public.profiles p on p.id = f.uploaded_by
-       where ${where.join(" and ")} order by f.created_at desc limit 100`, params);
+       where ${where.join(" and ")} and f.deletion_status = 'active' order by f.created_at desc limit 100`, params);
     return { list };
   });
 }
@@ -118,16 +117,20 @@ export async function filesForStudent(ctx: SchoolCtx, studentId: string): Promis
      from public.uploaded_files f
      left join public.students st on st.school_id = f.school_id and st.id = f.student_id
      left join public.profiles p on p.id = f.uploaded_by
-     where f.school_id = $1 and f.student_id = $2 order by f.created_at desc`, [ctx.schoolId, studentId]));
+     where f.school_id = $1 and f.student_id = $2 and f.deletion_status = 'active' order by f.created_at desc`, [ctx.schoolId, studentId]));
 }
 
-export async function deleteFile(ctx: SchoolCtx, id: string) {
-  need(ctx, "documents.manage");
-  const r = await withUser(ctx.userId, (db) => one<{ storage_path: string }>(db,
-    "delete from public.uploaded_files where school_id = $1 and id = $2 returning storage_path", [ctx.schoolId, id]));
-  if (r && isKeyForSchool(r.storage_path, ctx.schoolId)) {
-    // The record is gone either way; an object that could not be removed is only logged, never shown to the user.
-    await storage.remove(r.storage_path).catch((e) => console.error("[files] could not remove object", (e as { name?: string }).name ?? "error"));
+export async function deleteFile(ctx:SchoolCtx,id:string){
+  need(ctx,"documents.manage");if(!isUuid(id))return false;
+  const requested=await withUser(ctx.userId,(db)=>one<{storage_path:string|null}>(db,"select public.request_file_deletion($1,$2) as storage_path",[ctx.schoolId,id]));
+  if(!requested?.storage_path||!isKeyForSchool(requested.storage_path,ctx.schoolId))return false;
+  try{
+    await storage.remove(requested.storage_path);
+    await withUser(ctx.userId,(db)=>db.query("select public.finish_file_deletion($1,$2,true,null)",[ctx.schoolId,id]));
+    return true;
+  }catch(error){
+    const kind=(error as {name?:string}).name??"storage-error";
+    await withUser(ctx.userId,(db)=>db.query("select public.finish_file_deletion($1,$2,false,$3)",[ctx.schoolId,id,kind])).catch(()=>undefined);
+    console.error("[files] deletion queued for retry",kind);return false;
   }
-  return r !== null;
 }

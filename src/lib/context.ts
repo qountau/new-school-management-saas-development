@@ -159,7 +159,7 @@ export async function requirePlatformAdmin(): Promise<Ctx> {
   const assurance = await getAuthAssurance(ctx.userId);
   if (!assurance?.twoFactorEnabled) redirect("/security/two-factor");
   // Platform actions are high impact: require password + TOTP sign-in within 10 minutes.
-  if (!assurance.fresh) redirect("/auth/reauth");
+  if (!assurance.fresh) redirect("/reauth");
   return ctx;
 }
 

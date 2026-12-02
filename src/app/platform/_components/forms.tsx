@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
-import { Check, Copy, Loader2, MessageCircle } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { PlatformResult } from "@/lib/platform";
 
 type Act = (prev: PlatformResult, fd: FormData) => Promise<PlatformResult>;
@@ -17,30 +17,10 @@ function Submit({ label, tone }: { label: string; tone: "primary" | "danger" }) 
   );
 }
 
-/** Shows the outcome of an action; when it carries a one-time link, offers Copy and WhatsApp. */
-export function Outcome({ state, ownerLabel }: { state: PlatformResult; ownerLabel?: string }) {
-  const [copied, setCopied] = useState(false);
+/** Activation secrets are delivered only by Better Auth email and are never rendered to administrators. */
+export function Outcome({ state }: { state: PlatformResult; ownerLabel?: string }) {
   if (!state) return null;
-  return (
-    <div role={state.ok ? "status" : "alert"} className={`rounded-md border px-3 py-2.5 text-[13px] ${state.ok ? "border-success/30 bg-success-soft text-ink" : "border-danger/30 bg-danger-soft text-danger"}`}>
-      <p>{state.message}</p>
-      {state.link && (
-        <div className="mt-2 space-y-2">
-          <input readOnly value={state.link} onFocus={(e) => e.currentTarget.select()} className="input num text-[12px]" aria-label="One-time setup link" />
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={async () => { await navigator.clipboard.writeText(state.link!); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
-              {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}{copied ? "Copied" : "Copy link"}
-            </button>
-            <a className="btn btn-secondary btn-sm" target="_blank" rel="noreferrer"
-               href={`https://wa.me/?text=${encodeURIComponent(`Karibu ShuleDesk${ownerLabel ? ` (${ownerLabel})` : ""}. Set your password here (one-time link, valid 72 hours): ${state.link}`)}`}>
-              <MessageCircle className="size-3.5" aria-hidden />Send on WhatsApp
-            </a>
-          </div>
-          <p className="text-[12px] text-muted">Share it only with the school owner. It stops working after one use.</p>
-        </div>
-      )}
-    </div>
-  );
+  return <div role={state.ok ? "status" : "alert"} className={`rounded-md border px-3 py-2.5 text-[13px] ${state.ok ? "border-success/30 bg-success-soft text-ink" : "border-danger/30 bg-danger-soft text-danger"}`}><p>{state.message}</p></div>;
 }
 
 /** Button that opens a confirmation dialog containing a small form. */
@@ -107,7 +87,7 @@ function SchoolFields({ plans }: { plans: { key: string; name: string; price: st
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Owner full name"><input name="owner_name" required maxLength={120} className="input" autoComplete="off" /></Field>
           <Field label="Owner email" hint="They sign in with this. If it already has an account, that account is reused."><input name="owner_email" type="email" required className="input" autoComplete="off" /></Field>
-          <Field label="Owner phone (optional)" hint="Sends the one-time setup link by SMS if Beem is configured."><input name="owner_phone" type="tel" maxLength={30} className="input" inputMode="tel" autoComplete="off" /></Field>
+          <Field label="Owner phone (optional)" hint="Used for school contact records; activation secrets are sent only by email."><input name="owner_phone" type="tel" maxLength={30} className="input" inputMode="tel" autoComplete="off" /></Field>
         </div>
       </fieldset>
       <fieldset className="panel space-y-4 p-5">

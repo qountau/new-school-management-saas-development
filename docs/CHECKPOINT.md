@@ -1,5 +1,7 @@
 # Checkpoint — Phase 1 (foundation + core modules)
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 ## Completed (actually implemented)
 * **Platform foundation (batch 1–3):** schools, profiles, sessions, memberships, settings, campuses, audit log; roles/permissions with 28 permissions and 9 role templates;
   atomic onboarding transaction; anti-escalation rules; platform administrators in a separate table (CLI-created only).

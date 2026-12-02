@@ -19,7 +19,6 @@ const root = mkdtempSync(join(tmpdir(), "shuledesk-migrations-"));
 
 try {
   await admin.query(`create database ${db}`);
-  cpSync("db/bootstrap", join(root, "db/bootstrap"), { recursive: true });
   const out = join(root, "db/migrations");
   mkdirSync(out, { recursive: true });
   for (const file of readdirSync("db/migrations").sort()) {
@@ -29,9 +28,9 @@ try {
   }
 
   const baseCount = await runLocalMigrations(dbUrl.toString(), root, () => undefined);
-  if (baseCount !== 38) throw new Error(`Expected 38 pre-repair migrations, applied ${baseCount}`);
+  if (baseCount !== 39) throw new Error(`Expected 39 prerequisite/pre-repair migrations, applied ${baseCount}`);
   const upgraded = await runLocalMigrations(dbUrl.toString(), process.cwd(), () => undefined);
-  if (upgraded !== 9) throw new Error(`Expected 9 upgrade migrations, applied ${upgraded}`);
+  if (upgraded !== 13) throw new Error(`Expected 13 upgrade migrations, applied ${upgraded}`);
   const rerun = await runLocalMigrations(dbUrl.toString(), process.cwd(), () => undefined);
   if (rerun !== 0) throw new Error(`Idempotent re-run unexpectedly applied ${rerun} migration(s)`);
 
@@ -45,7 +44,7 @@ try {
   if (rows.length !== 1 || rows[0].proargnames.join(",") !== expected) {
     throw new Error("Upgrade did not converge on the canonical settlement-token contract");
   }
-  console.log("Migration upgrade verification passed: 38 base + 9 upgrade, canonical contract, idempotent re-run.");
+  console.log("Migration upgrade verification passed: 39 prerequisite/base + 13 upgrade, canonical contract, idempotent re-run.");
 } finally {
   await admin.query(`drop database if exists ${db} with (force)`).catch(() => undefined);
   await admin.end();
