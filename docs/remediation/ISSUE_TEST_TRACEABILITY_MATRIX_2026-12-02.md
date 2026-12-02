@@ -84,18 +84,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Existing coverage combines adapter/DB/static tests but lacks complete HTTP/browser journeys.
 - **Source files:** Auth routes/actions/services.
 - **Database changes:** Better Auth migrations.
-- **Implementation:** Adapter lifecycle baseline exists; expansion OPEN.
-- **Test file:** `tests/auth/better-auth-lifecycle.test.mjs`
-- **Test case:** Adapter lifecycle test.
-- **Assertion:** User/session/verification schema works.
+- **Implementation:** Real Better Auth HTTP handler suite exercises sign-up, verification enforcement, password reset, password sign-in, cookie session retrieval, TOTP setup/challenge, persistent replay denial, recovery-code challenge and single-use semantics against disposable PostgreSQL.
+- **Test file:** `tests/auth/better-auth-http.test.mjs`, `tests/auth/better-auth-lifecycle.test.mjs`
+- **Test case:** `HTTP auth lifecycle enforces verification, password recovery, sessions, TOTP replay denial and single-use recovery codes`; adapter lifecycle test.
+- **Assertion:** Unverified/old-password/token-reuse/TOTP-replay/recovery-reuse paths fail; valid lifecycle and MFA paths succeed.
 - **Command:** `npm run test:auth`
-- **Expected result:** Pass.
-- **Actual result:** 1/1 pass; required HTTP/browser cases remain NOT TESTED.
-- **Regression tests:** DB auth tests.
+- **Expected result:** Four auth integration tests pass.
+- **Actual result:** 4/4 passed against disposable PostgreSQL.
+- **Regression tests:** Exact schema and role-isolation auth tests.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Browser/SMTP BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository HTTP/DB); hosted browser and real SMTP acceptance BLOCKED
 
 ## AUTH-006
 - **Priority:** P1

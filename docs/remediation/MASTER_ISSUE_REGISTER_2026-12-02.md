@@ -8,8 +8,8 @@ Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A reposito
 | 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | PASS | Neon Console identity evidence BLOCKED |
 | 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | PASS | Neon role setup BLOCKED |
 | 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | PASS | SMTP acceptance BLOCKED |
-| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | IN PROGRESS | Browser/SMTP acceptance BLOCKED |
-| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | OPEN | Browser MFA acceptance BLOCKED |
+| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | PASS | Browser/SMTP acceptance BLOCKED |
+| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | IN PROGRESS | Browser MFA acceptance BLOCKED |
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | OPEN | Real R2 acceptance BLOCKED |
 | 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | OPEN | Real R2 acceptance BLOCKED |
 | 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | OPEN | Production health BLOCKED |
