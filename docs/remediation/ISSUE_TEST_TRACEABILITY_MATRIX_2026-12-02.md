@@ -160,18 +160,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Earlier endpoint checked only app DB and leaked raw errors.
 - **Source files:** health route, `auth-db-readiness.ts`.
 - **Database changes:** None.
-- **Implementation:** Sanitized mandatory/optional checks.
-- **Test file:** `tests/unit/auth-db-readiness.test.mjs`
-- **Test case:** `connection failures and public output never expose provider errors`
-- **Assertion:** Only stable category is public.
-- **Command:** `npm test`
-- **Expected result:** Secret/internal strings absent.
-- **Actual result:** Baseline pass; route-level simulation OPEN.
-- **Regression tests:** Production build.
+- **Implementation:** Sanitized mandatory/optional checks, both real pools, target fingerprint and direct least-privilege auth-role verification; no-store response and fail-closed HTTP status.
+- **Test file:** `tests/auth/health-route.test.mjs`, `tests/unit/auth-db-readiness.test.mjs`
+- **Test case:** `health route verifies both database pools and returns only sanitized readiness categories`; target mismatch and unexpected auth-role negative cases; `connection failures and public output never expose provider errors`.
+- **Assertion:** Healthy/degraded response contains stable categories only; target/role mismatch returns 503 without URLs, credentials or raw errors.
+- **Command:** `npm run test:auth && npm test`
+- **Expected result:** 7 auth and 167 unit tests pass.
+- **Actual result:** 7/7 auth and 167/167 unit tests passed.
+- **Regression tests:** Exact schema, HTTP auth lifecycle and readiness unit suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Production health BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/disposable DB); Production health acceptance BLOCKED
 
 ## SEC-001
 - **Priority:** P1

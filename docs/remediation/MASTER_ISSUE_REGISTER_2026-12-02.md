@@ -12,8 +12,8 @@ Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A reposito
 | 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | PASS | Browser authenticator acceptance BLOCKED |
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | PASS | Real R2 acceptance BLOCKED |
 | 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | PASS | Real R2 acceptance BLOCKED |
-| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | IN PROGRESS | Production health BLOCKED |
-| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | OPEN | Production policy state BLOCKED |
+| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | PASS | Production health BLOCKED |
+| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | IN PROGRESS | Production policy state BLOCKED |
 | 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | OPEN | Production migration/data BLOCKED |
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | OPEN | Provider sandbox/Production BLOCKED |
 | 13 | OPS-001 | P1 | Environment/provider readiness | OPEN | Vercel/provider access BLOCKED |
