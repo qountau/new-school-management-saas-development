@@ -5,7 +5,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | Sequence | ID | Priority | Finding | Repository status | External status |
 |---:|---|---|---|---|---|
 | 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/preflight and post-deploy health |
-| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | RESOLVED | Neon Console identity evidence BLOCKED |
+| 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon Console target and Vercel scope comparison |
 | 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | RESOLVED | Neon role setup BLOCKED |
 | 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | SMTP acceptance BLOCKED |
 | 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | Browser/SMTP acceptance BLOCKED |
@@ -16,7 +16,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | Production policy state BLOCKED |
 | 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | Production migration/data BLOCKED |
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | Provider sandbox/Production BLOCKED |
-| 13 | OPS-001 | P1 | Environment/provider readiness | OPEN | Vercel/provider access BLOCKED |
+| 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
 | 14 | OPS-002 | P1 | Scheduled worker reliability | OPEN | Observed schedules BLOCKED |
 | 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | OPEN | Browser environment BLOCKED |
 | 16 | QA-002 | P1 | Full existing-feature regression/acceptance | OPEN | Browser/providers BLOCKED |
@@ -25,6 +25,10 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 19 | OPS-005 | P2 | TLS and Node.js consistency | OPEN | Neon/Vercel verification BLOCKED |
 | 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | OPEN | — |
 | 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | OPEN | — |
+
+## Current-prompt ID crosswalk
+
+Permanent IDs are not repurposed. The current prompt's “AUTH-003 email verification and recovery delivery” maps to existing permanent issue `AUTH-004`; its `AUTH-002 / OPS-001` target/environment work maps to existing `AUTH-002` plus `OPS-001`. The current prompt's payment environment finding will receive a new permanent `PAY-001` row when that sequential issue starts.
 
 ## Newly confirmed defects
 

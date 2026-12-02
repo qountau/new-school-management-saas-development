@@ -22,22 +22,20 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## AUTH-002
 - **Priority:** P1
-- **Finding:** Database-name equality cannot prove the same Neon project/branch.
-- **Root cause:** PostgreSQL exposes database/role but not authoritative Neon project/branch identity through current readiness contract.
-- **Source files:** `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mjs`
-- **Database changes:** None yet.
-- **Implementation:** Non-secret SHA-256 target fingerprint over normalized endpoint/port/database; pooled/direct Neon host normalization; app/auth endpoint comparison; approved expected fingerprint; explicit `PARTIAL`/health warning when control-plane identity is not configured.
-- **Test file:** `tests/unit/database-target.test.mjs`, `tests/unit/auth-db-readiness.test.mjs`
-- **Test case:** `different Neon endpoints fail even when database names match`; `different database names fail on the same endpoint`; `approved target fingerprint verifies and a different project fingerprint fails`; `absence of an approved fingerprint is explicit rather than a misleading all-clear`
-- **Assertion:** Same-name different endpoints fail, wrong DB fails, approved hash verifies, missing expected identity cannot report full verification, and output contains no URL credentials.
-- **Command:** `npm test`; `DATABASE_URL_UNPOOLED=… npm run auth:target-fingerprint`; verified `npm run auth:preflight`.
-- **Expected result:** Six target tests pass and preflight reports PASSED only with matching expected fingerprint.
-- **Actual result:** 158/158 unit tests passed; fingerprint was 64 hex characters; verified preflight passed.
-- **Regression tests:** Auth readiness suite and health production build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Exact Neon project/branch BLOCKED.
-- **Status:** PASS (repository); authoritative Neon Console project/branch comparison remains BLOCKED
+- **Finding:** Database-name equality alone cannot prove Neon target identity, and app/auth URLs must not share a login.
+- **Reproduction/root cause:** PostgreSQL does not expose authoritative Neon project/branch metadata. Earlier readiness compared database names but did not independently enforce separate application/authentication session users.
+- **Impact:** Same-name databases on another endpoint or a shared over-privileged login can produce a misleading all-clear and expand credential blast radius.
+- **Implementation:** SHA-256 fingerprint over normalized endpoint/port/database; pooled/direct Neon host normalization; approved expected fingerprint; explicit partial status without it; direct non-admin auth-role checks; separate app/auth session-user denial in readiness and preflight. Runtime source never reads `DATABASE_URL_UNPOOLED`.
+- **Source files:** `src/lib/database-target.ts`, `src/lib/auth-db-readiness.ts`, `scripts/auth-db-preflight.mts`, `src/db/auth.ts`, `src/app/api/health/route.ts`
+- **Database changes:** None.
+- **Test files/cases:** `tests/unit/database-target.test.mjs`; `tests/unit/auth-db-readiness.test.mjs` — `wrong database, shared login, restricted privileges and wrong role fail closed`; `tests/unit/environment-contract.test.mjs` — unpooled URL excluded from runtime; `tests/auth/health-route.test.mjs` target/role negatives.
+- **Command:** `npm test`; verified isolated `npm run auth:preflight`; negative same-login preflight invocation; `npm run test:auth`; `npm run typecheck && npm run lint`.
+- **Expected assertions:** Different endpoint/database/hash or same login fails without connection detail; absent expected fingerprint is partial; approved fingerprint plus separate restricted login passes; no runtime owner URL dependency.
+- **Actual result:** At implementation commit `fb5126f`, 170/170 unit and 7/7 auth tests passed; typecheck/lint passed. Verified preflight passed. Same-login preflight exited nonzero with the stable category and emitted no URL, host or password.
+- **Security/independent review:** Fingerprint excludes credentials/query values and is not represented as Neon control-plane proof. The new check compares actual database session users, not URL text alone.
+- **External evidence:** Vercel environment inventory is unavailable. GitHub secret-name API returns 403; repository has no GitHub Environments. Authoritative Neon Console identity remains unavailable.
+- **Owner action:** Compare project, branch, endpoint and database in Neon Console; compare only variable names/scopes in Vercel project and inherited/team settings; confirm separate Preview/Production credentials; store the approved fingerprint and run sanitized preflight/health without sharing values.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository implementation RESOLVED; authoritative environment identity absent)
 
 ## AUTH-003
 - **Priority:** P1
@@ -231,22 +229,20 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## OPS-001
 - **Priority:** P1
-- **Finding:** Environment/provider readiness and legacy keys.
-- **Root cause:** Runtime/provider configuration spans Vercel/GitHub and cannot be proven from source.
-- **Source files:** `.env.example`, service modules, CI.
+- **Finding:** Runtime/provider environment names and deployment scopes must match the repository contract without legacy aliases creating false readiness.
+- **Reproduction/root cause:** Active source, `.env.example`, Vercel, inherited/team variables and GitHub Actions are separate inventories. This integration cannot inspect Vercel settings and GitHub rejects secret-name listing with 403.
+- **Impact:** Missing/misspelled values can disable authentication delivery, payments, storage or workers; stale values can mislead operators even when unused.
+- **Implementation:** Canonical active keys, documented bounded worker settings, static runtime contract tests, CI obsolete-key scan, runtime exclusion of migration URL, explicit provider readiness categories. Corrected stale storage-test `AUTH_SECRET` reference to `BETTER_AUTH_SECRET`.
+- **Source files:** `.env.example`, `tests/unit/environment-contract.test.mjs`, `tests/storage/files-storage.test.mjs`, `.github/workflows/ci.yml`, provider modules.
 - **Database changes:** None.
-- **Implementation:** Current key names and sanitized config health.
-- **Test file:** `tests/unit/auth-architecture.test.mjs`; CI obsolete-key scan.
-- **Test case:** `production configuration contains no insecure auth fallback or link preview`
-- **Assertion:** Current runtime contract has no Supabase/auth fallback.
-- **Command:** `npm test` plus CI credential gates.
-- **Expected result:** Pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Build.
-- **CI run:** `46894492673` PASS.
-- **Commit SHA:** `73b1575...`
-- **External verification:** Variable names/scopes BLOCKED.
-- **Status:** OPEN
+- **Test cases:** `active runtime code contains no obsolete or misspelled environment keys`; `unpooled owner URL is never read by deployed runtime source`; `database, auth, provider and worker runtime contracts are documented`; existing insecure-fallback and sanitized-health cases.
+- **Command:** `npm test && npm run typecheck && npm run lint && npm run test:auth`.
+- **Expected assertions:** No active `AUTH_PROVIDER`, `AUTH_SECRET`, `CON_SECRET`, `SCHOOL_WEBHOOK_SECRRET` or `AZAMPAY_ENV`; canonical required names documented; migration owner URL absent from deployed source; health remains sanitized.
+- **Actual result:** At implementation commit `fb5126f`, 170/170 unit and 7/7 auth tests passed; typecheck/lint passed.
+- **Security/independent review:** No secret values were retrieved, printed or committed. No provider mode was switched and no stale external variable was deleted without scope/usage confirmation.
+- **External evidence:** Vercel project/team variable names and scopes unavailable; GitHub Actions secret-name inventory denied with 403. No Production or provider call was made.
+- **Owner action:** Export or screenshot variable *names and scopes only* for Preview and Production plus inherited/team settings; confirm canonical names, remove legacy keys only after a staged redeploy, and keep credentials distinct by environment. Never send values.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository contract RESOLVED; deployment inventory absent)
 
 ## OPS-002
 - **Priority:** P1
