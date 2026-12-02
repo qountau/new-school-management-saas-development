@@ -4,7 +4,7 @@
 
 - **CI-001:** repository fix implemented. Genuine disposable HTTPS terminates before the production Next server; secure-cookie transport is browser-asserted. Exact-final hosted evidence pending.
 - **STAFF-E2E-001:** root cause identified as a hydration gap in a client-only `type=button` handler. Native server-action forms remove the lost-click window; DB evidence asserts one membership, correct role and audit. Exact-final hosted evidence pending.
-- **QA-002:** expanded to all exposed representative roles and platform administrator with 18 positive/negative route rows, but full browser mutations for every major module remain incomplete. OPEN.
+- **QA-002:** expanded to all exposed representative roles and platform administrator with 20 positive/negative route rows, including linked-child isolation, but full browser mutations for every major module remain incomplete. OPEN.
 - **DOC-004:** active reports refreshed.
 - **GOV-001:** owner evidence remains blocked; empty rulesets plus 403 classic-protection access is inconclusive.
 - Independent security review found no weakening of HTTPS, Secure cookies, Better Auth origin checks, RLS, `members.manage`, role assignment, tenant predicates, financial controls or applied migrations.

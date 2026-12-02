@@ -84,14 +84,17 @@ test("maintained role matrix enforces browser route boundaries",async({browser})
   [E2E_ROLE_USERS.receptionist,E2E_ROLE_PASSWORD,"/students/new",true],
   [E2E_ROLE_USERS.receptionist,E2E_ROLE_PASSWORD,"/finance",false],
   [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/my-children",true],
-  [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/students",false],
+  [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/students",true],
+  [E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,"/finance",false],
   [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/dashboard",true],
-  [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/students",false],
+  [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/students",true],
+  [E2E_ROLE_USERS.student,E2E_ROLE_PASSWORD,"/finance",false],
   [E2E_ROLE_USERS.platform_admin,E2E_ROLE_PASSWORD,"/security/two-factor",true],
  ] as const;
  for(const [email,password,path,allowed] of expectations){await test.step(`${email} ${allowed?"allows":"denies"} ${path}`,async()=>{
   const page=await browser.newPage();await login(page,email,password);await page.goto(path);
   if(allowed)await expect(page).toHaveURL(new RegExp(`${path.replaceAll("/","\\/")}(?:$|\\?)`));else await expect(page.getByRole("heading",{name:"Access denied"})).toBeVisible();
+  if(path==="/students"&&(email===E2E_PARENT_EMAIL||email===E2E_ROLE_USERS.student)){await expect(page.getByText("Claim Child",{exact:false}).first()).toBeVisible();await expect(page.getByText("Amina Acceptance",{exact:false})).toHaveCount(0);}
   await page.close();
  });}
 });
