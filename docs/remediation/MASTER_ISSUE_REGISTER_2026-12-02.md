@@ -6,16 +6,16 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 |---:|---|---|---|---|---|
 | 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/preflight and post-deploy health |
 | 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon Console target and Vercel scope comparison |
-| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | RESOLVED | Neon role setup BLOCKED |
+| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon role setup |
 | 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Preview/Production SMTP delivery and sender-domain evidence |
-| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | Browser/SMTP acceptance BLOCKED |
-| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | RESOLVED | Browser authenticator acceptance BLOCKED |
+| 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Browser/SMTP acceptance |
+| 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Browser authenticator acceptance |
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production private R2 dry-run evidence |
 | 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production R2 CORS/checksum/lifecycle evidence |
-| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | RESOLVED | Production health BLOCKED |
+| 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production health |
 | 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production role/policy fingerprint and negative acceptance |
-| 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | Production migration/data BLOCKED |
-| 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | Provider sandbox/Production BLOCKED |
+| 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production migration/data |
+| 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Provider sandbox/Production |
 | 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
 | 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
 | 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: exact-commit hosted Chromium run and Preview auth acceptance |
