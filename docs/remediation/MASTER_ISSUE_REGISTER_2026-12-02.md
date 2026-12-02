@@ -13,7 +13,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production private R2 dry-run evidence |
 | 8 | STO-002 | P1 | Full reservation/upload/deletion/cleanup lifecycle | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: non-Production R2 CORS/checksum/lifecycle evidence |
 | 9 | HEALTH-001 | P1 | Accurate sanitized dependency readiness | RESOLVED | Production health BLOCKED |
-| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | Production policy state BLOCKED |
+| 10 | SEC-001 | P1 | Tenant isolation/RLS/authorization audit | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Production role/policy fingerprint and negative acceptance |
 | 11 | FIN-001 | P1 | Payment evidence provenance/review integrity | RESOLVED | Production migration/data BLOCKED |
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | Provider sandbox/Production BLOCKED |
 | 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |

@@ -188,8 +188,11 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Entire DB and static DAL SQL suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
-- **External verification:** Production policy state BLOCKED.
-- **Status:** PASS (repository/disposable DB); Production roles/policies BLOCKED
+- **Refreshed validation:** At exact repository head `04eb76c`, focused tenant/RLS tests passed 48/48 and full DB passed 167/167 using `DB_APP_ROLE=authenticated`; `check:rls` passed; static audit covered 239 source files, 421 SQL operations, 25 dynamic paths and 12 role-switch paths with no owner-bypass dependency. No source gap was found, so no authorization or policy was weakened or changed.
+- **Independent/security review:** Verified application-role execution, write-policy coverage, cross-tenant CRUD denial, unaffiliated/suspended access denial, composite tenant keys, document path scoping, parent-child boundaries, platform-admin exclusion from student/finance data, role escalation denial and finance immutability. Existing security-definer functions remain explicit reviewed boundaries.
+- **External verification:** Production database identity, migration set, role memberships/grants, RLS enable/force state and real negative behavior remain inaccessible.
+- **Owner action:** On the approved Production target, record a sanitized target/migration fingerprint; verify the application connection is the non-owner runtime login; export non-secret role memberships/grants and RLS enable/force/policy inventory; run the approved read-only RLS check and controlled cross-tenant negative acceptance without exposing tenant data. Do not mutate Production without explicit approval.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB RESOLVED)
 
 ## FIN-001
 - **Priority:** P1
