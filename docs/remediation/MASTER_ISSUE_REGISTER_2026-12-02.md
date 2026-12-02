@@ -26,12 +26,12 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | RESOLVED | RESOLVED |
 | 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | RESOLVED | RESOLVED |
 | 22 | ONB-001 | P1 | School self-registration authorization policy and action defense | RESOLVED | RESOLVED |
-| 23 | JOIN-001 | P1 | Separate canonical staff onboarding from guardian claims | OPEN | OPEN |
-| 24 | STAFF-001 | P1 | Legacy staff-registration membership schema references | OPEN | OPEN |
-| 25 | AUTH-CLAIM-001 | P1 | Guardian claim redirect and safe error handling | OPEN | OPEN |
-| 26 | PERM-001 | P2 | Authoritative permission and role catalogue | OPEN | OPEN |
-| 27 | DEBUG-001 | P2 | Production debug context exposure | OPEN | OPEN |
-| 28 | DEBUG-002 | P2 | Staff-request application-layer authorization | OPEN | OPEN |
+| 23 | JOIN-001 | P1 | Separate canonical staff onboarding from guardian claims | RESOLVED | RESOLVED |
+| 24 | STAFF-001 | P1 | Legacy staff-registration membership schema references | RESOLVED | RESOLVED |
+| 25 | AUTH-CLAIM-001 | P1 | Guardian claim redirect and safe error handling | RESOLVED | RESOLVED |
+| 26 | PERM-001 | P2 | Authoritative permission and role catalogue | RESOLVED | RESOLVED |
+| 27 | DEBUG-001 | P2 | Production debug context exposure | RESOLVED | RESOLVED |
+| 28 | DEBUG-002 | P2 | Staff-request application-layer authorization | RESOLVED | RESOLVED |
 
 ## Current-prompt ID crosswalk
 

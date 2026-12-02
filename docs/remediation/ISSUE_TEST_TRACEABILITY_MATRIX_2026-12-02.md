@@ -461,14 +461,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** UI expects instant parent status text while staff SQL returns UUID and excludes parent; canonical guardian onboarding is a separate student-specific token flow.
 - **Source files:** `src/app/join/**`, `src/app/claim/**`, staff and guardian SQL/DAL.
 - **Database changes:** Forward repair expected with STAFF-001; historical migrations remain immutable.
-- **Implementation:** OPEN — staff-only pending/review flow; parent access only through guardian invitations.
+- **Implementation:** `/join` is staff-only with six canonical roles, always creates a pending UUID request, and directs guardians to the student-specific `/claim` flow. Settings copy no longer advertises parent use.
 - **Tests:** Staff request/review/access and guardian claim/expiry/revocation/replay/wrong-account/cross-school/UI state.
 - **Expected assertions:** Generic school code never grants parent/child access; staff roles and outcomes match canonical database state.
-- **Actual result:** Baseline source confirms parent/`administrator` UI options, UUID/status mismatch and separate guardian-token model.
-- **Regression/security review:** Pending.
+- **Actual result:** Unit contract tests 3/3; focused DB staff tests 6/6; guardian RLS tests 7/7; typecheck/lint and full regressions passed. Generic code cannot request parent/legacy roles.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required for repository contract.
 - **Owner action:** None for repository fix.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## STAFF-001
 - **Priority:** P1
@@ -476,14 +476,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Migration `20260101000016` was authored against a superseded schema and no later migration replaced its function bodies.
 - **Source files:** Staff migration/functions, join action, staff-request actions/page, context/permission schema.
 - **Database changes:** New forward-only function/index/grant/RLS repair required.
-- **Implementation:** OPEN.
+- **Implementation:** Forward migration `20261202000011_staff_onboarding_canonical.sql` replaces both functions with canonical memberships/roles, row locking, `members.manage`, anti-escalation, audit and safe grants.
 - **Tests:** Fresh install, previous-state upgrade, idempotent rerun and end-to-end request/approve/reject/role/access tests.
 - **Expected assertions:** Canonical membership and role ID are created once, anti-escalation and tenant authorization hold, context sees approved staff.
-- **Actual result:** Disposable migrated schema has no `school_members` relation; catalog inspection shows `review_staff_registration` still contains the legacy reference.
-- **Regression/security review:** Pending.
+- **Actual result:** Fresh PostgreSQL database applied all 55 migrations; no legacy relation/reference remained. Upgrade verification passed 39 base + 16 upgrade and idempotent rerun. Focused DB 6/6 and full DB 181/181 passed.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** Production migration application remains owner-controlled after repository verification.
 - **Owner action:** Apply approved migration only after backup/change approval.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## AUTH-CLAIM-001
 - **Priority:** P1
@@ -491,14 +491,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Framework redirect control flow and database exceptions are not separated.
 - **Source files:** `src/app/claim/actions.ts`, claim UI and guardian invitation SQL.
 - **Database changes:** None expected.
-- **Implementation:** OPEN.
+- **Implementation:** Claim action validates token shape, hashes it, catches only database work, maps errors safely, and redirects after the catch. Duplicate action was removed.
 - **Tests:** Success navigation plus expired/revoked/used/wrong-account/cross-school safe failures.
 - **Expected assertions:** Redirect occurs outside catch; no raw SQL/driver/framework message reaches users; token transaction semantics remain.
-- **Actual result:** Baseline source contains `redirect('/dashboard')` inside `try` and returns `e.message` from catch.
-- **Regression/security review:** Pending.
+- **Actual result:** Unit claim tests 3/3 and guardian DB tests 7/7 passed, including replay, expiry, supersession, wrong-account and cross-tenant behavior. A Playwright success journey was added; hosted execution remains part of final CI evidence.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## PERM-001
 - **Priority:** P2
@@ -506,14 +506,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Two manually maintained catalogues evolved independently.
 - **Source files:** `src/lib/permissions.ts`, role/permission migrations, context/nav/DAL/actions.
 - **Database changes:** To be determined after complete reference/catalog diff.
-- **Implementation:** OPEN.
+- **Implementation:** TypeScript catalogue and role templates now mirror the 30 canonical SQL permission keys and nine canonical role keys.
 - **Tests:** Catalogue/reference/navigation/action consistency CI gate.
 - **Expected assertions:** Every referenced permission/role exists and UI exposure agrees with effective authorization.
-- **Actual result:** Baseline confirms key drift including `owner`/`administrator` versus `school_owner`/`school_admin` and multiple permission-name differences.
-- **Regression/security review:** Pending.
+- **Actual result:** Unit catalogue tests 3/3 and live disposable-DB catalogue tests 2/2 passed; typecheck/lint passed.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## DEBUG-001
 - **Priority:** P2
@@ -521,14 +521,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Development diagnostics were shipped in the authenticated route tree without environment/admin restriction.
 - **Source files:** `src/app/(app)/debug/page.tsx` and route/navigation tests.
 - **Database changes:** None.
-- **Implementation:** OPEN.
+- **Implementation:** Removed the production `/debug` route.
 - **Tests:** Production absence and unauthorized denial.
 - **Expected assertions:** Ordinary members cannot access context/request diagnostics.
-- **Actual result:** Baseline page calls `requireSchool()` without permission and renders roles, permissions and request records.
-- **Regression/security review:** Pending.
+- **Actual result:** Unit route-absence assertion passed; typecheck/lint passed after clearing stale generated Next types.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## DEBUG-002
 - **Priority:** P2
@@ -536,11 +536,11 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Page relied on RLS/SQL while navigation and actions used inconsistent permission names.
 - **Source files:** `src/app/(app)/settings/staff-requests/**`, `src/lib/nav.ts`, staff SQL functions.
 - **Database changes:** Coordinated with STAFF-001/PERM-001 if permission key changes are required.
-- **Implementation:** OPEN.
+- **Implementation:** Staff-request page and review actions now require canonical `members.manage`; SQL independently enforces the same permission.
 - **Tests:** Permitted and denied page/action roles.
 - **Expected assertions:** Only canonical member managers can view/review requests; SQL remains independent enforcement.
-- **Actual result:** Baseline page explicitly calls `requireSchool()` with no permission argument.
-- **Regression/security review:** Pending.
+- **Actual result:** Unit authorization source assertion and DB unauthorized-review test passed; focused staff DB suite 6/6.
+- **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
-- **Status:** OPEN
+- **Status:** RESOLVED
