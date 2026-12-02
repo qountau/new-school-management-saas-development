@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
+import net from "node:net";
 import {after,before,test} from "node:test";
 import {createOTP} from "@better-auth/utils/otp";
 import {base32} from "@better-auth/utils/base32";
@@ -7,10 +8,11 @@ import pg from "pg";
 import {auth} from "../../src/lib/better-auth.ts";
 import {authPool} from "../../src/db/auth.ts";
 
+let smtp;
 const root=new pg.Client({connectionString:process.env.DATABASE_URL});
 const email=`http-${randomUUID()}@test.local`,oldPassword="Lifecycle-Test-Password-42!";let password=oldPassword,userId;
-before(()=>root.connect());
-after(async()=>{if(userId){await root.query('delete from better_auth."user" where id=$1',[userId]).catch(()=>{});await root.query('delete from auth.users where id=$1',[userId]).catch(()=>{});}await Promise.all([root.end(),authPool.end()]);});
+before(async()=>{smtp=net.createServer(socket=>{socket.setEncoding("utf8");socket.write("220 test\r\n");let buffer="",data=false;socket.on("data",chunk=>{buffer+=chunk;while(buffer.includes("\r\n")){const i=buffer.indexOf("\r\n"),line=buffer.slice(0,i);buffer=buffer.slice(i+2);if(data){if(line==="."){data=false;socket.write("250 queued\r\n");}continue;}const cmd=line.toUpperCase();if(cmd.startsWith("EHLO"))socket.write("250-test\r\n250 AUTH PLAIN\r\n");else if(cmd.startsWith("AUTH"))socket.write("235 authenticated\r\n");else if(cmd.startsWith("MAIL")||cmd.startsWith("RCPT"))socket.write("250 ok\r\n");else if(cmd==="DATA"){data=true;socket.write("354 go\r\n");}else if(cmd==="QUIT"){socket.write("221 bye\r\n");socket.end();}}});});await new Promise((resolve,reject)=>{smtp.once("error",reject);smtp.listen(0,"127.0.0.1",resolve);});Object.assign(process.env,{SMTP_HOST:"127.0.0.1",SMTP_PORT:String(smtp.address().port),SMTP_USER:"mailer",SMTP_PASSWORD:"test-password",MAIL_FROM:"ShuleDesk <noreply@example.invalid>"});await root.connect();});
+after(async()=>{if(userId){await root.query('delete from better_auth."user" where id=$1',[userId]).catch(()=>{});await root.query('delete from auth.users where id=$1',[userId]).catch(()=>{});}await Promise.all([root.end(),authPool.end(),new Promise(resolve=>smtp.close(resolve))]);});
 const call=(path,body,cookie)=>auth.handler(new Request(`https://example.invalid/api/auth${path}`,{method:body?"POST":"GET",headers:{origin:"https://example.invalid",...(body?{"content-type":"application/json"}:{}),...(cookie?{cookie}:{})},body:body?JSON.stringify(body):undefined}));
 const cookieOf=response=>{const values=response.headers.getSetCookie?.()??[];if(values.length)return values.map(value=>value.split(";",1)[0]).join("; ");return response.headers.get("set-cookie")?.match(/([^;,\s]*better-auth[^=]*=[^;,]+)/g)?.join("; ")??"";};
 
