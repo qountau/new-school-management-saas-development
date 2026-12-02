@@ -3,6 +3,8 @@ import { bearerMatches } from "@/lib/payments/bearer";
 import { dispatchSmsOutbox, smsDispatchConfigured } from "@/lib/sms/dispatch";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
  * SMS outbox dispatcher. Vercel Cron sends "Authorization: Bearer $CRON_SECRET"; anything else is refused.

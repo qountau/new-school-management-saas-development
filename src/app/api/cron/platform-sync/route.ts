@@ -7,6 +7,7 @@ import { createRunLimiter, DEFAULT_RUN_BUDGET,reconciliationErrorCategory } from
 import { pool } from "@/db";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const int = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : d);

@@ -3,6 +3,8 @@ import { bearerMatches } from "@/lib/payments/bearer";
 import { asPlatformAdmin } from "@/lib/cron/platform-admin";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
  * Daily late-fee run for every school with active late_fee_rules.

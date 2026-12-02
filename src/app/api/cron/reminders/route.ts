@@ -3,11 +3,13 @@ import { pool } from "@/db";
 import { bearerMatches } from "@/lib/payments/bearer";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
  * Daily reminder generation. Runs after the invoice cron.
  *
- * Schedule: 03:30 UTC (06:30 EAT) daily — 30 minutes after the invoice cron
+ * Schedule: 02:30 UTC (05:30 EAT) daily — 30 minutes after the invoice cron
  * to ensure invoices are generated before reminders fire.
  *
  * Vercel Cron sends "Authorization: Bearer $CRON_SECRET"; anything else is refused.

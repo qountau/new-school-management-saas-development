@@ -6,7 +6,7 @@ import { executeCleanup,type CleanupCounts,type CleanupDependencies } from "@/li
 import { parseGraceHours,MIN_CLEANUP_GRACE_HOURS,MAX_CLEANUP_GRACE_HOURS } from "@/lib/storage/cleanup-core";
 import { storage } from "@/lib/storage/r2";
 
-export const dynamic="force-dynamic";export const maxDuration=60;const JOB="r2-cleanup";
+export const dynamic="force-dynamic";export const runtime="nodejs";export const maxDuration=60;const JOB="r2-cleanup";
 async function maintenanceRows<T>(client:PoolClient,sql:string,params:unknown[]=[],readOnly=false):Promise<T[]>{await client.query(readOnly?"begin read only":"begin");try{await client.query("set local role maintenance_service");const r=await client.query<T&Record<string,unknown>>(sql,params);await client.query("commit");return r.rows as T[];}catch(e){await client.query("rollback").catch(()=>undefined);throw e;}}
 const value=async<T>(client:PoolClient,sql:string,params:unknown[]=[])=>(await maintenanceRows<{value:T}>(client,sql,params))[0]?.value??null;
 const readonlyValue=async<T>(client:PoolClient,sql:string,params:unknown[]=[])=>(await maintenanceRows<{value:T}>(client,sql,params,true))[0]?.value??null;
