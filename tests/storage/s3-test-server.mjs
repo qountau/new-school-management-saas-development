@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 export function createS3TestServer({ port, bucket }) {
   const objects = new Map();
   let server;
+  let deleteFailures = 0;
 
   const keyFrom = (url) => {
     const path = decodeURIComponent(new URL(url, `http://127.0.0.1:${port}`).pathname);
@@ -15,6 +16,8 @@ export function createS3TestServer({ port, bucket }) {
   };
 
   return {
+    failNextDelete(count=1){deleteFailures+=count;},
+    resetDeleteFailures(){deleteFailures=0;},
     async run() {
       server = createServer((req, res) => {
         const key = keyFrom(req.url ?? "/");
@@ -35,6 +38,7 @@ export function createS3TestServer({ port, bucket }) {
         }
         const object = objects.get(key);
         if (req.method === "DELETE") {
+          if(deleteFailures>0){deleteFailures--;res.writeHead(503).end();return;}
           objects.delete(key);
           res.writeHead(204).end();
           return;

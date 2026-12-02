@@ -141,18 +141,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Cross-system DB/object operations can partially fail.
 - **Source files:** `src/dal/files.ts`, `src/lib/storage/*`.
 - **Database changes:** `20261202000007`, `000008`, `000009`.
-- **Implementation:** Reservations, confirmation, retry states, cursor/leases.
-- **Test file:** `tests/storage/files-storage.test.mjs`
-- **Test case:** `approved upload is stored, verified and recorded`; cross-school and mismatch/deletion cases.
-- **Assertion:** Authorized exact object lifecycle; denial/mismatch safe.
-- **Command:** `npm run test:storage`
-- **Expected result:** 8/8 pass.
-- **Actual result:** Baseline 8/8 pass; reservation concurrency expansion OPEN.
-- **Regression tests:** Storage unit suite.
+- **Implementation:** Serialized quota reservations, idempotent concurrent confirmation, exact metadata checks, durable retry states, single-claim user deletion, worker cursor/leases and private signed access.
+- **Test file:** `tests/storage/files-storage.test.mjs`, `tests/unit/storage-cleanup-runner.test.mjs`
+- **Test case:** `approved upload is stored, verified and recorded` (two concurrent confirmations); `failed deletion is durably queued and a retry completes without duplicate effects`; cross-school, tampering, absent/wrong object and permission cases.
+- **Assertion:** One file row per reservation; failed deletion is durable and retryable; completed/repeated request causes no extra DELETE; authorization and exact object constraints hold.
+- **Command:** `npm run test:storage && npm run test:migrations && npm run test:db && npm test`
+- **Expected result:** 9 storage, 165 DB and 167 unit tests pass; fresh upgrade applies 39 base + 15 upgrade and rerun applies zero.
+- **Actual result:** 9/9 storage, 165/165 DB and 167/167 unit passed; migration upgrade 39 + 15 and idempotent rerun passed.
+- **Regression tests:** Cleanup, RLS and full DB suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** R2 CORS/checksum BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/local S3 fixture); real private R2 lifecycle/CORS/checksum acceptance BLOCKED
 
 ## HEALTH-001
 - **Priority:** P1
@@ -400,6 +400,25 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Commit SHA:** Pending.
 - **External verification:** None.
 - **Status:** OPEN
+
+## STO-003
+- **Priority:** P1
+- **Finding:** Repeated/concurrent user deletion requests could issue duplicate R2 DELETE operations after the row was already pending or deleted.
+- **Root cause:** `request_file_deletion` updated and returned the object path for every deletion state.
+- **Source files:** `db/migrations/20261202000010_storage_deletion_idempotency.sql`, `src/dal/files.ts`.
+- **Database changes:** Forward migration limits user claims to `active`/`failed`; row locking/recheck makes concurrent claims single-winner.
+- **Implementation:** Pending/deleted rows return no path, while durable failed rows remain retryable.
+- **Test file:** `tests/storage/files-storage.test.mjs`
+- **Test case:** `failed deletion is durably queued and a retry completes without duplicate effects`
+- **Assertion:** Initial transport exhaustion records `failed`; retry records `deleted`; repeated delete returns false and sends no additional request.
+- **Command:** `npm run test:storage && npm run test:migrations`
+- **Expected result:** 9 storage tests and migration fresh-upgrade/idempotency pass.
+- **Actual result:** 9/9 passed; 39 base + 15 upgrade and zero-migration rerun passed.
+- **Regression tests:** Full DB and unit suites.
+- **CI run:** Pending hosted run.
+- **Commit SHA:** Pending issue commit.
+- **External verification:** Real R2 transient-error acceptance BLOCKED.
+- **Status:** PASS (repository/emulator)
 
 ## AUTH-007
 - **Priority:** P1

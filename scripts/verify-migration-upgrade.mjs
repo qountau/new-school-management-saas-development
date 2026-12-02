@@ -29,8 +29,9 @@ try {
 
   const baseCount = await runLocalMigrations(dbUrl.toString(), root, () => undefined);
   if (baseCount !== 39) throw new Error(`Expected 39 prerequisite/pre-repair migrations, applied ${baseCount}`);
+  const expectedUpgrade=readdirSync("db/migrations").filter((file)=>file.endsWith(".sql")).length-baseCount;
   const upgraded = await runLocalMigrations(dbUrl.toString(), process.cwd(), () => undefined);
-  if (upgraded !== 14) throw new Error(`Expected 14 upgrade migrations, applied ${upgraded}`);
+  if (upgraded !== expectedUpgrade) throw new Error(`Expected ${expectedUpgrade} upgrade migrations, applied ${upgraded}`);
   const rerun = await runLocalMigrations(dbUrl.toString(), process.cwd(), () => undefined);
   if (rerun !== 0) throw new Error(`Idempotent re-run unexpectedly applied ${rerun} migration(s)`);
 
@@ -44,7 +45,7 @@ try {
   if (rows.length !== 1 || rows[0].proargnames.join(",") !== expected) {
     throw new Error("Upgrade did not converge on the canonical settlement-token contract");
   }
-  console.log("Migration upgrade verification passed: 39 prerequisite/base + 14 upgrade, canonical contract, idempotent re-run.");
+  console.log(`Migration upgrade verification passed: ${baseCount} prerequisite/base + ${expectedUpgrade} upgrade, canonical contract, idempotent re-run.`);
 } finally {
   await admin.query(`drop database if exists ${db} with (force)`).catch(() => undefined);
   await admin.end();
