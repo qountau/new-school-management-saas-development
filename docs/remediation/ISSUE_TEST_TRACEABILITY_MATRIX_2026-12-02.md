@@ -122,18 +122,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Earlier route shared mutation path with normal cleanup.
 - **Source files:** `src/lib/storage/cleanup-runner.ts`, cleanup route/core.
 - **Database changes:** `20261202000009` read-only peek function.
-- **Implementation:** Dependency-separated read-only branch.
-- **Test file:** `tests/unit/storage-cleanup-runner.test.mjs`
-- **Test case:** `dry-run performs no destructive or persistent write, even with retries and orphans`
-- **Assertion:** Lease/audit/claim/finalize/remove/cursor calls are zero.
-- **Command:** `npm test`
-- **Expected result:** Forbidden calls absent.
-- **Actual result:** Baseline pass; broader edge cases OPEN.
-- **Regression tests:** Storage emulator.
+- **Implementation:** Dependency-separated read-only branch plus PostgreSQL `BEGIN READ ONLY` around every dry-run DB dependency; stable maintenance-only peek routine.
+- **Test file:** `tests/unit/storage-cleanup-runner.test.mjs`, `tests/db/storage-cleanup.test.mjs`
+- **Test case:** `dry-run performs no destructive or persistent write, even with retries and orphans`; `route executes every dry-run database dependency in a read-only transaction`; `cleanup dry-run database inspection is stable, maintenance-only and read-only compatible`
+- **Assertion:** Lease/audit/claim/finalize/remove/cursor calls are zero; DB inspection cannot write and is unavailable to app/public roles.
+- **Command:** `npm test && npm run test:db && npm run typecheck`
+- **Expected result:** 167 unit and 165 DB tests pass; typecheck passes.
+- **Actual result:** 167/167 unit and 165/165 DB tests passed; typecheck passed.
+- **Regression tests:** Normal cleanup mutation/partial-failure/lease tests and entire DB suite.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Real R2 BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository/emulator); real private R2 acceptance BLOCKED
 
 ## STO-002
 - **Priority:** P1
