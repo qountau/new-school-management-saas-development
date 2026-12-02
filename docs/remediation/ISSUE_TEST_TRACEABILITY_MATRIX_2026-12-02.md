@@ -65,14 +65,14 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Better Auth signup queues automatic mail errors unless delivery is explicitly awaited.
 - **Source files:** `src/lib/auth.ts`, `src/lib/auth-errors.ts`, `src/lib/better-auth.ts`, auth/platform actions.
 - **Database changes:** None.
-- **Implementation:** Explicit verification send, anti-enumerating duplicate outcome, safe categories.
-- **Test file:** `tests/unit/auth-errors.test.mjs`, `tests/unit/auth-architecture.test.mjs`
-- **Test case:** `SMTP configuration and transport failures remain distinct`; `auth schema/database failures are not misreported as duplicate accounts`
-- **Assertion:** Internal categories differ while secrets/PII are absent.
-- **Command:** `npm test`
-- **Expected result:** Classification tests pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Build and auth adapter lifecycle.
+- **Implementation:** Testable registration orchestration explicitly awaits verification delivery; duplicate and successful submissions share the same public delivery path; database/config failures become unavailable; SMTP failures become delivery failures; Better Auth logging emits only safe level/category; owner activation uses explicit delivery outcome and no admin-visible credentials.
+- **Test file:** `tests/unit/auth-registration.test.mjs`, `tests/unit/auth-errors.test.mjs`, `tests/unit/auth-architecture.test.mjs`
+- **Test case:** `duplicate registration remains non-enumerating and follows the same verification delivery path`; `unexpected auth or database failure is unavailable, never duplicate`; `SMTP configuration and transport failures surface as delivery failures`; `owner activation delivery failure is explicit`; `owner provisioning never returns or renders activation credentials`
+- **Assertion:** Correct distinct internal/user outcomes, duplicate anti-enumeration, no link/credential exposure and no sensitive diagnostic logging.
+- **Command:** `npm test && npm run test:auth && npm run typecheck`
+- **Expected result:** 166 unit tests (after architecture case), 3 auth tests and typecheck pass.
+- **Actual result:** 166/166 unit, 3/3 auth and typecheck passed.
+- **Regression tests:** Exact auth adapter schema/lifecycle and production build.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Real SMTP delivery BLOCKED.
