@@ -15,6 +15,8 @@ test("every migrated Better Auth identity retains its business UUID", async () =
   assert.equal(r.missing, 0, `${r.missing} Better Auth identities lack their required business identity mapping`);
 });
 
+test("Better Auth login is non-admin, non-inheriting and has no role memberships",async()=>{const role=(await c.query(`select rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolinherit,rolreplication,rolbypassrls from pg_roles where rolname='better_auth_runtime'`)).rows[0];assert.deepEqual(role,{rolcanlogin:true,rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolinherit:false,rolreplication:false,rolbypassrls:false});assert.equal((await c.query(`select count(*)::int n from pg_auth_members m join pg_roles r on r.oid=m.member where r.rolname='better_auth_runtime'`)).rows[0].n,0);});
+
 test("credential, session, verification and MFA tables are isolated from application role", async () => {
   await c.query("begin");
   try {

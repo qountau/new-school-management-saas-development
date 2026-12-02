@@ -2,11 +2,11 @@ import type { Pool } from "pg";
 
 export const REQUIRED_AUTH_TABLES = ["user", "session", "account", "verification", "twoFactor", "rateLimit"] as const;
 export const REQUIRED_AUTH_COLUMNS=["user.id","user.email","session.id","session.token","account.id","account.userId","verification.id","verification.identifier","twoFactor.id","twoFactor.userId","rateLimit.id","rateLimit.key"] as const;
-export type AuthReadinessCode = "ok" | "connection_failed" | "wrong_database" | "missing_schema" | "missing_tables" | "schema_mismatch" | "insufficient_privileges" | "unexpected_role";
+export type AuthReadinessCode = "ok" | "connection_failed" | "wrong_database" | "missing_schema" | "missing_tables" | "schema_mismatch" | "insufficient_privileges" | "unexpected_role" | "indirect_role" | "excessive_privileges" | "role_membership";
 export type AuthReadiness = { ok: boolean; code: AuthReadinessCode; missingTables?: string[];missingColumns?:string[] };
 
 type Queryable = Pick<Pool, "query">;
-type Probe = { database_name:string; schema_ok:boolean; missing_tables:string[];missing_columns:string[]; privileges_ok:boolean; role_name:string };
+type Probe = { database_name:string; schema_ok:boolean; missing_tables:string[];missing_columns:string[]; privileges_ok:boolean; role_name:string;direct_login:boolean;role_safe:boolean;membership_count:number };
 
 /** Probe Better Auth without changing schema and without returning connection details. */
 export async function checkAuthDatabaseReadiness(appDb:Queryable,authDb:Queryable,expectedRole?:string):Promise<AuthReadiness>{
@@ -17,7 +17,9 @@ export async function checkAuthDatabaseReadiness(appDb:Queryable,authDb:Queryabl
       array(select x from unnest($1::text[]) x where to_regclass(format('better_auth.%I',x)) is null order by x) as missing_tables,
       array(select x from unnest($2::text[]) x where not exists(select 1 from information_schema.columns c where c.table_schema='better_auth' and c.table_name=split_part(x,'.',1) and c.column_name=split_part(x,'.',2)) order by x) as missing_columns,
       (select coalesce(bool_and(case when to_regclass(format('better_auth.%I',x)) is null then false else has_table_privilege(current_user,to_regclass(format('better_auth.%I',x)),'SELECT,INSERT,UPDATE,DELETE') end),false) from unnest($1::text[]) x) as privileges_ok,
-      current_user as role_name`,[REQUIRED_AUTH_TABLES,REQUIRED_AUTH_COLUMNS])).rows[0];
+      current_user as role_name,current_user=session_user as direct_login,
+      (select rolcanlogin and not rolsuper and not rolcreaterole and not rolcreatedb and not rolreplication and not rolbypassrls and not rolinherit from pg_roles where rolname=current_user) as role_safe,
+      (select count(*)::int from pg_auth_members m join pg_roles r on r.oid=m.member where r.rolname=current_user) as membership_count`,[REQUIRED_AUTH_TABLES,REQUIRED_AUTH_COLUMNS])).rows[0];
     if(!app||!auth)return{ok:false,code:"connection_failed"};
     if(app.database_name!==auth.database_name)return{ok:false,code:"wrong_database"};
     if(!auth.schema_ok)return{ok:false,code:"missing_schema"};
@@ -25,6 +27,9 @@ export async function checkAuthDatabaseReadiness(appDb:Queryable,authDb:Queryabl
     if(auth.missing_columns.length)return{ok:false,code:"schema_mismatch",missingColumns:auth.missing_columns};
     if(!auth.privileges_ok)return{ok:false,code:"insufficient_privileges"};
     if(expectedRole&&auth.role_name!==expectedRole)return{ok:false,code:"unexpected_role"};
+    if(!auth.direct_login)return{ok:false,code:"indirect_role"};
+    if(!auth.role_safe)return{ok:false,code:"excessive_privileges"};
+    if(auth.membership_count!==0)return{ok:false,code:"role_membership"};
     return{ok:true,code:"ok"};
   }catch{return{ok:false,code:"connection_failed"};}
 }

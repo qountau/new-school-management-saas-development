@@ -6,8 +6,8 @@ Permanent statuses: `OPEN`, `IN PROGRESS`, `PASS`, `BLOCKED`, `FAIL`. A reposito
 |---:|---|---|---|---|---|
 | 1 | AUTH-001 | P0 | Better Auth exact-version schema mismatch | PASS | Production preflight BLOCKED |
 | 2 | AUTH-002 | P1 | Reliable Neon app/auth target identity verification | PASS | Neon Console identity evidence BLOCKED |
-| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | IN PROGRESS | Neon role setup BLOCKED |
-| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | OPEN | SMTP acceptance BLOCKED |
+| 3 | AUTH-003 | P1 | Better Auth role isolation, grants and readiness | PASS | Neon role setup BLOCKED |
+| 4 | AUTH-004 | P1 | Registration, verification, recovery and activation errors | IN PROGRESS | SMTP acceptance BLOCKED |
 | 5 | AUTH-005 | P1 | Authentication lifecycle and MFA integration suite | OPEN | Browser/SMTP acceptance BLOCKED |
 | 6 | AUTH-006 | P1 | Persistent TOTP replay and step-up authorization | OPEN | Browser MFA acceptance BLOCKED |
 | 7 | STO-001 | P1 | R2 dry-run read-only guarantee | OPEN | Real R2 acceptance BLOCKED |

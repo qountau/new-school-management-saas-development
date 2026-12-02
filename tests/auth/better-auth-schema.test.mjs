@@ -32,7 +32,8 @@ test("migrated Better Auth schema matches the exact installed adapter models",as
 });
 
 test("auth runtime role cannot read unrelated business or financial tables",async()=>{
- for(const table of ["public.students","public.payments","public.platform_subscription_payments"]){
+ for(const table of ["auth.users","public.schema_migrations","public.students","public.payments","public.platform_subscription_payments"]){
   await assert.rejects(authPool.query(`select * from ${table} limit 1`),/permission denied|row-level security/i,table);
  }
+ for(const role of ["authenticated","maintenance_service","settlement_service"]){await assert.rejects(authPool.query(`set role ${role}`),/permission denied/i,role);}
 });

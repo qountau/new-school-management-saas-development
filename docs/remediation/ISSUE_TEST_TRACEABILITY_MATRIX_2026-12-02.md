@@ -46,18 +46,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Role isolation requires grants plus negative evidence.
 - **Source files:** `src/db/auth.ts`, `src/lib/better-auth.ts`
 - **Database changes:** `20261202000006`
-- **Implementation:** Dedicated pool/role and Better Auth RLS policies.
-- **Test file:** `tests/db/better-auth.test.mjs`
-- **Test case:** `credential, session, verification and MFA tables are isolated from application role`; `dedicated Better Auth role can create, read and revoke a session`
-- **Assertion:** App denied; auth role can perform required lifecycle.
-- **Command:** `npm run test:db`
-- **Expected result:** Isolation and required access pass.
-- **Actual result:** Baseline pass.
-- **Regression tests:** Auth adapter lifecycle/preflight.
+- **Implementation:** Dedicated direct login/pool, Better Auth-only table/RLS grants and two narrow function grants; preflight rejects indirect login, inheritance, memberships, superuser/create-role/create-DB/replication/bypass-RLS; role denied identity, migration, student and financial tables and cannot assume app/worker roles.
+- **Test file:** `tests/db/better-auth.test.mjs`, `tests/auth/better-auth-schema.test.mjs`, `tests/unit/auth-db-readiness.test.mjs`
+- **Test case:** `Better Auth login is non-admin, non-inheriting and has no role memberships`; `auth runtime role cannot read unrelated business or financial tables`; `indirect, privileged or inherited auth roles fail closed`
+- **Assertion:** Runtime role has only safe attributes, required auth CRUD, no unrelated reads and no role escalation.
+- **Command:** `npm test && npm run test:auth && npm run test:db && npm run auth:preflight`
+- **Expected result:** 159 unit, 3 auth and 164 DB tests pass; verified preflight passes.
+- **Actual result:** 159/159, 3/3 and 164/164 passed; verified preflight passed.
+- **Regression tests:** Exact adapter schema/lifecycle and RLS suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Neon login/grants BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository); Neon role creation/attributes remain BLOCKED pending owner verification
 
 ## AUTH-004
 - **Priority:** P1
