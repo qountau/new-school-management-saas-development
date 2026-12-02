@@ -7,6 +7,8 @@ const playwright=readFileSync("playwright.config.ts","utf8");
 const productionServer=readFileSync("scripts/e2e-production-server.mjs","utf8");
 
 const mandatory=["quality","database","browser","security","build"];
+const checkoutSha="3d3c42e5aac5ba805825da76410c181273ba90b1";
+const setupNodeSha="8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
 
 test("mandatory CI gates execute independently and feed a fail-closed aggregate",()=>{
  for(const job of mandatory){
@@ -17,6 +19,13 @@ test("mandatory CI gates execute independently and feed a fail-closed aggregate"
  assert.match(workflow,/^  required-checks:\n[\s\S]*?^    if: always\(\)/m);
  assert.match(workflow,/needs: \[quality, database, browser, security, build\]/);
  assert.match(workflow,/if \[ "\$result" != "success" \]/);
+});
+
+test("maintained GitHub actions are immutable Node 24 runtime revisions",()=>{
+ const actionRefs=[...workflow.matchAll(/uses:\s+(actions\/(?:checkout|setup-node))@([^\s]+)/g)];
+ assert.equal(actionRefs.length,10);
+ for(const [,action,sha] of actionRefs){assert.match(sha,/^[0-9a-f]{40}$/);assert.equal(sha,action==="actions/checkout"?checkoutSha:setupNodeSha);}
+ assert.doesNotMatch(workflow,/actions\/(?:checkout|setup-node)@(?:v|main|master)/);
 });
 
 test("production browser acceptance uses genuine disposable HTTPS in front of next start",()=>{
