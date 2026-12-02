@@ -20,7 +20,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
 | 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | OPEN | Browser environment BLOCKED |
 | 16 | QA-002 | P1 | Full existing-feature regression/acceptance | OPEN | Browser/providers BLOCKED |
-| 17 | OPS-003 | P2 | Vercel access/runtime/deployment configuration | OPEN | Vercel access BLOCKED |
+| 17 | OPS-003 | P1 | Vercel access/runtime/deployment configuration | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: project scopes, alias, protection, logs and exact-commit runtime acceptance |
 | 18 | OPS-004 | P2 | Branch protection and required CI governance | OPEN | GitHub permission BLOCKED |
 | 19 | OPS-005 | P2 | TLS and Node.js consistency | OPEN | Neon/Vercel verification BLOCKED |
 | 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | OPEN | — |

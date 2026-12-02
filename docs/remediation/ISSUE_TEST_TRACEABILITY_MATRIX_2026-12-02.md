@@ -322,23 +322,20 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Status:** OPEN
 
 ## OPS-003
-- **Priority:** P2
-- **Finding:** Vercel access/runtime/deployment configuration.
-- **Root cause:** External project settings and latest deployment failure unavailable locally.
-- **Source files:** `package.json`, `vercel.json`, operations docs.
+- **Priority:** P1
+- **Finding:** Vercel access/runtime/deployment configuration cannot be accepted from a commit status or local build; several daily cron routes did not declare bounded Vercel duration.
+- **Reproduction/root cause:** Source inspection found five of seven `vercel.json` cron routes lacked `maxDuration`; schedule comments for invoices/reminders were stale. The available integration exposes only a successful deployment status for old master `6520340`, not project settings, variable names/scopes, alias, protection, logs or health.
+- **Impact:** Jobs could inherit unsuitable runtime limits; operators could trust incorrect schedule documentation; a successful build/deployment could mask broken identity/auth/provider/runtime configuration.
+- **Implementation:** All seven cron routes explicitly use Node, force dynamic execution and a 60-second maximum; stale UTC/EAT comments corrected; static regression maps every configured cron to a present authenticated bounded route and locks CI/package Node major; owner acceptance runbook added.
+- **Source files:** `vercel.json`, `package.json`, `.github/workflows/ci.yml`, `src/app/api/cron/*/route.ts`, `docs/operations/vercel-runtime.md`.
 - **Database changes:** None.
-- **Implementation:** Node 22 repository target and owner guidance.
-- **Test file:** Production build.
-- **Test case:** Next build.
-- **Assertion:** Repository builds under Node 22.
-- **Command:** `npm run build`
-- **Expected result:** Pass.
-- **Actual result:** Local/CI pass; Vercel FAIL.
-- **Regression tests:** CI.
-- **CI run:** GitHub PASS; Vercel deployment failed.
-- **Commit SHA:** `73b1575...`
-- **External verification:** BLOCKED by Vercel credentials/approval.
-- **Status:** BLOCKED
+- **Tests:** `tests/unit/vercel-runtime-config.test.mjs`, `tests/unit/reconciliation-workflow.test.mjs`, full unit/typecheck/lint and production build.
+- **Expected assertions:** Seven unique valid schedules; each route is Node/force-dynamic/60 seconds and bearer protected; Node major matches CI; build succeeds with safe configuration contract.
+- **Actual result:** At implementation commit `6db647e`, focused configuration tests passed 4/4, full unit passed 185/185, typecheck/lint passed and `next build` passed. Two initial build-fixture attempts correctly failed closed for mismatched auth role and missing `DB_APP_ROLE`; corrected non-secret fixture passed.
+- **Security/independent review:** No Vercel setting, environment, deployment, alias or provider job was mutated. Runtime owner URL remains excluded; bearer handling unchanged; duration increase is bounded at 60 seconds and does not add retries.
+- **External evidence:** Old-master deployment `7ntavowdD3CEWuCpZBq8CR97nB4m` completed. Current exact commit has no hosted deployment/CI evidence. Runtime settings, variable scopes, Production alias/protection, health and logs are unavailable.
+- **Owner action:** Execute `docs/operations/vercel-runtime.md` in approved Preview and Production: prove project/settings and variable-name scopes without values, exact commit/deployment/alias, intended access protection, sanitized health/logs, browser behavior, bounded cron negatives/idempotency and rollback/governance.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository runtime contract RESOLVED)
 
 ## OPS-004
 - **Priority:** P2
