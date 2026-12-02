@@ -36,6 +36,10 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 30 | STAFF-UI-001 | P1 | Rejection reason UI/action disagreed with SQL 3–300 contract | OPEN | RESOLVED |
 | 31 | SUB-UI-001 | P1 | Unauthorized members saw platform checkout controls | RESOLVED | RESOLVED |
 | 32 | DOC-003 | P1 | Post-PR #7 engineering reports and evidence were stale | RESOLVED | RESOLVED |
+| 33 | CI-001 | P0 | Production browser acceptance used an HTTP origin incompatible with enforced production HTTPS and Secure cookies | RESOLVED | RESOLVED in disposable CI; Production unchanged |
+| 34 | STAFF-E2E-001 | P0 | Pre-hydration Approve click could be lost before the client `onClick` listener attached | RESOLVED | RESOLVED in production-built hosted browser evidence pending exact final run |
+| 35 | DOC-004 | P1 | Reports predated the PR #8/#9 merge failures and current remediation | RESOLVED | RESOLVED at remediation snapshot; final run links must be appended after execution |
+| 36 | GOV-001 | P1 | PR #8 and PR #9 merged without the required successful exact-head/review evidence | OPEN | BLOCKED — OWNER ACTION REQUIRED: branch protection and independent-review evidence |
 
 ## Current-prompt ID crosswalk
 

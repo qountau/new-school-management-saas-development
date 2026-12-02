@@ -311,12 +311,12 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Priority:** P1
 - **Finding:** The merged suite had three Chromium smoke journeys, not the requested comprehensive role-aware workflow matrix.
 - **Root cause:** Broad product behavior is strong at DB/service level, while browser coverage historically concentrated on anonymous denial, owner student persistence and guardian claim navigation.
-- **Implementation:** Post-PR work adds deterministic owner, school-admin, headmaster, teacher, accountant, receptionist, joiner, rejected applicant and guardian identities; staff request/deduplication/approval/rejection, menu/direct-route denial, subscription checkout visibility, direct API authorization/ID/cross-tenant negatives and role navigation scenarios. Traces/screenshots remain retained on failure.
+- **Implementation:** Deterministic fixtures now include owner, school administrator, headmaster, academic officer, teacher, accountant, receptionist, guardian, linked student, platform administrator, joiner and rejected applicant. Browser cases cover staff request/deduplication/review, route denial, subscription checkout visibility, API authorization/ID/cross-tenant negatives, durable student/guardian persistence, and a maintained positive/negative direct-route matrix. Traces, screenshots, error context and JSON remain retained on failure.
 - **Source files:** `tests/e2e/auth-feature.spec.ts`, `tests/e2e/role-authorization.spec.ts`, `tests/e2e/fixture.ts`, `tests/e2e/global-setup.mts`, `playwright.config.ts`, `.github/workflows/ci.yml`.
 - **Database changes:** None; deterministic data is disposable test setup only.
-- **Tests:** Eight discovered Chromium journeys after expansion; full DB/auth/storage suites remain adjacent authorization and persistence evidence.
-- **Expected assertions:** Role-specific UI agrees with route/action/SQL authorization; staff state persists; unauthorized and cross-tenant checkout requests fail before provider calls.
-- **Actual result:** Local discovery found 8 journeys. Local execution reached fixture completion but Chromium was unavailable in the sandbox; hosted execution is required. The requested browser matrix still lacks end-to-end UI actions for every academic, finance, document, communication and platform-admin workflow, so completion is not claimed.
+- **Tests:** Eight Chromium journeys plus 20 role/route matrix rows; parent/student `/students` cases assert only the linked child and exclude the unrelated student; full DB/auth/storage suites remain adjacent defense-in-depth evidence.
+- **Expected assertions:** Role-specific UI agrees with route/action/SQL authorization; staff and guardian state persists; unauthorized and cross-tenant checkout requests fail before provider calls; each exposed representative role has a positive and negative browser boundary.
+- **Actual result:** Local unit discovery and static configuration checks pass; Chromium cannot be downloaded because `cdn.playwright.dev` is inaccessible from the sandbox. Hosted execution on the exact final candidate is required. Complete browser mutations for every academic, finance, attendance, exam, R2, communication, support and platform workflow are still absent, so QA-002 remains OPEN.
 - **Security/independent review:** Fixtures use disposable identities and normal browser login; request paths do not inject sessions or weaken RLS. No live provider/customer data is used.
 - **External verification:** Real SMTP/R2/AzamPay/Beem and Production acceptance remain absent.
 - **Owner action:** Execute provider-backed Preview acceptance with representative roles after repository browser coverage is completed.
@@ -620,3 +620,42 @@ Each issue section contains every mandatory field. `External verification` is in
 - **External verification:** Owner blockers cannot be closed by documentation.
 - **Owner action:** Review release gates and attach real environment evidence.
 - **Status:** RESOLVED
+
+## CI-001
+- **Priority:** P0
+- **Reproduction/root cause:** Master run `46969416530` inherited `APP_URL=http://127.0.0.1:3100` while `next start` sets production mode. `src/lib/better-auth.ts` correctly rejects non-HTTPS production origins and marks cookies Secure. Merely changing the string would not make Chromium transport secure.
+- **Impact:** Production-browser acceptance could not exercise authentication and the fail-closed aggregate correctly blocked release.
+- **Implemented fix:** `scripts/e2e-production-server.mjs` creates a one-day ephemeral localhost certificate, starts production-built Next on internal HTTP port 3101, and exposes only an HTTPS reverse proxy on 3100 with preserved Host plus `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto: https`. Playwright and `APP_URL` share `https://127.0.0.1:3100`; certificate errors are ignored only by the disposable Playwright client. Production HTTPS checks are unchanged.
+- **Test files/cases:** `tests/unit/ci-workflow.test.mjs` validates origin/proxy/build/start and fail-closed job topology; `tests/e2e/auth-feature.spec.ts` asserts HTTPS and Secure session cookies.
+- **Actual result at commit:** Local HTTPS smoke returned HTTP 200, HSTS and the login page over the ephemeral TLS endpoint at code candidate `c53146f172293461a1e229b78d8945d2cd70b6cf`. Hosted production-browser and every independent gate passed twice consecutively on implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf`: runs `46980727006` and `46981229680`.
+- **Regression/security review:** Certificate/key live only in an OS temporary directory and are removed on shutdown; Next remains loopback-only; no production certificate, environment or cookie policy changed; no `rejectUnauthorized:false` was added to runtime code.
+- **Status:** RESOLVED
+
+## STAFF-E2E-001
+- **Priority:** P0
+- **Reproduction/root cause:** PR #8 runs `46961647764` and `46963378225` showed an Approve button click with no matching server-action POST and a request that remained pending. The control was server-rendered as `type=button` and depended entirely on a hydrated React `onClick`; a click before hydration had no browser default submission behavior.
+- **Impact:** A valid reviewer could see a permanently pending request even though SQL authorization and persistence logic were correct.
+- **Implemented fix:** Approval and rejection now use FormData-backed Next server actions through native forms and `useActionState`; rejection disclosure uses native `details`. The action still calls `requireSchool("members.manage")`, enters `withUser` restricted context and invokes the unchanged canonical SQL function. Safe mapped errors use `role=alert`; successful actions revalidate relevant paths.
+- **Test files/cases:** `tests/unit/staff-onboarding.test.mjs` enforces native server-action forms and safe boundaries; `tests/db/staff-onboarding.test.mjs` proves unauthorized denial, anti-escalation, final review, exactly one membership and audit row; `tests/e2e/role-authorization.spec.ts` observes a real POST and asserts persisted request, membership, role, rejection reason and audit state after reload/sign-in.
+- **Actual result at commit:** Unit 208/208 and disposable PostgreSQL DB 182/182 passed locally; the focused DB suite includes 7 staff cases. Hosted production-browser acceptance passed twice on implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` in runs `46980727006` and `46981229680`; each run passed all 8 journeys and the fail-closed aggregate.
+- **Regression/security review:** `members.manage`, `can_assign_role`, tenant predicates, row lock, anti-escalation, canonical membership and audit function are unchanged. Applied migration `20261202000011` was not edited. Raw database errors remain hidden.
+- **Status:** RESOLVED
+
+## DOC-004
+- **Priority:** P1
+- **Finding:** Active reports described PR #7-era evidence and omitted the externally merged failed PR #8/#9 history, current master `2c738e5`, isolated CI and HTTPS remediation.
+- **Implementation:** Refreshed all eight active remediation documents with current baseline, root causes, evidence boundaries, owner gates, permanent IDs and NOT READY classification.
+- **Test files/cases:** `tests/unit/traceability.test.mjs` enforces register/matrix ID equality and mandatory evidence fields.
+- **Actual result:** Traceability is included in the 208/208 local unit pass. Final exact-head run URLs must be inserted only after those runs complete.
+- **Regression/security review:** Historical snapshots are superseded, not deleted; provider/Production claims remain explicitly blocked rather than inferred.
+- **Status:** RESOLVED
+
+## GOV-001
+- **Priority:** P1
+- **Finding:** PR #8 and PR #9 were merged externally despite explicit NOT READY evidence; PR #8 had no submitted review and failed exact-head CI. Rulesets API returned an empty list while classic protection was unreadable with 403, which does not prove protection absence.
+- **Plan/implementation:** Repository CI now has independent mandatory jobs and a fail-closed aggregate. This remediation will open a new focused PR and will not merge it. Governance settings are not modified by this work.
+- **Test files/cases:** `tests/unit/ci-workflow.test.mjs` verifies all mandatory jobs run independently and every non-success result blocks `Required checks`.
+- **Actual result:** Workflow topology test passed locally. Authoritative branch protection, required-review and bypass evidence remains unavailable.
+- **Security/independent review:** Repository controls reduce skip-on-failure risk, but workflow YAML cannot establish GitHub enforcement. An independent human review has not yet been submitted.
+- **Owner action:** Require `Required checks`, at least one independent approval, stale-approval dismissal, force-push/deletion denial and documented emergency bypass; provide non-secret settings evidence. Do not merge this remediation until two consecutive exact-head runs pass.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED

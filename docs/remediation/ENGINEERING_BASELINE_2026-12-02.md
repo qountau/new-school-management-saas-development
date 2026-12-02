@@ -1,5 +1,15 @@
 # ShuleDesk refreshed engineering baseline — 2026-12-02
 
+Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` passed every independent gate, production HTTPS browser acceptance and `Required checks` twice consecutively in runs [46980727006](https://github.com/qountau/new-school-management-saas-development/actions/runs/46980727006) and [46981229680](https://github.com/qountau/new-school-management-saas-development/actions/runs/46981229680). This closes CI-001 and STAFF-E2E-001 repository execution evidence but does not close QA-002, GOV-001 or owner-controlled provider gates.
+
+## Current-master remediation snapshot
+
+- Starting master: `2c738e5945bf0e5c49a1d1623f760eb1969dd67b` (externally merged PR #9). Current code candidate: `c53146f172293461a1e229b78d8945d2cd70b6cf`; documentation is being refreshed afterward and exact final CI evidence is still pending.
+- PR #8 (`e850cdb`) and PR #9 (`2c738e5`) were merged despite failed/insufficient exact-head evidence; neither merge is treated as release approval.
+- Schema remains 55 immutable forward migrations; no migration was added or edited. Disposable PostgreSQL fresh migration applied 55/55.
+- Root findings: CI-001 was a production HTTP/secure-cookie origin mismatch; STAFF-E2E-001 was a pre-hydration client-only click with no default form submission; QA-002 remains incomplete; GOV-001 remains owner-controlled.
+- Current classification: **NOT READY**.
+
 ## Exact source baseline
 
 - Default branch refresh: `master` at `a19b2b769dafcedbd873537b155366e372a0fef2`.

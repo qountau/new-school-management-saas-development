@@ -1,5 +1,24 @@
 # Owner release checklist — 2026-12-02
 
+Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` passed every independent gate, production HTTPS browser acceptance and `Required checks` twice consecutively in runs [46980727006](https://github.com/qountau/new-school-management-saas-development/actions/runs/46980727006) and [46981229680](https://github.com/qountau/new-school-management-saas-development/actions/runs/46981229680). This closes CI-001 and STAFF-E2E-001 repository execution evidence but does not close QA-002, GOV-001 or owner-controlled provider gates.
+
+## Current remediation gates
+
+- [x] Preserve 55 applied migrations and all prior security/financial controls.
+- [x] Use genuine HTTPS browser transport with matching Better Auth origin and Secure cookies.
+- [x] Keep production HTTPS validation unchanged.
+- [x] Replace hydration-dependent staff review clicks with native server-action forms.
+- [x] Assert persisted staff request, membership, role, reason and audit state.
+- [x] Retain independent CI gates and fail-closed aggregate; add workflow regression tests.
+- [ ] Complete every QA-002 module workflow in Chromium.
+- [ ] Obtain two consecutive successful hosted runs on one exact final commit.
+- [ ] Obtain independent review.
+- [ ] Owner: prove branch protection/required review/required check settings.
+- [ ] Owner: execute approved Neon, Vercel, SMTP, R2, AzamPay, Beem and scheduled-worker acceptance.
+- [ ] Do not merge or deploy without explicit approval.
+
+Classification: **NOT READY**.
+
 Current classification: **NOT READY**. Repository QA-002 completion and every unchecked owner item are release gates, not optional follow-up.
 
 ## Repository and change approval

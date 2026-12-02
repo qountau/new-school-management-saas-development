@@ -1,5 +1,13 @@
 # Post-PR #7 release-readiness report — 2026-12-02
 
+Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b78d8945d2cd70b6cf` passed every independent gate, production HTTPS browser acceptance and `Required checks` twice consecutively in runs [46980727006](https://github.com/qountau/new-school-management-saas-development/actions/runs/46980727006) and [46981229680](https://github.com/qountau/new-school-management-saas-development/actions/runs/46981229680). This closes CI-001 and STAFF-E2E-001 repository execution evidence but does not close QA-002, GOV-001 or owner-controlled provider gates.
+
+## Current-master decision addendum
+
+**NOT READY**
+
+The repository now contains genuine local HTTPS production-browser infrastructure, hydration-safe staff review forms, persistent staff review assertions, independent CI gates and an expanded role matrix. This is not release completion: exact-final hosted acceptance has not passed twice consecutively, QA-002 does not yet exercise every requested module mutation in Chromium, independent review is absent, governance is unverified, and provider/Production owner gates remain outstanding. Starting master was `2c738e5945bf0e5c49a1d1623f760eb1969dd67b`; current code candidate is `c53146f172293461a1e229b78d8945d2cd70b6cf`.
+
 ## Decision
 
 **NOT READY**

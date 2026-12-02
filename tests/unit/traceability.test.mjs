@@ -3,7 +3,7 @@ import {existsSync,readFileSync} from "node:fs";
 import {test} from "node:test";
 const registerPath="docs/remediation/MASTER_ISSUE_REGISTER_2026-12-02.md",matrixPath="docs/remediation/ISSUE_TEST_TRACEABILITY_MATRIX_2026-12-02.md";
 const register=readFileSync(registerPath,"utf8"),matrix=readFileSync(matrixPath,"utf8");
-const idPattern="[A-Z]+(?:-[A-Z]+)*-\\d{3}";
+const idPattern="[A-Z]+(?:-[A-Z0-9]+)*-\\d{3}";
 const ids=[...register.matchAll(new RegExp(`^\\|(?:\\s*\\d+\\s*\\|)?\\s*(${idPattern})\\s*\\|`,"gm"))].map(m=>m[1]);
 const sections=matrix.split(/^## /m).slice(1).map(chunk=>{const newline=chunk.indexOf("\n");return{id:chunk.slice(0,newline).trim(),body:chunk.slice(newline+1)}});
 

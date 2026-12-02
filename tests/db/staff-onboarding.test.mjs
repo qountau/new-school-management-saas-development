@@ -25,6 +25,9 @@ describe("JOIN-001/STAFF-001 canonical staff onboarding",()=>{
   await as(U.owner,"select public.review_staff_registration($1,true,null)",[requestId]);
   const membership=(await c.query(`select m.status,r.key from public.school_memberships m join public.membership_roles mr on mr.membership_id=m.id and mr.school_id=m.school_id join public.roles r on r.id=mr.role_id and r.school_id=mr.school_id where m.school_id=$1 and m.user_id=$2`,[school,U.requester])).rows;
   assert.deepEqual(membership,[{status:"active",key:"teacher"}]);
+  assert.equal((await c.query("select count(*)::int n from public.audit_logs where school_id=$1 and action='staff_registration.approved' and entity_id=$2",[school,requestId])).rows[0].n,1);
+  await denied(as(U.owner,"select public.review_staff_registration($1,true,null)",[requestId]),/already reviewed/);
+  assert.equal((await c.query("select count(*)::int n from public.school_memberships where school_id=$1 and user_id=$2",[school,U.requester])).rows[0].n,1);
   assert.equal((await as(U.requester,"select * from public.my_schools() where school_id=$1",[school])).rowCount,1);
   await denied(request(U.requester,"teacher"),/Already a member/);
  });
