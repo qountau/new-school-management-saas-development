@@ -1,7 +1,9 @@
 {
   "name": "nextjs-postgresql-template",
   "private": true,
-  "engines": { "node": "22.x" },
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -21,6 +23,7 @@
     "ci": "npm run typecheck && npm run lint && npm test && npm run migrate && npm run test:migrations && npm run test:db && npm run test:auth && npm run test:storage && npm run check:rls && npm run audit:rls && npm run build",
     "secrets:reencrypt": "node scripts/secrets-reencrypt.mjs",
     "test:storage": "tsx --import ./tests/storage/register.mjs --test tests/storage/*.test.mjs",
+    "test:e2e": "playwright test",
     "r2:selftest": "tsx scripts/r2-selftest.mts"
   },
   "dependencies": {
@@ -46,6 +49,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "4.1.17",
     "@types/node": "22.19.15",
     "@types/nodemailer": "7.0.4",
