@@ -1,6 +1,6 @@
 // End-to-end test of the file module (permissions, signed upload receipt, school isolation, delete) against a real
 // database and a minimal local S3-compatible HTTP fixture. It exercises the same AWS signing code used for Cloudflare R2.
-// Run:  npm run test:storage      (needs DATABASE_URL, a migrated database and AUTH_SECRET)
+// Run: npm run test:storage (needs DATABASE_URL, a migrated database and BETTER_AUTH_SECRET).
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
@@ -11,7 +11,7 @@ process.env.R2_ENDPOINT = "http://127.0.0.1:4569";
 process.env.R2_BUCKET = "test-bucket";
 process.env.R2_ACCESS_KEY_ID = "S3RVER";
 process.env.R2_SECRET_ACCESS_KEY = "S3RVER";
-process.env.AUTH_SECRET ||= "t".repeat(40);
+process.env.BETTER_AUTH_SECRET ||= "t".repeat(40);
 
 const { prepareUpload, confirmUpload, downloadUrl, deleteFile, filesOverview } = await import("../../src/dal/files.ts");
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
