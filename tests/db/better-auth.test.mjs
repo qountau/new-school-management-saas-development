@@ -12,8 +12,7 @@ test("every migrated Better Auth identity retains its business UUID", async () =
   const { rows: [r] } = await c.query(`select count(*)::int as mapped,
       count(*) filter(where u.id is null)::int as missing
     from better_auth."user" b left join auth.users u on u.id::text=b.id`);
-  assert.ok(r.mapped >= 0);
-  assert.equal(r.missing, 0);
+  assert.equal(r.missing, 0, `${r.missing} Better Auth identities lack their required business identity mapping`);
 });
 
 test("credential, session, verification and MFA tables are isolated from application role", async () => {
@@ -27,6 +26,19 @@ test("credential, session, verification and MFA tables are isolated from applica
       await c.query("set local role authenticated");
     }
   } finally { await c.query("rollback"); }
+});
+
+test("dedicated Better Auth role can create, read and revoke a session", async () => {
+  const user=randomUUID();const email=`auth-role-${user}@test.local`;
+  await c.query("begin");
+  try{
+    await c.query("set local role better_auth_runtime");
+    await c.query(`insert into better_auth."user"(id,name,email,"verificationProvenance") values($1,'Auth Role Test',$2,'test')`,[user,email]);
+    await c.query(`insert into better_auth.session(id,"expiresAt",token,"userId") values($1,now()+interval '1 hour',$2,$3)`,[randomUUID(),randomUUID(),user]);
+    assert.equal((await c.query(`select count(*)::int n from better_auth.session where "userId"=$1`,[user])).rows[0].n,1);
+    await c.query(`delete from better_auth.session where "userId"=$1`,[user]);
+    assert.equal((await c.query(`select count(*)::int n from better_auth.session where "userId"=$1`,[user])).rows[0].n,0);
+  }finally{await c.query("rollback");}
 });
 
 test("TOTP replay consumption is persistent and atomic across connections", async () => {

@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {checkAuthDatabaseReadiness,publicReadiness,REQUIRED_AUTH_TABLES} from "../../src/lib/auth-db-readiness.ts";
+const q=(row,throws=false)=>({query:async()=>{if(throws)throw new Error("postgres://secret:password@private/relation missing");return{rows:[row]};}});
+const ready={database_name:"shuledesk",schema_ok:true,missing_tables:[],missing_columns:[],privileges_ok:true,role_name:"better_auth_runtime"};
+test("auth readiness verifies same database, schema, tables, privileges and role",async()=>assert.deepEqual(await checkAuthDatabaseReadiness(q({database_name:"shuledesk"}),q(ready),"better_auth_runtime"),{ok:true,code:"ok"}));
+test("missing Better Auth tables are detected",async()=>{const r=await checkAuthDatabaseReadiness(q({database_name:"shuledesk"}),q({...ready,missing_tables:["session"]}),"better_auth_runtime");assert.deepEqual(r,{ok:false,code:"missing_tables",missingTables:["session"]});});
+test("column-level schema mismatch is detected",async()=>assert.equal((await checkAuthDatabaseReadiness(q({database_name:"shuledesk"}),q({...ready,missing_columns:["rateLimit.id"]}))).code,"schema_mismatch"));
+test("wrong database, restricted privileges and wrong role fail closed",async()=>{assert.equal((await checkAuthDatabaseReadiness(q({database_name:"other"}),q(ready))).code,"wrong_database");assert.equal((await checkAuthDatabaseReadiness(q({database_name:"shuledesk"}),q({...ready,privileges_ok:false}))).code,"insufficient_privileges");assert.equal((await checkAuthDatabaseReadiness(q({database_name:"shuledesk"}),q(ready),"wrong")).code,"unexpected_role");});
+test("connection failures and public output never expose provider errors",async()=>{const r=await checkAuthDatabaseReadiness(q({},true),q(ready));assert.deepEqual(publicReadiness(r),{status:"error",code:"connection_failed"});assert.doesNotMatch(JSON.stringify(publicReadiness(r)),/password|private|relation|postgres:/i);});
+test("required table contract matches Better Auth runtime",()=>assert.deepEqual([...REQUIRED_AUTH_TABLES],["user","session","account","verification","twoFactor","rateLimit"]));

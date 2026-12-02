@@ -1,0 +1,27 @@
+import "dotenv/config";
+import pg from "pg";
+
+const appUrl=process.env.DATABASE_URL?.trim();
+const authUrl=process.env.AUTH_DATABASE_URL?.trim();
+if(!appUrl||!authUrl){console.error("AUTH PREFLIGHT FAILED: DATABASE_URL and AUTH_DATABASE_URL are required (values are never printed).");process.exit(1);}
+const required=["user","session","account","verification","twoFactor","rateLimit"];
+const columns=["user.id","user.email","session.id","session.token","account.id","account.userId","verification.id","verification.identifier","twoFactor.id","twoFactor.userId","rateLimit.id","rateLimit.key"];
+const app=new pg.Client({connectionString:appUrl});const auth=new pg.Client({connectionString:authUrl});
+try{
+ await Promise.all([app.connect(),auth.connect()]);
+ const a=(await app.query("select current_database() db")).rows[0];
+ const b=(await auth.query(`select current_database() db,current_user role,
+   has_schema_privilege(current_user,'better_auth','USAGE') schema_ok,
+   array(select x from unnest($1::text[]) x where to_regclass(format('better_auth.%I',x)) is null order by x) missing,
+   array(select x from unnest($2::text[]) x where not exists(select 1 from information_schema.columns c where c.table_schema='better_auth' and c.table_name=split_part(x,'.',1) and c.column_name=split_part(x,'.',2)) order by x) missing_columns,
+   (select coalesce(bool_and(case when to_regclass(format('better_auth.%I',x)) is null then false else has_table_privilege(current_user,to_regclass(format('better_auth.%I',x)),'SELECT,INSERT,UPDATE,DELETE') end),false) from unnest($1::text[]) x) privileges_ok`,[required,columns])).rows[0];
+ const expected=process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime";
+ const failures=[];
+ if(a.db!==b.db)failures.push("application and authentication URLs target different database names");
+ if(b.role!==expected)failures.push("authentication connection uses an unexpected role");
+ if(!b.schema_ok)failures.push("better_auth schema is absent or inaccessible");
+ if(b.missing.length)failures.push(`required Better Auth tables missing: ${b.missing.join(", ")}`);
+ if(b.missing_columns.length)failures.push(`Better Auth schema columns missing: ${b.missing_columns.join(", ")}`);
+ if(!b.privileges_ok)failures.push("authentication role lacks required table privileges");
+ if(failures.length){for(const f of failures)console.error(`AUTH PREFLIGHT FAILED: ${f}`);process.exitCode=1;}else console.log("AUTH PREFLIGHT PASSED: same database name, expected role, required schema/tables, and runtime privileges verified.");
+}catch{console.error("AUTH PREFLIGHT FAILED: connection or readiness check failed; provider details were suppressed.");process.exitCode=1;}finally{await Promise.all([app.end().catch(()=>{}),auth.end().catch(()=>{})]);}

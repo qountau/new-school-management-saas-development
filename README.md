@@ -60,4 +60,4 @@ CI also scans full Git history for secrets and blocks tracked environment files 
 - Platform administrators must enroll TOTP and use recovery codes; sensitive platform actions require a fresh MFA-authenticated session.
 - R2 cleanup is private-prefix-only, paginated, grace-period protected and lease guarded. Never run destructive cleanup against Production as a test.
 
-See `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md` for architecture, migration, verification and release decision details.
+See `docs/remediation/FINAL_RELEASE_READINESS_REPORT_2026-12-02.md` for the latest verification evidence, production-only actions and release decision.

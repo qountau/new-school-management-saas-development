@@ -11,6 +11,8 @@ test("Better Auth is the sole application authentication dependency", () => {
   assert.equal(Object.keys(pkg.dependencies).some((name) => name.startsWith("@supabase/")), false);
   assert.match(auth, /requireEmailVerification:\s*true/);
   assert.match(auth, /revokeSessionsOnPasswordReset:\s*true/);
+  assert.match(auth, /sendOnSignUp:\s*false/);
+  assert.match(readFileSync("src/lib/auth.ts", "utf8"), /auth\.api\.sendVerificationEmail/);
 });
 
 test("platform MFA includes TOTP, recovery codes, lockout and no trusted-device bypass", () => {

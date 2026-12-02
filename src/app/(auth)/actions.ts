@@ -33,9 +33,11 @@ export async function register(_prev: ActionState, fd: FormData): Promise<Action
   return safe(async () => {
     const p = parseForm(registerSchema, fd);
     if (!p.ok) return p.state;
-    const userId = await registerUser({ email: p.data.email, password: p.data.password, fullName: p.data.full_name });
-    if (!userId) return failed("err.emailTaken");
-    await startSession(userId);
+    const result = await registerUser({ email: p.data.email, password: p.data.password, fullName: p.data.full_name });
+    if (result.status === "delivery_failed") return { ok:false,message:"Registration could not deliver the verification email. Please try again later.",ts:Date.now() };
+    if (result.status === "unavailable") return { ok:false,message:"Registration is temporarily unavailable. Please try again later.",ts:Date.now() };
+    if(result.status==="created")await startSession(result.userId);
+    // Duplicate and successful submissions intentionally share the same public outcome.
     // Portal access for parents is granted ONLY through a single-use invitation
     // link handed out by the school (see /claim). Registration never unlocks a
     // child's records. Better Auth requires verified email before sign-in.
