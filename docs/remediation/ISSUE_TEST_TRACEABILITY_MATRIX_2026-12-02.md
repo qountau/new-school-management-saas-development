@@ -103,18 +103,18 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Root cause:** Sensitive assurance spans Better Auth hook, persistent DB guard and context enforcement.
 - **Source files:** `src/lib/better-auth.ts`, `src/lib/context.ts`, reauth actions.
 - **Database changes:** `20261202000006`
-- **Implementation:** Atomic digest consumption and POST reauthentication.
-- **Test file:** `tests/db/better-auth.test.mjs`
-- **Test case:** `TOTP replay consumption is persistent and atomic across connections`
-- **Assertion:** Exactly one concurrent consumption succeeds.
-- **Command:** `npm run test:db`
-- **Expected result:** Replay denied and app role denied.
-- **Actual result:** Baseline pass; recovery/disable HTTP coverage OPEN.
-- **Regression tests:** Auth architecture/build.
+- **Implementation:** Atomic persistent digest consumption, no trusted-device bypass, password-protected MFA disable and server-side fresh-session platform enforcement.
+- **Test file:** `tests/db/better-auth.test.mjs`, `tests/auth/better-auth-http.test.mjs`, `tests/unit/auth-architecture.test.mjs`
+- **Test case:** `TOTP replay consumption is persistent and atomic across connections`; `HTTP auth lifecycle enforces verification, recovery, sessions, TOTP replay, recovery-code reuse and protected MFA disable`; `platform MFA includes TOTP, recovery codes, lockout and no trusted-device bypass`
+- **Assertion:** Exactly one concurrent/sign-in consumption succeeds; recovery codes are single-use; wrong-password disable fails and authenticated password disable succeeds; trusted device is disabled.
+- **Command:** `npm run test:auth && npm run test:db && npm test`
+- **Expected result:** 4 auth, 164 DB and 166 unit tests pass.
+- **Actual result:** 4/4 auth, 164/164 DB and 166/166 unit tests passed across focused/regression runs.
+- **Regression tests:** Auth architecture, role-isolation and HTTP lifecycle.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **External verification:** Browser authenticator BLOCKED.
-- **Status:** OPEN
+- **Status:** PASS (repository); hosted browser/authenticator acceptance BLOCKED
 
 ## STO-001
 - **Priority:** P1

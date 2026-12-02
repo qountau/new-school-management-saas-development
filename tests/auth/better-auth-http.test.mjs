@@ -14,7 +14,7 @@ after(async()=>{if(userId){await root.query('delete from better_auth."user" wher
 const call=(path,body,cookie)=>auth.handler(new Request(`https://example.invalid/api/auth${path}`,{method:body?"POST":"GET",headers:{origin:"https://example.invalid",...(body?{"content-type":"application/json"}:{}),...(cookie?{cookie}:{})},body:body?JSON.stringify(body):undefined}));
 const cookieOf=response=>{const values=response.headers.getSetCookie?.()??[];if(values.length)return values.map(value=>value.split(";",1)[0]).join("; ");return response.headers.get("set-cookie")?.match(/([^;,\s]*better-auth[^=]*=[^;,]+)/g)?.join("; ")??"";};
 
-test("HTTP auth lifecycle enforces verification, password recovery, sessions, TOTP replay denial and single-use recovery codes",async()=>{
+test("HTTP auth lifecycle enforces verification, recovery, sessions, TOTP replay, recovery-code reuse and protected MFA disable",async()=>{
  let response=await call("/sign-up/email",{email,password,name:"HTTP Lifecycle"});assert.equal(response.status,200);const signup=await response.json();userId=signup.user.id;
  response=await call("/sign-in/email",{email,password});assert.equal(response.status,403,"unverified identity cannot sign in");
  await root.query('delete from better_auth."rateLimit"');
@@ -31,4 +31,7 @@ test("HTTP auth lifecycle enforces verification, password recovery, sessions, TO
  await call("/sign-out",{},cookie);response=await call("/sign-in/email",{email,password});challengeCookie=cookieOf(response);response=await call("/two-factor/verify-totp",{code,trustDevice:false},challengeCookie);assert.notEqual(response.status,200,"a TOTP code cannot be replayed for another sign-in");
  await root.query('delete from better_auth."rateLimit"');response=await call("/sign-in/email",{email,password});challengeCookie=cookieOf(response);response=await call("/two-factor/verify-backup-code",{code:enabled.backupCodes[0],trustDevice:false},challengeCookie);assert.equal(response.status,200,"recovery code completes MFA");cookie=cookieOf(response);
  await call("/sign-out",{},cookie);await root.query('delete from better_auth."rateLimit"');response=await call("/sign-in/email",{email,password});challengeCookie=cookieOf(response);response=await call("/two-factor/verify-backup-code",{code:enabled.backupCodes[0],trustDevice:false},challengeCookie);assert.notEqual(response.status,200,"recovery code is single-use");
+ await root.query('delete from better_auth."rateLimit"');response=await call("/sign-in/email",{email,password});challengeCookie=cookieOf(response);response=await call("/two-factor/verify-backup-code",{code:enabled.backupCodes[1],trustDevice:false},challengeCookie);assert.equal(response.status,200);cookie=cookieOf(response);
+ response=await call("/two-factor/disable",{password:"Wrong-Password-42!"},cookie);assert.notEqual(response.status,200,"MFA cannot be disabled with the wrong password");response=await call("/two-factor/disable",{password},cookie);assert.equal(response.status,200,"fresh authenticated user can disable MFA with the password");cookie=cookieOf(response)||cookie;
+ await call("/sign-out",{},cookie);await root.query('delete from better_auth."rateLimit"');response=await call("/sign-in/email",{email,password});assert.equal((await response.json()).twoFactorRedirect,undefined,"disabled MFA no longer challenges sign-in");
 });
