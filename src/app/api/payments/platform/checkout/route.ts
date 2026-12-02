@@ -69,7 +69,33 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: `Unsupported provider: ${provider}` }, { status: 400 });
   }
 
-  // Platform AzamPay config check
+  // Authorize and bind the invoice to the school before provider configuration
+  // is inspected. This keeps unauthorized/cross-tenant requests fail-closed and
+  // avoids exposing provider readiness to callers who cannot initiate checkout.
+  try {
+    const preflight = await withUser(userId, async (db) => {
+      const allowed = (await db.query<{ allowed: boolean }>(
+        `select public.is_platform_admin() or exists (
+           select 1 from public.school_memberships m
+           join public.schools s on s.id=m.school_id
+           join public.membership_roles mr on mr.membership_id=m.id and mr.school_id=m.school_id
+           join public.role_permissions rp on rp.role_id=mr.role_id and rp.school_id=mr.school_id
+           join public.permissions p on p.id=rp.permission_id
+           where m.school_id=$1 and m.user_id=auth.uid() and m.status='active' and s.status='active'
+             and p.key='settings.manage') as allowed`, [school_id])).rows[0]?.allowed ?? false;
+      if (!allowed) return { status: 403, error: "Forbidden: settings.manage or platform admin required" };
+      const invoice = (await db.query<{ school_id: string }>(
+        "select school_id from public.platform_subscription_invoices where id=$1 and status='issued'", [invoice_id])).rows[0];
+      if (!invoice) return { status: 404, error: "Invoice not found or not payable" };
+      if (invoice.school_id !== school_id) return { status: 403, error: "Invoice does not belong to this school" };
+      return null;
+    });
+    if (preflight) return NextResponse.json({ ok: false, error: preflight.error }, { status: preflight.status });
+  } catch {
+    return NextResponse.json({ ok: false, error: "Checkout authorization failed" }, { status: 503 });
+  }
+
+  // Provider readiness is checked only after authorization and invoice binding.
   const cfg = getPlatformAzamPayConfig();
   if (!cfg.appName || !cfg.clientId || !cfg.clientSecret || !cfg.apiKey) {
     return NextResponse.json({ ok: false, error: "Payment provider not configured" }, { status: 503 });

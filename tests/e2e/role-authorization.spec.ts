@@ -1,0 +1,66 @@
+import {expect,test,type Page} from "@playwright/test";
+import pg from "pg";
+import {E2E_EMAIL,E2E_JOINER_EMAIL,E2E_PASSWORD,E2E_REJECT_EMAIL,E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
+
+async function login(page:Page,email:string,password:string){
+ await page.goto("/login");
+ await page.locator('[name="email"]').fill(email);
+ await page.locator('[name="password"]').fill(password);
+ await page.getByRole("button",{name:/sign in/i}).click();
+ await expect(page).toHaveURL(/\/(dashboard|join)/,{timeout:30_000});
+}
+
+async function paymentFixture(){
+ const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();
+ try{
+  const own=(await db.query("select s.id school_id,i.id invoice_id from public.schools s join public.platform_subscription_invoices i on i.school_id=s.id where s.name='Browser Acceptance School' and i.invoice_number='PSI-E2E-001'")).rows[0];
+  const cross=(await db.query("select id invoice_id from public.platform_subscription_invoices where invoice_number='PSI-E2E-CROSS'")).rows[0];
+  return {...own,cross_invoice_id:cross.invoice_id};
+ }finally{await db.end();}
+}
+
+test("staff requests are pending, deduplicated, approved or rejected with a required reason",async({browser})=>{
+ const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const code=(await db.query("select invite_code from public.schools where name='Browser Acceptance School'")).rows[0].invite_code;await db.end();
+ for(const [email,name] of [[E2E_JOINER_EMAIL,"Browser Joiner"],[E2E_REJECT_EMAIL,"Browser Reject"]]){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/Request sent/)).toBeVisible();if(email===E2E_JOINER_EMAIL){await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/already pending/i)).toBeVisible();}await page.close();}
+ const admin=await browser.newPage();await login(admin,E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD);await admin.goto("/settings/staff-requests");
+ const joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});await joiner.getByRole("button",{name:"Approve"}).click();await expect(joiner).toHaveCount(0);
+ const rejected=admin.getByRole("listitem").filter({hasText:"Browser Reject"});await rejected.getByRole("button",{name:"Reject",exact:true}).click();const reason=rejected.getByLabel("Rejection reason (required)");await expect(reason).toHaveAttribute("minlength","3");await expect(reason).toHaveAttribute("maxlength","300");await reason.fill("ab");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(reason).toBeVisible();await reason.fill("Identity not verified");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(rejected).toHaveCount(0);await admin.close();
+ const approved=await browser.newPage();await login(approved,E2E_JOINER_EMAIL,E2E_ROLE_PASSWORD);await expect(approved).toHaveURL(/\/dashboard/);await approved.close();
+});
+
+test("members.manage controls Staff Requests navigation and direct route access",async({browser})=>{
+ const admin=await browser.newPage();await login(admin,E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD);
+ await expect(admin.getByRole("link",{name:"Staff Requests"})).toBeVisible();
+ await admin.goto("/settings/staff-requests");await expect(admin.getByRole("heading",{name:"Staff Join Requests"})).toBeVisible();await admin.close();
+ const teacher=await browser.newPage();await login(teacher,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);
+ await expect(teacher.getByRole("link",{name:"Staff Requests"})).toHaveCount(0);
+ await teacher.goto("/settings/staff-requests");await expect(teacher).toHaveURL(/\/forbidden/);await teacher.close();
+});
+
+test("subscription remains readable while checkout is role gated",async({browser})=>{
+ const owner=await browser.newPage();await login(owner,E2E_EMAIL,E2E_PASSWORD);await owner.goto("/subscription");
+ await expect(owner.getByLabel("Phone number")).toBeVisible();await expect(owner.getByText(/authorized school administrator must complete/i)).toHaveCount(0);await owner.close();
+ const teacher=await browser.newPage();await login(teacher,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);await teacher.goto("/subscription");
+ await expect(teacher.getByText(/authorized school administrator must complete subscription payments/i)).toBeVisible();
+ await expect(teacher.getByLabel("Phone number")).toHaveCount(0);await teacher.close();
+});
+
+test("platform checkout API rejects unauthorized, malformed and cross-tenant attempts",async({browser})=>{
+ const fixture=await paymentFixture();
+ const teacher=await browser.newPage();await login(teacher,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);
+ let response=await teacher.request.post("/api/payments/platform/checkout",{data:{school_id:fixture.school_id,invoice_id:fixture.invoice_id,phone:"0712345678",mno_provider:"Airtel"}});
+ expect(response.status()).toBe(403);await teacher.close();
+ const owner=await browser.newPage();await login(owner,E2E_EMAIL,E2E_PASSWORD);
+ response=await owner.request.post("/api/payments/platform/checkout",{data:{school_id:fixture.school_id,invoice_id:"not-a-uuid",phone:"0712345678",mno_provider:"Airtel"}});expect(response.status()).toBe(400);
+ response=await owner.request.post("/api/payments/platform/checkout",{data:{school_id:fixture.school_id,invoice_id:fixture.cross_invoice_id,phone:"0712345678",mno_provider:"Airtel"}});expect([403,404]).toContain(response.status());await owner.close();
+});
+
+test("representative roles receive only their authorized primary navigation",async({browser})=>{
+ const expectations=[
+  [E2E_ROLE_USERS.headmaster,"Students",true],
+  [E2E_ROLE_USERS.accountant,"Finance",true],
+  [E2E_ROLE_USERS.receptionist,"Students",true],
+  [E2E_ROLE_USERS.teacher,"Finance",false],
+ ] as const;
+ for(const [email,label,visible] of expectations){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);const link=page.getByRole("link",{name:label,exact:true});if(visible)await expect(link.first()).toBeVisible();else await expect(link).toHaveCount(0);await page.close();}
+});

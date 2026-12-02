@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type FormEvent } from "react";
 import { approveStaffRequest, rejectStaffRequest } from "./actions";
 
 export function StaffRequestActions({ requestId }: { requestId: string }) {
@@ -21,7 +21,8 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
     });
   }
 
-  function reject() {
+  function reject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError(null);
     start(async () => {
       try {
@@ -36,15 +37,24 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
 
   if (rejecting) {
     return (
-      <div className="flex flex-col items-end gap-2">
+      <form onSubmit={reject} className="flex flex-col items-end gap-2">
+        <label htmlFor={`reject-reason-${requestId}`} className="text-xs font-medium text-neutral-700">
+          Rejection reason (required)
+        </label>
         <input
+          id={`reject-reason-${requestId}`}
+          name="reason"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Reason (optional)"
+          placeholder="Enter 3 to 300 characters"
+          required
+          minLength={3}
+          maxLength={300}
           className="w-56 rounded-md border border-neutral-300 px-2 py-1 text-sm"
         />
         <div className="flex gap-2">
           <button
+            type="button"
             onClick={() => setRejecting(false)}
             disabled={pending}
             className="rounded-md border border-neutral-300 px-3 py-1 text-sm"
@@ -52,7 +62,7 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
             Cancel
           </button>
           <button
-            onClick={reject}
+            type="submit"
             disabled={pending}
             className="rounded-md bg-rose-600 px-3 py-1 text-sm text-white disabled:opacity-60"
           >
@@ -60,7 +70,7 @@ export function StaffRequestActions({ requestId }: { requestId: string }) {
           </button>
         </div>
         {error && <p className="text-xs text-rose-700">{error}</p>}
-      </div>
+      </form>
     );
   }
 

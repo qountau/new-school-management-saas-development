@@ -6,11 +6,13 @@ import { getT, requireSchool } from "@/lib/context";
 import { withUser } from "@/lib/db";
 import { formatDate, formatMoney, formatNumber } from "@/lib/format";
 import type { Key } from "@/lib/i18n";
+import { canManageSubscriptionPayment } from "@/lib/subscription-access";
 
 export default async function SubscriptionPage() {
   const ctx = await requireSchool();
   const t = await getT();
   const { plan, usage, sub } = await planOverview(ctx);
+  const canCheckout = canManageSubscriptionPayment(ctx);
 
   // Fetch outstanding platform subscription invoices using RLS-aware withUser()
   // This ensures the database enforces the tenant boundary, not just the app-level
@@ -81,19 +83,25 @@ export default async function SubscriptionPage() {
           className="mt-6"
         >
           <div className="p-5">
-            <PlatformPaymentCheckout
-              invoices={outstandingInvoices.map((i) => ({
-                id: i.id,
-                invoice_number: i.invoice_number,
-                total_amount: i.total_amount,
-                currency: i.currency,
-                period_start: i.period_start,
-                period_end: i.period_end,
-                plan_key: i.plan_key,
-                billing_cycle: i.billing_cycle,
-              }))}
-              schoolId={ctx.schoolId}
-            />
+            {canCheckout ? (
+              <PlatformPaymentCheckout
+                invoices={outstandingInvoices.map((i) => ({
+                  id: i.id,
+                  invoice_number: i.invoice_number,
+                  total_amount: i.total_amount,
+                  currency: i.currency,
+                  period_start: i.period_start,
+                  period_end: i.period_end,
+                  plan_key: i.plan_key,
+                  billing_cycle: i.billing_cycle,
+                }))}
+                schoolId={ctx.schoolId}
+              />
+            ) : (
+              <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                An authorized school administrator must complete subscription payments. You can still view the current plan and usage above.
+              </div>
+            )}
           </div>
         </Section>
       )}
