@@ -21,7 +21,7 @@ async function paymentFixture(){
 
 test("staff requests are pending, deduplicated, approved or rejected with a required reason",async({browser})=>{
  const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const code=(await db.query("select invite_code from public.schools where name='Browser Acceptance School'")).rows[0].invite_code;await db.end();
- for(const [email,name] of [[E2E_JOINER_EMAIL,"Browser Joiner"],[E2E_REJECT_EMAIL,"Browser Reject"]]){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/Request sent/)).toBeVisible();if(email===E2E_JOINER_EMAIL){await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/already pending/i)).toBeVisible();}await page.close();}
+ for(const [email,name] of [[E2E_JOINER_EMAIL,"Browser Joiner"],[E2E_REJECT_EMAIL,"Browser Reject"]]){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/Request sent/)).toBeVisible();if(email===E2E_JOINER_EMAIL){await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/already pending/i)).toBeVisible();}await page.close();}
  const admin=await browser.newPage();await login(admin,E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD);await admin.goto("/settings/staff-requests");
  const joiner=admin.getByRole("listitem").filter({hasText:"Browser Joiner"});await joiner.getByRole("button",{name:"Approve"}).click();await expect(joiner).toHaveCount(0);
  const rejected=admin.getByRole("listitem").filter({hasText:"Browser Reject"});await rejected.getByRole("button",{name:"Reject",exact:true}).click();const reason=rejected.getByLabel("Rejection reason (required)");await expect(reason).toHaveAttribute("minlength","3");await expect(reason).toHaveAttribute("maxlength","300");await reason.fill("ab");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(reason).toBeVisible();await reason.fill("Identity not verified");await rejected.getByRole("button",{name:"Confirm reject"}).click();await expect(rejected).toHaveCount(0);await admin.close();
@@ -57,10 +57,10 @@ test("platform checkout API rejects unauthorized, malformed and cross-tenant att
 
 test("representative roles receive only their authorized primary navigation",async({browser})=>{
  const expectations=[
-  [E2E_ROLE_USERS.headmaster,"Students",true],
-  [E2E_ROLE_USERS.accountant,"Finance",true],
-  [E2E_ROLE_USERS.receptionist,"Students",true],
-  [E2E_ROLE_USERS.teacher,"Finance",false],
+  [E2E_ROLE_USERS.headmaster,"/students",true],
+  [E2E_ROLE_USERS.accountant,"/finance",true],
+  [E2E_ROLE_USERS.receptionist,"/students",true],
+  [E2E_ROLE_USERS.teacher,"/finance",false],
  ] as const;
- for(const [email,label,visible] of expectations){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);const link=page.getByRole("link",{name:label,exact:true});if(visible)await expect(link.first()).toBeVisible();else await expect(link).toHaveCount(0);await page.close();}
+ for(const [email,href,visible] of expectations){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);const link=page.locator(`a[href="${href}"]`);if(visible)await expect(link.first()).toBeVisible();else await expect(link).toHaveCount(0);await page.close();}
 });

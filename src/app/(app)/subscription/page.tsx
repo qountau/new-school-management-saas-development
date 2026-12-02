@@ -74,7 +74,7 @@ export default async function SubscriptionPage() {
       )}
 
       {/* Platform subscription payment section */}
-      {(outstandingInvoices.length > 0 || sub) && (
+      {(outstandingInvoices.length > 0 || sub || !canCheckout) && (
         <Section
           title={outstandingInvoices.length > 0 ? "Subscription Payment" : "Subscription"}
           description={outstandingInvoices.length > 0
