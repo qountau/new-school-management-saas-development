@@ -10,21 +10,31 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  quality:
+    name: Quality
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  database:
+    name: Database and identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: shuledesk_test
+        env: {POSTGRES_PASSWORD: postgres, POSTGRES_DB: shuledesk_test}
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
       AUTH_DATABASE_URL: postgres://better_auth_runtime:ci-auth-only@localhost:5432/shuledesk_test
@@ -33,26 +43,11 @@ jobs:
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-ci-only-better-auth-secret
       APP_URL: https://example.invalid
     steps:
-      - name: Check out full history
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          fetch-depth: 0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install locked dependencies
-        run: npm ci
-      - name: TypeScript
-        run: npm run typecheck
-      - name: Lint
-        run: npm run lint
-      - name: Unit tests
-        run: npm test
-      - name: Fresh PostgreSQL migration and isolated auth login
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - name: Fresh migration and isolated auth login
         shell: bash
         run: |
           npm run migrate
@@ -60,60 +55,139 @@ jobs:
           alter role better_auth_runtime login password 'ci-auth-only';
           SQL
           echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
-      - name: Better Auth schema and restricted-role preflight
-        run: npm run auth:preflight
-      - name: Previous-state upgrade and migration idempotency
-        run: npm run test:migrations
-      - name: Database integration and isolation tests
-        run: npm run test:db
-      - name: Better Auth adapter lifecycle tests
-        run: npm run test:auth
-      - name: Storage integration tests
-        run: npm run test:storage
-      - name: Install browser acceptance runtime
-        run: npx playwright install --with-deps chromium
-      - name: Browser auth and feature acceptance
+      - run: npm run auth:preflight
+      - run: npm run test:migrations
+      - run: npm run test:db
+      - run: npm run test:auth
+      - run: npm run test:storage
+
+  browser:
+    name: Production browser acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: postgres, POSTGRES_DB: shuledesk_test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      AUTH_DATABASE_URL: postgres://better_auth_runtime:ci-auth-only@localhost:5432/shuledesk_test
+      DATABASE_URL_UNPOOLED: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      DB_APP_ROLE: authenticated
+      BETTER_AUTH_SECRET: ci-only-better-auth-secret-ci-only-better-auth-secret
+      APP_URL: http://127.0.0.1:3100
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - name: Prepare disposable database
+        shell: bash
+        run: |
+          npm run migrate
+          PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
+          alter role better_auth_runtime login password 'ci-auth-only';
+          SQL
+      - run: npx playwright install --with-deps chromium
+      - name: Production-built browser acceptance
         run: npm run test:e2e
       - name: Preserve browser failure evidence
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-failure-evidence
+          name: browser-failure-evidence-${{ github.run_id }}
           path: test-results/
           if-no-files-found: error
-          retention-days: 7
-      - name: Restricted-role RLS gate
-        run: npm run check:rls
-      - name: Static SQL/RLS audit (fail closed)
-        run: npm run audit:rls
+          retention-days: 14
 
+  security:
+    name: Security and repository policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: postgres, POSTGRES_DB: shuledesk_test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      DATABASE_URL_UNPOOLED: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      DB_APP_ROLE: authenticated
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - run: npm run migrate
+      - run: npm run check:rls
+      - run: npm run audit:rls
       - name: Full-history secret scan
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
+        env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
       - name: Block tracked environment files and obvious credentials
         shell: bash
         run: |
           set -euo pipefail
-          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
-            echo "An environment file is tracked"
-            exit 1
-          fi
-          if git grep -nE '(postgres(ql)?://[^:@/ ]+:[^@ ]{6,}@[a-z0-9.-]+\.(neon\.tech|supabase\.co|aws))|napi_[a-z0-9]{20,}' -- . ':!*.md' ':!.env.example'; then
-            echo "Credential-looking value found"
-            exit 1
-          fi
-
-      - name: Block obsolete hosted-service dependencies and insecure auth fallbacks
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then echo "An environment file is tracked"; exit 1; fi
+          if git grep -nE '(postgres(ql)?://[^:@/ ]+:[^@ ]{6,}@[a-z0-9.-]+\.(neon\.tech|supabase\.co|aws))|napi_[a-z0-9]{20,}' -- . ':!*.md' ':!.env.example'; then echo "Credential-looking value found"; exit 1; fi
+      - name: Block obsolete dependencies and insecure auth fallbacks
         shell: bash
         run: |
           set -euo pipefail
           if grep -Eq '"@supabase/' package.json package-lock.json; then echo "Obsolete application dependency found"; exit 1; fi
-          if git grep -nEi 'NEXT_PUBLIC_SUPABASE|SUPABASE_SERVICE_ROLE_KEY|AUTH_PROVIDER|COOKIE_INSECURE|reset_preview' -- src .env.example package.json; then
-            echo "Obsolete credential or auth fallback found"; exit 1
+          if git grep -nEi 'NEXT_PUBLIC_SUPABASE|SUPABASE_SERVICE_ROLE_KEY|AUTH_PROVIDER|COOKIE_INSECURE|reset_preview' -- src .env.example package.json; then echo "Obsolete credential or auth fallback found"; exit 1; fi
+      - run: npm audit --audit-level=moderate
+
+  build:
+    name: Production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_build
+      AUTH_DATABASE_URL: postgres://better_auth_runtime:build-only@localhost:5432/shuledesk_build
+      DB_APP_ROLE: authenticated
+      BETTER_AUTH_SECRET: build-only-better-auth-secret-build-only
+      APP_URL: https://example.invalid
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci
+      - run: npm run build
+
+  required-checks:
+    name: Required checks
+    if: always()
+    needs: [quality, database, browser, security, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce every mandatory independent gate
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          DATABASE: ${{ needs.database.result }}
+          BROWSER: ${{ needs.browser.result }}
+          SECURITY: ${{ needs.security.result }}
+          BUILD: ${{ needs.build.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for gate in QUALITY DATABASE BROWSER SECURITY BUILD; do
+            result="${!gate}"
+            echo "$gate=$result"
+            if [ "$result" != "success" ]; then failed=1; fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more mandatory CI gates failed, were cancelled, or were skipped."
+            exit 1
           fi
-      - name: Dependency vulnerability gate
-        run: npm audit --audit-level=moderate
-      - name: Production build
-        run: npm run build
