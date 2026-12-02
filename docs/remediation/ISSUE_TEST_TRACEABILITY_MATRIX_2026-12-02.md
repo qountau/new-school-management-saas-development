@@ -439,3 +439,108 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Commit SHA:** `73b1575...`
 - **External verification:** BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED
+
+## ONB-001
+- **Priority:** P1
+- **Finding:** School self-registration policy is enforced by the final SQL function and page rendering, but not independently by the server action; current tests do not prove all fail-closed states and limit/atomicity together.
+- **Root cause:** Policy checks were duplicated incompletely across UI and SQL during platform-owned onboarding migration.
+- **Source files:** `src/app/onboarding/page.tsx`, `src/app/onboarding/actions.ts`, `db/migrations/20260101000003_school_onboarding.sql`, `db/migrations/20260101000018_platform_provisioning.sql`.
+- **Database changes:** To be determined after exact current-function verification; historical migrations will not be edited.
+- **Implementation:** OPEN — establish one shared application policy helper and retain authoritative SQL enforcement.
+- **Tests:** Current direct SQL onboarding cases plus new action and missing/invalid-setting/limit/platform-admin cases required.
+- **Expected assertions:** Unauthenticated/disabled/invalid/missing cases deny; platform admin and explicitly enabled self-service succeed; direct SQL cannot bypass; atomic objects/audit and five-school limit remain.
+- **Actual result:** Baseline at `8d7b559`: final SQL checks exact `on` or platform admin, but the action invokes SQL without its own policy check; coverage is incomplete.
+- **Regression/security review:** Pending implementation; no Production operation performed.
+- **External verification:** None required for repository authorization contract; Production migration state remains under existing AUTH/OPS blockers.
+- **Owner action:** None for repository fix.
+- **Status:** OPEN
+
+## JOIN-001
+- **Priority:** P1
+- **Finding:** Generic join UI/action mixes parent and staff onboarding and has incompatible role/return contracts.
+- **Root cause:** UI expects instant parent status text while staff SQL returns UUID and excludes parent; canonical guardian onboarding is a separate student-specific token flow.
+- **Source files:** `src/app/join/**`, `src/app/claim/**`, staff and guardian SQL/DAL.
+- **Database changes:** Forward repair expected with STAFF-001; historical migrations remain immutable.
+- **Implementation:** OPEN — staff-only pending/review flow; parent access only through guardian invitations.
+- **Tests:** Staff request/review/access and guardian claim/expiry/revocation/replay/wrong-account/cross-school/UI state.
+- **Expected assertions:** Generic school code never grants parent/child access; staff roles and outcomes match canonical database state.
+- **Actual result:** Baseline source confirms parent/`administrator` UI options, UUID/status mismatch and separate guardian-token model.
+- **Regression/security review:** Pending.
+- **External verification:** None required for repository contract.
+- **Owner action:** None for repository fix.
+- **Status:** OPEN
+
+## STAFF-001
+- **Priority:** P1
+- **Finding:** Staff request and review functions reference absent legacy `public.school_members` rather than canonical memberships/roles.
+- **Root cause:** Migration `20260101000016` was authored against a superseded schema and no later migration replaced its function bodies.
+- **Source files:** Staff migration/functions, join action, staff-request actions/page, context/permission schema.
+- **Database changes:** New forward-only function/index/grant/RLS repair required.
+- **Implementation:** OPEN.
+- **Tests:** Fresh install, previous-state upgrade, idempotent rerun and end-to-end request/approve/reject/role/access tests.
+- **Expected assertions:** Canonical membership and role ID are created once, anti-escalation and tenant authorization hold, context sees approved staff.
+- **Actual result:** Disposable migrated schema has no `school_members` relation; catalog inspection shows `review_staff_registration` still contains the legacy reference.
+- **Regression/security review:** Pending.
+- **External verification:** Production migration application remains owner-controlled after repository verification.
+- **Owner action:** Apply approved migration only after backup/change approval.
+- **Status:** OPEN
+
+## AUTH-CLAIM-001
+- **Priority:** P1
+- **Finding:** Guardian claim redirects inside a broad catch and returns raw exceptions.
+- **Root cause:** Framework redirect control flow and database exceptions are not separated.
+- **Source files:** `src/app/claim/actions.ts`, claim UI and guardian invitation SQL.
+- **Database changes:** None expected.
+- **Implementation:** OPEN.
+- **Tests:** Success navigation plus expired/revoked/used/wrong-account/cross-school safe failures.
+- **Expected assertions:** Redirect occurs outside catch; no raw SQL/driver/framework message reaches users; token transaction semantics remain.
+- **Actual result:** Baseline source contains `redirect('/dashboard')` inside `try` and returns `e.message` from catch.
+- **Regression/security review:** Pending.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** OPEN
+
+## PERM-001
+- **Priority:** P2
+- **Finding:** TypeScript permissions/role templates differ from canonical SQL keys and grants.
+- **Root cause:** Two manually maintained catalogues evolved independently.
+- **Source files:** `src/lib/permissions.ts`, role/permission migrations, context/nav/DAL/actions.
+- **Database changes:** To be determined after complete reference/catalog diff.
+- **Implementation:** OPEN.
+- **Tests:** Catalogue/reference/navigation/action consistency CI gate.
+- **Expected assertions:** Every referenced permission/role exists and UI exposure agrees with effective authorization.
+- **Actual result:** Baseline confirms key drift including `owner`/`administrator` versus `school_owner`/`school_admin` and multiple permission-name differences.
+- **Regression/security review:** Pending.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** OPEN
+
+## DEBUG-001
+- **Priority:** P2
+- **Finding:** `/debug` exposes context and staff-request data to any active school member.
+- **Root cause:** Development diagnostics were shipped in the authenticated route tree without environment/admin restriction.
+- **Source files:** `src/app/(app)/debug/page.tsx` and route/navigation tests.
+- **Database changes:** None.
+- **Implementation:** OPEN.
+- **Tests:** Production absence and unauthorized denial.
+- **Expected assertions:** Ordinary members cannot access context/request diagnostics.
+- **Actual result:** Baseline page calls `requireSchool()` without permission and renders roles, permissions and request records.
+- **Regression/security review:** Pending.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** OPEN
+
+## DEBUG-002
+- **Priority:** P2
+- **Finding:** Staff-request page lacks explicit application-layer permission enforcement.
+- **Root cause:** Page relied on RLS/SQL while navigation and actions used inconsistent permission names.
+- **Source files:** `src/app/(app)/settings/staff-requests/**`, `src/lib/nav.ts`, staff SQL functions.
+- **Database changes:** Coordinated with STAFF-001/PERM-001 if permission key changes are required.
+- **Implementation:** OPEN.
+- **Tests:** Permitted and denied page/action roles.
+- **Expected assertions:** Only canonical member managers can view/review requests; SQL remains independent enforcement.
+- **Actual result:** Baseline page explicitly calls `requireSchool()` with no permission argument.
+- **Regression/security review:** Pending.
+- **External verification:** None required.
+- **Owner action:** None.
+- **Status:** OPEN
