@@ -18,13 +18,13 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 12 | FIN-002 | P1 | Settlement/reconciliation/idempotency integrity | RESOLVED | Provider sandbox/Production BLOCKED |
 | 13 | OPS-001 | P1 | Environment/provider readiness | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Vercel/project/team variable-name and scope inventory |
 | 14 | OPS-002 | P1 | Scheduled worker reliability | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: GitHub secrets, approved dispatch, repeated run history and alerting |
-| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | OPEN | Browser environment BLOCKED |
-| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | OPEN | Browser/providers BLOCKED |
+| 15 | QA-001 | P1 | Missing auth/route/browser integration coverage | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: exact-commit hosted Chromium run and Preview auth acceptance |
+| 16 | QA-002 | P1 | Full existing-feature regression/acceptance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: exact-commit browser/provider acceptance |
 | 17 | OPS-003 | P1 | Vercel access/runtime/deployment configuration | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: project scopes, alias, protection, logs and exact-commit runtime acceptance |
-| 18 | OPS-004 | P2 | Branch protection and required CI governance | OPEN | GitHub permission BLOCKED |
-| 19 | OPS-005 | P2 | TLS and Node.js consistency | OPEN | Neon/Vercel verification BLOCKED |
-| 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | OPEN | — |
-| 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | OPEN | — |
+| 18 | OPS-004 | P2 | Branch protection and required CI governance | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: ruleset, required check and review evidence |
+| 19 | OPS-005 | P2 | TLS and Node.js consistency | RESOLVED | BLOCKED — OWNER ACTION REQUIRED: Neon verify-full and Vercel Node evidence |
+| 20 | DOC-001 | P2 | Stale/ambiguous operational documentation | RESOLVED | RESOLVED |
+| 21 | DOC-002 | P2 | Formal issue-to-test traceability and CI completeness | RESOLVED | RESOLVED |
 
 ## Current-prompt ID crosswalk
 
