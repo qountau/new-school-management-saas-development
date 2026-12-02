@@ -9,18 +9,10 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const CLEANUP_LEASE = "r2-cleanup";
 
-async function leaseCall<T>(client: PoolClient, sql: string, params: unknown[]): Promise<T | null> {
-  await client.query("begin");
-  try {
-    await client.query("set local role maintenance_service");
-    const value = (await client.query<{ value: T }>(sql, params)).rows[0]?.value ?? null;
-    await client.query("commit");
-    return value;
-  } catch (error) {
-    await client.query("rollback").catch(() => undefined);
-    throw error;
-  }
+async function maintenanceRows<T>(client:PoolClient,sql:string,params:unknown[]=[]):Promise<T[]>{
+  await client.query("begin");try{await client.query("set local role maintenance_service");const result=await client.query<T&Record<string,unknown>>(sql,params);await client.query("commit");return result.rows as T[];}catch(error){await client.query("rollback").catch(()=>undefined);throw error;}
 }
+async function leaseCall<T>(client:PoolClient,sql:string,params:unknown[]):Promise<T|null>{return(await maintenanceRows<{value:T}>(client,sql,params))[0]?.value??null;}
 
 type Counts = {
   scanned: number;
@@ -81,31 +73,23 @@ async function handle(req: NextRequest) {
 
     runId = await recordRun(client, null, dryRun, graceHours, counts, "running");
 
-    // listObjects uses ListObjectsV2 continuation tokens until every page has
-    // been consumed. Only the application-owned uploads/ namespace is scanned.
-    const objects = await storage.list("uploads/");
-    counts.scanned = objects.length;
-
-    const dbFiles = await client.query<{ storage_path: string }>(
-      "select distinct storage_path from public.uploaded_files where storage_path is not null",
-    );
-    const dbPaths = new Set(dbFiles.rows.map((r) => r.storage_path));
-    counts.references = dbPaths.size;
-
-    const orphans = findCleanupCandidates(objects, dbPaths, graceHours);
-    counts.orphans = orphans.length;
-
-    for (const orphan of orphans) {
-      if (dryRun) continue;
-      try {
-        await storage.remove(orphan.key);
-        counts.deleted += 1;
-      } catch (e) {
-        counts.failures += 1;
-        // Object keys can include a user filename; log only the error class.
-        console.error("[r2-cleanup] object deletion failed", (e as { name?: string }).name ?? "storage-error");
-      }
+    // Retry a bounded deletion batch before orphan scanning. Metadata remains until R2 confirms deletion.
+    const deletions=await maintenanceRows<{id:string;school_id:string;storage_path:string}>(client,"select * from public.claim_file_deletions(20)");
+    for(const item of deletions){
+      let success=false;let error:string|null=null;
+      try{await storage.remove(item.storage_path);success=true;}catch(e){error=(e as {name?:string}).name??"storage-error";counts.failures++;}
+      await maintenanceRows(client,"select public.finish_file_deletion_worker($1,$2,$3)",[item.id,success,error]);
     }
+
+    const cursor=(await maintenanceRows<{continuation_token:string|null}>(client,"select public.storage_cleanup_cursor($1) as continuation_token",[CLEANUP_LEASE]))[0];
+    const page=await storage.listPage({prefix:"uploads/",continuationToken:cursor?.continuation_token??undefined,maxKeys:500});
+    counts.scanned=page.objects.length;
+    const keys=page.objects.map((object)=>object.key);
+    const refs=keys.length?await maintenanceRows<{storage_path:string}>(client,"select * from public.storage_referenced_paths($1::text[])",[keys]):[];
+    const dbPaths=new Set(refs.map((row)=>row.storage_path));counts.references=dbPaths.size;
+    const orphans=findCleanupCandidates(page.objects,dbPaths,graceHours);counts.orphans=orphans.length;
+    for(const orphan of orphans){if(dryRun)continue;try{await storage.remove(orphan.key);counts.deleted++;}catch(e){counts.failures++;console.error("[r2-cleanup] object deletion failed",(e as {name?:string}).name??"storage-error");}}
+    await maintenanceRows(client,"select public.advance_storage_cleanup_cursor($1,$2,$3)",[CLEANUP_LEASE,page.nextToken??null,page.objects.length]);
 
     const status = counts.failures === 0 ? "completed" : "partial";
     await recordRun(client, runId, dryRun, graceHours, counts, status);
@@ -118,6 +102,8 @@ async function handle(req: NextRequest) {
       [dryRun ? "objects_would_delete" : "objects_deleted"]: dryRun ? counts.orphans : counts.deleted,
       failures: counts.failures,
       grace_period_hours: graceHours,
+      deletion_retries: deletions.length,
+      has_more: Boolean(page.nextToken),
       run_id: runId,
     }, { status: counts.failures === 0 ? 200 : 207 });
   } catch (e) {

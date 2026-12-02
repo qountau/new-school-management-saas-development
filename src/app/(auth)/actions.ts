@@ -6,6 +6,7 @@ import type { ActionState } from "@/lib/action-types";
 import { failed, parseForm, safe } from "@/lib/actions";
 import { registerUser, startSession, verifyLogin } from "@/lib/auth";
 import { email, text } from "@/lib/validation";
+import { passwordSchema } from "@/lib/password-policy";
 
 const loginSchema = z.object({ email, password: text(1, 200) });
 
@@ -24,8 +25,7 @@ export async function login(_prev: ActionState, fd: FormData): Promise<ActionSta
 const registerSchema = z.object({
   full_name: text(2, 120),
   email,
-  password: z.string({ message: "v.required" }).min(8, { message: "v.password" }).max(200, { message: "v.tooLong" })
-    .regex(/[A-Za-z]/, { message: "v.password" }).regex(/\d/, { message: "v.password" }),
+  password: passwordSchema,
   accept: z.literal("on", { message: "v.accept" }),
 });
 

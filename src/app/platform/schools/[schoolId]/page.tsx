@@ -111,14 +111,14 @@ export default async function SchoolPage({ params, searchParams }: { params: Pro
       )}
 
       {tab === "owners" && (
-        <Section title="School owners" description="Owners run the school. If an owner is locked out, create a fresh one-time setup link and send it to them.">
+        <Section title="School owners" description="Owners run the school. Activation and recovery instructions are delivered directly through configured email.">
           {owners.length === 0 ? <EmptyState title="No active owner" description="This school has nobody who can manage it. Contact support before it is used." /> : (
             <ul className="divide-y divide-line">
               {owners.map((o) => (
                 <li key={o.email ?? o.since} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                   <div><p className="font-medium">{o.name ?? "Owner"}</p><p className="text-[13px] text-muted">{o.email}{o.phone ? ` · ${o.phone}` : ""} · since {d(o.since)}</p></div>
                   {o.email && (
-                    <ActionModal action={issueSetupLinkAction} trigger="Create setup link" title="Create a new setup link" ownerLabel={s.name}
+                    <ActionModal action={issueSetupLinkAction} trigger="Send activation email" title="Send owner activation email" ownerLabel={s.name}
                       description={`This creates a one-time link for ${o.email} to choose a new password. It replaces any earlier link and signs them out of other devices when used.`} submitLabel="Create link">
                       <input type="hidden" name="school_id" value={s.id} /><input type="hidden" name="email" value={o.email} />
                     </ActionModal>

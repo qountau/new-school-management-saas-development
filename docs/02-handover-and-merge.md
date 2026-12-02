@@ -1,5 +1,7 @@
 # 02 — Handover and merging with the other project
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 > **2026-12-02 update:** Supabase SSR authentication is now implemented in `src/lib/auth.ts`, `src/proxy.ts`, and `/auth/callback`. Production refuses `AUTH_PROVIDER=local`. Older instructions below that say to replace or remove `src/lib/auth.ts` are superseded; live provider configuration and authorized Preview verification remain owner actions.
 
 ## Important: what this repository is

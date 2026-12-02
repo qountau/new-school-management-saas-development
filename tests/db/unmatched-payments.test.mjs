@@ -98,7 +98,7 @@ before(async () => {
 
   // Create an unmatched payment
   unmatchedPaymentId = (await root(
-    "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 'amount_mismatch', 'pending_review') returning id",
+    "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, expected_amount, expected_currency, provider_amount, provider_currency, evidence_status, evidence_source, evidence_confirmed_at, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 50000, 'TZS', 50000, 'TZS', 'provider_confirmed', 'provider_api', now(), 'amount_mismatch', 'pending_review') returning id",
     [schoolA, `pay260101-${tag}`, invoiceA]
   )).rows[0].id;
 
@@ -138,7 +138,7 @@ describe("Unmatched Payment Resolution Validation", () => {
         "select public.resolve_unmatched_payment($1, 'applied', 'Test resolution note', $2)",
         [unmatchedPaymentId, wrongAmountPayment]
       ),
-      /amount does not match/i
+      /verified provider evidence/i
     );
   });
 
@@ -150,14 +150,14 @@ describe("Unmatched Payment Resolution Validation", () => {
         "select public.resolve_unmatched_payment($1, 'applied', 'Test resolution note', $2)",
         [unmatchedPaymentId, wrongCurrencyPayment]
       ),
-      /currency does not match/i
+      /verified provider evidence/i
     );
   });
 
   test("Rejects payment already used for another resolution", async () => {
     // Create another unmatched payment
     const unmatched2 = (await root(
-      "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 'amount_mismatch', 'pending_review') returning id",
+      "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, expected_amount, expected_currency, provider_amount, provider_currency, evidence_status, evidence_source, evidence_confirmed_at, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 50000, 'TZS', 50000, 'TZS', 'provider_confirmed', 'provider_api', now(), 'amount_mismatch', 'pending_review') returning id",
       [schoolA, `pay260101-${tag}-2`, invoiceA]
     )).rows[0].id;
 
@@ -173,14 +173,14 @@ describe("Unmatched Payment Resolution Validation", () => {
         "select public.resolve_unmatched_payment($1, 'applied', 'Second resolution note', $2)",
         [unmatched2, validPaymentId]
       ),
-      /already been used/i
+      /already used/i
     );
   });
 
   test("Accepts valid payment for correct invoice", async () => {
     // Create fresh unmatched payment and valid payment
     const unmatched3 = (await root(
-      "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 'amount_mismatch', 'pending_review') returning id",
+      "insert into public.unmatched_payments (domain, school_id, order_id, invoice_id, amount, currency, expected_amount, expected_currency, provider_amount, provider_currency, evidence_status, evidence_source, evidence_confirmed_at, reason, status) values ('school_fee', $1, $2, $3, 50000, 'TZS', 50000, 'TZS', 50000, 'TZS', 'provider_confirmed', 'provider_api', now(), 'amount_mismatch', 'pending_review') returning id",
       [schoolA, `pay260101-${tag}-3`, invoiceA]
     )).rows[0].id;
 

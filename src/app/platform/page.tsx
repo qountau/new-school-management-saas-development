@@ -24,7 +24,7 @@ export default async function PlatformOverviewPage() {
   return (
     <>
       <PageHeader title="Platform overview" description="Schools, subscriptions and activity across ShuleDesk. Figures exclude closed schools and never include student-level data."
-        actions={<Link href="/platform/schools/new" className="btn btn-primary"><Plus className="size-4" aria-hidden />New school</Link>} />
+        actions={<><Link href="/platform/unmatched-payments" className="btn btn-secondary">Payment review</Link><Link href="/platform/schools/new" className="btn btn-primary"><Plus className="size-4" aria-hidden />New school</Link></>} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Metric index={0} label="Schools" value={n(o.schools_live)} sub={`${n(o.schools_active)} active · ${n(o.new_30d)} new in 30 days`} />

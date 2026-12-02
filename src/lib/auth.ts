@@ -1,88 +1,81 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
+import { authPool } from "@/db/auth";
+
+export type DeliveryResult={accepted:boolean;delivery:"sent"|"failed";detail?:"configuration"|"transport"|"database"};
+export type OwnerActivationResult={userId:string;account:"created"|"legacy"|"existing";credential:"active"|"activation_pending";delivery:"not_needed"|"sent"|"failed"};
+const normalized=(email:string)=>email.trim().toLowerCase();
+const errorKind=(error:unknown):DeliveryResult["detail"]=>{
+  const message=error instanceof Error?error.message:"";
+  return /SMTP_|MAIL_FROM|unavailable|configured/i.test(message)?"configuration":/database|relation|connect|timeout/i.test(message)?"database":"transport";
+};
 
 /** Better Auth is the only production authentication protocol. */
-export async function registerUser(input: { email: string; password: string; fullName: string }): Promise<string | null> {
-  try {
-    const result = await auth.api.signUpEmail({
-      body: { email: input.email.trim().toLowerCase(), password: input.password, name: input.fullName.trim(), callbackURL: "/login?verified=1" },
-      headers: await headers(),
-    });
+export async function registerUser(input:{email:string;password:string;fullName:string}):Promise<string|null>{
+  try{
+    const result=await auth.api.signUpEmail({body:{email:normalized(input.email),password:input.password,name:input.fullName.trim(),callbackURL:"/login?verified=1"},headers:await headers()});
     return result.user.id;
-  } catch {
+  }catch(error){
+    console.error("[auth] registration rejected",error instanceof Error?error.name:"auth-error");
     return null;
   }
 }
-
-export async function verifyLogin(email: string, password: string): Promise<string | null> {
-  try {
-    const result = await auth.api.signInEmail({
-      body: { email: email.trim().toLowerCase(), password, callbackURL: "/dashboard", rememberMe: true },
-      headers: await headers(),
-    });
-    if ("twoFactorRedirect" in result && result.twoFactorRedirect) return "mfa-required";
+export async function verifyLogin(email:string,password:string):Promise<string|null>{
+  try{
+    const result=await auth.api.signInEmail({body:{email:normalized(email),password,callbackURL:"/dashboard",rememberMe:true},headers:await headers()});
+    if("twoFactorRedirect" in result&&result.twoFactorRedirect)return "mfa-required";
     return result.user.id;
-  } catch {
-    return null;
-  }
+  }catch{return null;}
 }
-
 /** Session cookies are issued atomically by Better Auth's Next.js integration. */
-export async function startSession(_userId: string): Promise<void> {}
-
-export async function endSession(): Promise<void> {
-  await auth.api.signOut({ headers: await headers() });
+export async function startSession(_userId:string):Promise<void>{}
+export async function endSession():Promise<void>{await auth.api.signOut({headers:await headers()});}
+export async function getSessionUserId():Promise<string|null>{return (await auth.api.getSession({headers:await headers()}))?.user.id??null;}
+export async function getUserEmail(userId:string):Promise<string|null>{const s=await auth.api.getSession({headers:await headers()});return s?.user.id===userId?s.user.email:null;}
+export async function getAuthAssurance(userId:string):Promise<{twoFactorEnabled:boolean;fresh:boolean}|null>{
+  const s=await auth.api.getSession({headers:await headers()});if(!s||s.user.id!==userId)return null;
+  const user=s.user as typeof s.user&{twoFactorEnabled?:boolean};
+  return{twoFactorEnabled:user.twoFactorEnabled===true,fresh:Date.now()-new Date(s.session.createdAt).getTime()<=10*60*1000};
 }
 
-export async function getSessionUserId(): Promise<string | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
-  return session?.user.id ?? null;
+export async function requestPasswordReset(email:string):Promise<DeliveryResult>{
+  try{
+    await auth.api.requestPasswordReset({body:{email:normalized(email),redirectTo:"/reset"},headers:await headers()});
+    return{accepted:true,delivery:"sent"};
+  }catch(error){return{accepted:false,delivery:"failed",detail:errorKind(error)};}
+}
+export async function resetPassword(token:string,newPassword:string):Promise<boolean>{
+  try{await auth.api.resetPassword({body:{token:token.trim(),newPassword}});return true;}catch{return false;}
 }
 
-export async function getUserEmail(userId: string): Promise<string | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
-  return session?.user.id === userId ? session.user.email : null;
-}
-
-export async function getAuthAssurance(userId: string): Promise<{ twoFactorEnabled: boolean; fresh: boolean } | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session || session.user.id !== userId) return null;
-  const user = session.user as typeof session.user & { twoFactorEnabled?: boolean };
-  return {
-    twoFactorEnabled: user.twoFactorEnabled === true,
-    fresh: Date.now() - new Date(session.session.createdAt).getTime() <= 10 * 60 * 1000,
-  };
-}
-
-export async function requestPasswordReset(email: string): Promise<null> {
-  await auth.api.requestPasswordReset({
-    body: { email: email.trim().toLowerCase(), redirectTo: "/reset" },
-    headers: await headers(),
-  });
-  return null;
-}
-
-export async function resetPassword(token: string, newPassword: string): Promise<boolean> {
-  try {
-    await auth.api.resetPassword({ body: { token: token.trim(), newPassword } });
-    return true;
-  } catch {
-    return false;
+/** Create or inspect an owner identity, then send one non-sensitive activation email when needed. */
+export async function provisionOwnerAccount(input:{email:string;fullName:string}):Promise<OwnerActivationResult>{
+  const email=normalized(input.email);
+  const existing=(await authPool.query<{id:string;verified:boolean;provenance:string|null}>(
+    `select id,"emailVerified" as verified,"verificationProvenance" as provenance from better_auth."user" where email=$1`,[email])).rows[0];
+  let userId=existing?.id; let account:OwnerActivationResult["account"]="existing";
+  if(!userId){
+    const legacy=(await authPool.query<{id:string}>("select id::text from auth.users where lower(email)=$1",[email])).rows[0];
+    userId=legacy?.id??randomUUID(); account=legacy?"legacy":"created";
+    const client=await authPool.connect();
+    try{
+      await client.query("begin");
+      await client.query(`insert into better_auth."user"(id,name,email,"emailVerified","verificationProvenance") values($1,$2,$3,false,'owner_activation_pending')`,[userId,input.fullName.trim(),email]);
+      await client.query("select public.sync_better_auth_identity($1::uuid,$2,$3)",[userId,email,input.fullName.trim()]);
+      await client.query("commit");
+    }catch(error){await client.query("rollback").catch(()=>undefined);throw error;}finally{client.release();}
   }
+  const credential=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth.account where "userId"=$1 and "providerId"='credential' and password is not null) as ok`,[userId])).rows[0]?.ok??false;
+  if(credential&&existing?.verified)return{userId,account,credential:"active",delivery:"not_needed"};
+  await authPool.query(`update better_auth."user" set "verificationProvenance"='owner_activation_pending' where id=$1 and not "emailVerified"`,[userId]);
+  const sent=await requestPasswordReset(email);
+  return{userId,account,credential:"activation_pending",delivery:sent.delivery};
 }
-
-/** Platform provisioning creates the Better Auth credential and mails verification. */
-export async function createUser(input: { email: string; password: string; fullName: string }): Promise<string | null> {
-  return registerUser(input);
+export async function requestOwnerActivation(email:string):Promise<DeliveryResult>{
+  const exists=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth."user" where email=$1) as ok`,[normalized(email)])).rows[0]?.ok;
+  if(!exists)return{accepted:true,delivery:"sent"}; // non-enumerating result
+  return requestPasswordReset(email);
 }
-
-/** Never return recovery secrets to an administrator; delivery is email-only. */
-export async function createPasswordSetupLink(email: string): Promise<null> {
-  await requestPasswordReset(email);
-  return null;
-}
-
-export async function isRateLimited(_email: string): Promise<boolean> {
-  return false; // Better Auth enforces the shared database-backed endpoint limiter.
-}
+export async function isRateLimited(_email:string):Promise<boolean>{return false;}

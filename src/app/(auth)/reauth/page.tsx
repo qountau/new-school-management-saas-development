@@ -1,0 +1,2 @@
+import { beginReauthentication } from "./actions";
+export default function ReauthenticatePage(){return <main className="mx-auto max-w-md space-y-5 p-6"><h1 className="text-2xl font-semibold">Reauthentication required</h1><p>This sensitive platform action requires a new password and two-factor sign-in. Continue to revoke the current session and sign in again.</p><form action={beginReauthentication}><button className="btn btn-primary" type="submit">Continue securely</button></form></main>}

@@ -1,5 +1,7 @@
 # Supabase Auth Migration Guide
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 > **Implementation status (2026-12-02):** The production adapter, SSR cookies, PKCE callback, email recovery, owner provisioning, and fail-closed provider selection are implemented. This document is retained as migration/rollback background. Live Supabase configuration, user migration, MFA policy, email delivery, and Preview verification are **not verified** and remain release blockers.
 
 ## Overview

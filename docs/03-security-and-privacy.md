@@ -1,5 +1,7 @@
 # 03 — Security and privacy decisions
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 ## Decisions
 
 1. **RLS is an independent layer.** The DAL checks permissions (`need()`), and PostgreSQL enforces the same rules even if the DAL is bypassed. Tests run SQL directly as `authenticated` users.

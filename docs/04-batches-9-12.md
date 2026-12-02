@@ -1,5 +1,7 @@
 # 04 — Batches 9–12 completion notes
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 This file records how Batches 9–12 were completed on top of the Batches 1–8 codebase, following the original architecture (SQL migrations as the source of record, SECURITY DEFINER RPCs for every state change, RLS on every table, permission checks in both the DAL and the database).
 
 ## Migrations

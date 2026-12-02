@@ -1,5 +1,7 @@
 # 01 — Analysis and architecture
 
+> **Historical document — superseded.** The current runtime is Neon PostgreSQL, self-managed Better Auth, Kysely/SQL and private Cloudflare R2. Do not follow Supabase, Drizzle push, or removed bootstrap instructions here. Use `README.md` and `docs/remediation/ENGINEERING_REMEDIATION_REPORT_NEON_BETTER_AUTH_R2_2026-12-02.md`.
+
 Status legend: **Built & verified** (executed and tested in this repository) · **Built, unverified** (code exists, could not be executed here) · **Planned** (not started).
 
 ## 1. Requirements analysis (summary)

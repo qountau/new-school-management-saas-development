@@ -26,6 +26,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      AUTH_DATABASE_URL: postgres://better_auth_runtime:ci-auth-only@localhost:5432/shuledesk_test
       DATABASE_URL_UNPOOLED: postgres://postgres:postgres@localhost:5432/shuledesk_test
       DB_APP_ROLE: authenticated
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-ci-only-better-auth-secret
@@ -50,8 +51,13 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: npm test
-      - name: Fresh PostgreSQL migration
-        run: npm run migrate
+      - name: Fresh PostgreSQL migration and isolated auth login
+        shell: bash
+        run: |
+          npm run migrate
+          PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
+          alter role better_auth_runtime login password 'ci-auth-only';
+          SQL
       - name: Previous-state upgrade and migration idempotency
         run: npm run test:migrations
       - name: Database integration and isolation tests

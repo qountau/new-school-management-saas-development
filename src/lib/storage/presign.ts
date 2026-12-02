@@ -1,5 +1,5 @@
 // S3-compatible (Cloudflare R2) signing. Config is passed in so this can be tested without environment variables.
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { ChecksumMode, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { sha256HexToBase64 } from "./keys";
 
@@ -42,10 +42,10 @@ export async function presignDownload(client: S3Client, c: R2Config, o: { key: s
   );
 }
 
-export async function headObject(client: S3Client, c: R2Config, key: string): Promise<{ size: number; contentType: string | null } | null> {
+export async function headObject(client: S3Client, c: R2Config, key: string): Promise<{ size: number; contentType: string | null; checksumSha256: string | null } | null> {
   try {
-    const r = await client.send(new HeadObjectCommand({ Bucket: c.bucket, Key: key }));
-    return { size: Number(r.ContentLength ?? 0), contentType: r.ContentType ?? null };
+    const r = await client.send(new HeadObjectCommand({ Bucket: c.bucket, Key: key, ChecksumMode: ChecksumMode.ENABLED }));
+    return { size: Number(r.ContentLength ?? 0), contentType: r.ContentType ?? null, checksumSha256: r.ChecksumSHA256 ?? null };
   } catch (e) {
     const err = e as { name?: string; $metadata?: { httpStatusCode?: number } };
     if (err.name === "NotFound" || err.$metadata?.httpStatusCode === 404) return null;
@@ -57,31 +57,13 @@ export async function deleteObject(client: S3Client, c: R2Config, key: string): 
   await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
 }
 
-export async function listObjects(client: S3Client, c: R2Config, prefix?: string): Promise<Array<{ key: string; size: number; lastModified: Date }>> {
-  const objects: Array<{ key: string; size: number; lastModified: Date }> = [];
-  let continuationToken: string | undefined;
-
-  do {
-    const response = await client.send(new ListObjectsV2Command({
-      Bucket: c.bucket,
-      Prefix: prefix,
-      ContinuationToken: continuationToken,
-    }));
-
-    if (response.Contents) {
-      for (const obj of response.Contents) {
-        if (obj.Key && obj.LastModified) {
-          objects.push({
-            key: obj.Key,
-            size: obj.Size ?? 0,
-            lastModified: obj.LastModified,
-          });
-        }
-      }
-    }
-
-    continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
-  } while (continuationToken);
-
+export async function listObjectPage(client:S3Client,c:R2Config,o:{prefix:string;continuationToken?:string;maxKeys?:number}){
+  const response=await client.send(new ListObjectsV2Command({Bucket:c.bucket,Prefix:o.prefix,ContinuationToken:o.continuationToken,MaxKeys:Math.min(o.maxKeys??500,1000)}));
+  const objects=(response.Contents??[]).flatMap((item)=>item.Key&&item.LastModified?[{key:item.Key,size:item.Size??0,lastModified:item.LastModified}]:[]);
+  return{objects,nextToken:response.IsTruncated?response.NextContinuationToken:undefined};
+}
+export async function listObjects(client:S3Client,c:R2Config,prefix=""){
+  const objects:Array<{key:string;size:number;lastModified:Date}>=[];let continuationToken:string|undefined;
+  do{const page=await listObjectPage(client,c,{prefix,continuationToken});objects.push(...page.objects);continuationToken=page.nextToken;}while(continuationToken);
   return objects;
 }
