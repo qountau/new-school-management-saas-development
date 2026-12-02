@@ -4,6 +4,7 @@ import { authPool } from "@/db/auth";
 import { checkAuthDatabaseReadiness,publicReadiness } from "@/lib/auth-db-readiness";
 import {checkDatabaseTargets} from "@/lib/database-target";
 import {mailConfigurationReadiness} from "@/lib/mail-config";
+import {schoolAzamPayEnvironment} from "@/lib/payments/azampay/environment";
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string};
@@ -25,11 +26,14 @@ export async function GET(){
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
   const mail=mailConfigurationReadiness();
   checks.mail=mail.ok?{status:"ok"}:{status:"error",code:mail.code};
-  checks.payment_provider=configured(["AZAMPAY_APP_NAME","AZAMPAY_CLIENT_ID","AZAMPAY_CLIENT_SECRET","AZAMPAY_API_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
+  const schoolPaymentsEnabled=process.env.ONLINE_PAYMENTS_ENABLED?.trim()==="on";
+  const schoolPaymentEnvironment=schoolAzamPayEnvironment();
+  checks.payment_provider=!schoolPaymentsEnabled?{status:"warning",code:"disabled"}:!schoolPaymentEnvironment.ok?{status:"error",code:schoolPaymentEnvironment.code}:{status:"warning",code:"school_credentials_unverified"};
+  checks.platform_payment_provider=configured(["PLATFORM_AZAMPAY_APP_NAME","PLATFORM_AZAMPAY_CLIENT_ID","PLATFORM_AZAMPAY_CLIENT_SECRET","PLATFORM_AZAMPAY_API_KEY","PLATFORM_AZAMPAY_ENVIRONMENT"])?{status:"warning",code:"configured_unverified"}:{status:"warning",code:"not_configured"};
   checks.storage=configured(["R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET"])?{status:"ok"}:{status:"warning",code:"not_configured"};
   checks.sms_provider=configured(["BEEM_API_KEY","BEEM_SECRET_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
 
-  const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration,checks.mail].some((c)=>c.status==="error");
+  const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration,checks.mail,checks.payment_provider].some((c)=>c.status==="error");
   const warning=Object.values(checks).some((c)=>c.status==="warning");
   const status=requiredFailed?"unhealthy":warning?"degraded":"healthy";
   return NextResponse.json({status,checks,timestamp:new Date().toISOString()},{status:requiredFailed?503:200,headers:{"Cache-Control":"no-store","X-Health-Status":status}});

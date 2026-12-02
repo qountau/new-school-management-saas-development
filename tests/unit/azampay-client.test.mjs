@@ -13,7 +13,9 @@
 // Database-dependent tests live in tests/db/.
 
 import assert from "node:assert/strict";
-import { describe, test, beforeEach, afterEach, mock } from "node:test";
+import { describe, test, afterEach } from "node:test";
+import {getHosts,isAllowlistedHost,toAzamPayPhone} from "../../src/lib/payments/azampay/config.ts";
+import {AzamPayError,clearTokenCache,mnoCheckout,transactionStatus} from "../../src/lib/payments/azampay/client.ts";
 
 // We need to mock global fetch before importing the client.
 // Since the client uses node's built-in fetch, we'll intercept it.
@@ -233,7 +235,6 @@ describe("AzamPay API Contract Tests", () => {
   });
 
   test("Phone number conversion: E.164 to AzamPay format", () => {
-    const toAzamPayPhone = (e164) => e164.replace(/^\+/, "");
     assert.equal(toAzamPayPhone("+255712345678"), "255712345678");
     assert.equal(toAzamPayPhone("255712345678"), "255712345678");
   });
@@ -270,15 +271,23 @@ describe("AzamPay API Contract Tests", () => {
   });
 });
 
+describe("actual AzamPay client retry and timeout policy",()=>{
+  afterEach(()=>restoreFetch());
+  test("checkout maps timeout safely and never retries POST",async()=>{let calls=0;originalFetch=globalThis.fetch;globalThis.fetch=async()=>{calls++;if(calls===1)return{ok:true,status:200,text:async()=>JSON.stringify(tokenResponse.body)};throw Object.assign(new Error("socket detail"),{name:"AbortError"});};const cfg={...sandboxConfig,clientId:"timeout-post"};await assert.rejects(mnoCheckout(cfg,{accountNumber:"255712345678",amount:"50000",currency:"TZS",provider:"Airtel",externalId:"timeout-post"}),error=>error instanceof AzamPayError&&error.message==="Request timed out"&&!error.message.includes("socket"));assert.equal(calls,2);clearTokenCache(cfg);});
+  test("status GET retries one transient network failure only",async()=>{let calls=0;originalFetch=globalThis.fetch;globalThis.fetch=async()=>{calls++;if(calls===1)return{ok:true,status:200,text:async()=>JSON.stringify(tokenResponse.body)};throw new Error("network unavailable");};const cfg={...sandboxConfig,clientId:"retry-get"};await assert.rejects(transactionStatus(cfg,{pgReferenceId:"ref",bankName:"Airtel"}),error=>error instanceof AzamPayError&&error.code==="network-error");assert.equal(calls,3);clearTokenCache(cfg);});
+});
+
 describe("AzamPay Production Host Verification", () => {
-  test("sandbox hosts match official docs", () => {
-    assert.equal("https://authenticator-sandbox.azampay.co.tz", "https://authenticator-sandbox.azampay.co.tz");
-    assert.equal("https://sandbox.azampay.co.tz", "https://sandbox.azampay.co.tz");
+  test("sandbox hosts match the reviewed allowlist", () => {
+    assert.deepEqual(getHosts("sandbox"),{authBaseUrl:"https://authenticator-sandbox.azampay.co.tz",apiBaseUrl:"https://sandbox.azampay.co.tz"});
+    assert.equal(isAllowlistedHost("https://sandbox.azampay.co.tz/azampay/mno/checkout","sandbox"),true);
+    assert.equal(isAllowlistedHost("https://checkout.azampay.co.tz/azampay/mno/checkout","sandbox"),false);
+    assert.equal(isAllowlistedHost("https://sandbox.azampay.co.tz.evil.invalid/","sandbox"),false);
   });
 
-  test("production hosts match official docs", () => {
-    // Verified against multiple SDKs (Dart, Node.js, Go)
-    assert.equal("https://authenticator.azampay.co.tz", "https://authenticator.azampay.co.tz");
-    assert.equal("https://checkout.azampay.co.tz", "https://checkout.azampay.co.tz");
+  test("production hosts match the reviewed allowlist", () => {
+    assert.deepEqual(getHosts("production"),{authBaseUrl:"https://authenticator.azampay.co.tz",apiBaseUrl:"https://checkout.azampay.co.tz"});
+    assert.equal(isAllowlistedHost("https://checkout.azampay.co.tz/azampay/gettransactionstatus","production"),true);
+    assert.equal(isAllowlistedHost("https://sandbox.azampay.co.tz/","production"),false);
   });
 });
