@@ -40,6 +40,7 @@ const invCount = async (student) =>
 before(async () => {
   await c.connect();
   await c.query("begin");
+  await c.query("update public.system_settings set value='off' where key='self_service_school_registration'");
   for (const n of ["platform", "owner", "bursar", "head", "plain"]) U[n] = await newUser(n);
   await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
 });

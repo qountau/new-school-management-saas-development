@@ -9,6 +9,7 @@ import { requireUser } from "@/lib/context";
 import { one, withUser } from "@/lib/db";
 import { slugify } from "@/lib/slug";
 import { optEmail, optPhone, optText, text } from "@/lib/validation";
+import { canProvisionSchool } from "@/lib/onboarding-policy";
 
 const schema = z.object({
   name: text(2, 200),
@@ -25,6 +26,9 @@ const schema = z.object({
 export async function registerSchool(_prev: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
     const ctx = await requireUser();
+    if (!await canProvisionSchool(ctx)) {
+      return { ok: false, messageKey: "onb.inviteOnlyBody", ts: Date.now() };
+    }
     const p = parseForm(schema, fd);
     if (!p.ok) return p.state;
     const d = p.data;
