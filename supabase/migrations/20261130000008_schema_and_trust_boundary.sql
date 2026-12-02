@@ -141,6 +141,7 @@ returns jsonb language sql security definer set search_path = '' stable as $$
   select jsonb_build_object(
     'school_id', o.school_id, 'order_id', o.order_id, 'order_status', o.status,
     'amount', o.amount::text, 'currency', o.currency,
+    'invoice_id', o.invoice_id,
     'gateway_transid', o.gateway_transid,
     'gateway_provider', o.provider,
     'mno_provider', o.gateway_reference,

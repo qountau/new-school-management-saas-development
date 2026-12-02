@@ -1,5 +1,5 @@
 // S3-compatible (Cloudflare R2) signing. Config is passed in so this can be tested without environment variables.
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { sha256HexToBase64 } from "./keys";
 
@@ -55,4 +55,33 @@ export async function headObject(client: S3Client, c: R2Config, key: string): Pr
 
 export async function deleteObject(client: S3Client, c: R2Config, key: string): Promise<void> {
   await client.send(new DeleteObjectCommand({ Bucket: c.bucket, Key: key }));
+}
+
+export async function listObjects(client: S3Client, c: R2Config, prefix?: string): Promise<Array<{ key: string; size: number; lastModified: Date }>> {
+  const objects: Array<{ key: string; size: number; lastModified: Date }> = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const response = await client.send(new ListObjectsV2Command({
+      Bucket: c.bucket,
+      Prefix: prefix,
+      ContinuationToken: continuationToken,
+    }));
+
+    if (response.Contents) {
+      for (const obj of response.Contents) {
+        if (obj.Key && obj.LastModified) {
+          objects.push({
+            key: obj.Key,
+            size: obj.Size ?? 0,
+            lastModified: obj.LastModified,
+          });
+        }
+      }
+    }
+
+    continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  return objects;
 }

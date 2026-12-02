@@ -312,7 +312,7 @@ begin
            row_number() over (partition by o.school_id order by o.next_check_at, o.id) as rn
     from public.platform_checkout_orders o
     where o.next_check_at is not null and o.next_check_at <= now()
-      and (o.status in ('pending', 'processing')
+      and (o.status in ('pending', 'processing', 'failed', 'cancelled')
            or (o.status = 'expired' and o.closed_at > now() - interval '24 hours'))
   ),
   picked as (            -- fair: round-robin across schools, oldest due first

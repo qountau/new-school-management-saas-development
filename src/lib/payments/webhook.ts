@@ -70,6 +70,7 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       mno_provider: string | null;
       initiated_by: string | null;
       currency: string | null;
+      invoice_id: string | null;
     };
 
     // PROVIDER VALIDATION: check gateway identity (azampay vs historical selcom)
@@ -112,8 +113,33 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
     if (outcome === "paid") {
       if (amount === null) {
-        await log(client, config.school_id, orderId, "sync", { status: statusResp }, "no-amount");
-        return { ok: false, status: 502, message: "Amount not confirmed by gateway" };
+        // Provider confirmed payment but amount is missing - record for staff review
+        await client.query("begin");
+        try {
+          await client.query("set local role settlement_service");
+          const providerCurrency = (statusResp.data?.[0]?.currency ?? config.currency ?? "TZS").trim().toUpperCase();
+          await client.query(
+            "select public.record_unmatched_payment('school_fee',$1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            [
+              config.school_id, 
+              orderId, 
+              config.invoice_id, // Pass the actual invoice ID
+              config.amount, // Use order amount as best estimate
+              /^[A-Z]{3}$/.test(providerCurrency) ? providerCurrency : config.currency,
+              transId, 
+              reference, 
+              "amount_mismatch", // Amount unverified
+              config.order_status,
+            ],
+          );
+          await client.query("commit");
+          await log(client, config.school_id, orderId, "sync", { status: statusResp }, "unverified-amount");
+          return { ok: true, status: 200, message: "Payment held for review (amount unverified)" };
+        } catch (e) {
+          await client.query("rollback").catch(() => undefined);
+          await log(client, config.school_id, orderId, "sync", { error: (e as Error).message }, "unmatched-error");
+          return { ok: false, status: 500, message: "Could not record payment for review" };
+        }
       }
 
       // CURRENCY must be confirmed by the PROVIDER and equal the order's currency;
@@ -156,8 +182,8 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       try {
         await client.query("set local role settlement_service");
         const tokenResult = await client.query<{ token: string }>(
-          "select public.issue_settlement_token($1, $2, $3, $4, $5, $6, 'school_fee') as token",
-          [config.school_id, orderId, config.amount, providerCurrency, transId, reference],
+          "select public.issue_settlement_token($1, $2, $3, $4, $5, $6, $7) as token",
+          [config.school_id, orderId, config.amount, providerCurrency, transId, reference, 'school_fee'],
         );
         const token = tokenResult.rows[0]?.token;
         if (!token) throw new Error("Failed to issue settlement token");

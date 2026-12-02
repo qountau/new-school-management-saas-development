@@ -1,6 +1,6 @@
 import "server-only";
 import type { S3Client } from "@aws-sdk/client-s3";
-import { deleteObject, headObject, makeClient, presignDownload, presignUpload, type R2Config } from "./presign";
+import { deleteObject, headObject, listObjects, makeClient, presignDownload, presignUpload, type R2Config } from "./presign";
 
 /** Cloudflare R2 settings from the environment. R2_ENDPOINT is only for testing against another S3-compatible server. */
 function config(): R2Config | null {
@@ -28,4 +28,8 @@ export const storage = {
   presignDownload: (o: Parameters<typeof presignDownload>[2]) => { const { c, client } = connect(); return presignDownload(client, c, o); },
   head: (key: string) => { const { c, client } = connect(); return headObject(client, c, key); },
   remove: (key: string) => { const { c, client } = connect(); return deleteObject(client, c, key); },
+  list: (prefix?: string) => { const { c, client } = connect(); return listObjects(client, c, prefix); },
 };
+
+// Export for direct use in cron jobs
+export { listObjects, deleteObject } from "./presign";

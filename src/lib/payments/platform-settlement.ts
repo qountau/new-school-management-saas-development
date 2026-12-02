@@ -103,8 +103,8 @@ export async function settleVerifiedPlatformPayment(
 
     await client.query("set local role settlement_service");
     const token = (await client.query<{ token: string }>(
-      "select public.issue_settlement_token($1,$2,$3,$4,$5,$6,'platform_subscription') as token",
-      [order.school_id, order.order_id, v.amount, v.currency, v.transId, v.reference],
+      "select public.issue_settlement_token($1,$2,$3,$4,$5,$6,$7) as token",
+      [order.school_id, order.order_id, v.amount, v.currency, v.transId, v.reference, 'platform_subscription'],
     )).rows[0]?.token;
     if (!token) throw new Error("Settlement token was not issued");
 
