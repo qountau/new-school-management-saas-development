@@ -24,6 +24,7 @@
     "secrets:reencrypt": "node scripts/secrets-reencrypt.mjs",
     "test:storage": "tsx --import ./tests/storage/register.mjs --test tests/storage/*.test.mjs",
     "test:e2e": "playwright test",
+    "test:e2e:dev": "PLAYWRIGHT_SERVER_MODE=development playwright test",
     "r2:selftest": "tsx scripts/r2-selftest.mts"
   },
   "dependencies": {
