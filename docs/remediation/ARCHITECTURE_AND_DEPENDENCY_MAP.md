@@ -1,6 +1,6 @@
 # ShuleDesk current architecture and dependency map
 
-Verified from exact `master` commit `8d7b55988efc975bbd9b8b2199be96efa967b4c4` on 2026-12-02. This document replaces its historical Supabase-era content; the architecture remains Neon PostgreSQL plus self-managed Better Auth.
+Verified from exact merged `master` commit `a19b2b769dafcedbd873537b155366e372a0fef2` (PR #7) on 2026-12-02. This document replaces its historical Supabase-era content; the architecture remains Neon PostgreSQL plus self-managed Better Auth.
 
 ## Runtime layers
 
@@ -11,7 +11,7 @@ Verified from exact `master` commit `8d7b55988efc975bbd9b8b2199be96efa967b4c4` o
 | Request context | `src/lib/context.ts`, `src/proxy.ts` | Resolves Better Auth session to `auth.users`, active school memberships, canonical role keys/permissions and platform-admin status. |
 | Application database | `src/db/index.ts`, `src/lib/db.ts` | Pooled app connection enters restricted `authenticated` role and transaction-local subject; no owner credential is used for request authorization. |
 | DAL/business actions | `src/dal/**`, route/action modules | Parameterized SQL under `withUser`; explicit permission checks plus PostgreSQL RLS/security-definer guards. |
-| Canonical schema | `db/migrations/*.sql` | 54 forward migrations; constraints, composite tenant keys, RLS, safe security-definer functions, grants and audit records. |
+| Canonical schema | `db/migrations/*.sql` | 55 forward migrations; constraints, composite tenant keys, RLS, safe security-definer functions, grants and audit records. |
 | Private storage | `src/dal/files.ts`, `src/lib/storage/**` | Reservation/quota, tenant-prefixed keys, checksum/metadata confirmation, short-lived signed URLs, durable deletion/retry and read-only dry-run. |
 | School payments | `src/lib/payments/gateway.ts`, `src/lib/payments/webhook.ts`, school payment routes | Per-school encrypted credentials, explicit environment, exact provider evidence and domain-bound one-time settlement token. |
 | Platform billing | `src/lib/payments/platform-*`, platform payment routes | Separate credentials/tables/token domain, leased reconciliation and late-payment review. |
@@ -29,7 +29,7 @@ Platform provisioning uses `/platform/schools/new` → platform-admin action →
 
 ### Staff onboarding
 
-`/join` → staff-only request action → `public.request_staff_registration()` → pending request. `/settings/staff-requests` requires canonical member-management permission → `public.review_staff_registration()` → canonical active `school_memberships` plus `membership_roles` role assignment and audit. The repair tracked by JOIN-001/STAFF-001 must remove all legacy `school_members` assumptions.
+`/join` → staff-only request action → `public.request_staff_registration()` → pending request. `/settings/staff-requests` navigation, page and actions require canonical `members.manage`; `public.review_staff_registration()` independently enforces it and creates canonical active `school_memberships` plus `membership_roles` with audit. Migration 55 removed effective legacy `school_members` assumptions. Rejection reasons are trimmed and constrained to 3–300 characters in application and SQL.
 
 ### Parent onboarding
 
@@ -43,7 +43,7 @@ School checkout action → provider order → AzamPay status verification → ex
 
 ### Platform subscription settlement
 
-Platform checkout → separate provider credentials/order tables → five-minute leased reconciliation → exact provider evidence → platform-domain settlement token → platform payment/receipt/invoice/subscription renewal. It cannot write school-fee settlement state.
+All active members may read plan/usage data. Only `settings.manage` holders or platform administrators receive the checkout control. The API rechecks authorization and invoice/school binding before provider readiness, while `public.create_platform_checkout()` remains the final independent database boundary. Platform checkout then uses separate provider credentials/order tables → five-minute leased reconciliation → exact provider evidence → platform-domain settlement token → platform payment/receipt/invoice/subscription renewal. It cannot write school-fee settlement state.
 
 ## Elevated database roles
 

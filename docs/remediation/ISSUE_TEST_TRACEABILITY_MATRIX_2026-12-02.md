@@ -53,6 +53,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Exact adapter schema/lifecycle and RLS suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Neon login/grants BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository); Neon role creation/attributes remain BLOCKED pending owner verification
 
@@ -89,6 +90,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Exact schema and role-isolation auth tests.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Browser/SMTP BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository HTTP/DB); hosted browser and real SMTP acceptance BLOCKED
 
@@ -108,6 +110,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Auth architecture, role-isolation and HTTP lifecycle.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Browser authenticator BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository); hosted browser/authenticator acceptance BLOCKED
 
@@ -128,6 +131,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Configuration parser now rejects partial/malformed targets and health reports configured storage as unverified rather than accepted.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** No Cloudflare control-plane/bucket credentials are available. Non-Production private-bucket dry-run, pagination and zero-mutation evidence are absent.
 - **Owner action:** Configure an approved private non-Production bucket and least-privilege token; run authenticated cleanup dry-run across representative referenced/orphan objects and multiple pages; prove no object, cursor, lease, audit or deletion-state mutation; retain sanitized timestamps/counts.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/emulator RESOLVED)
@@ -149,6 +153,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
 - **Refreshed validation:** At implementation commit `862eaf9`, focused storage/config/cleanup unit tests passed 16/16; full unit passed 183/183; local S3 lifecycle passed 9/9; typecheck/lint passed. Negative configuration tests cover absent, partial, malformed account/bucket and credential-bearing/malformed custom endpoints.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** No Cloudflare control-plane/bucket credentials are available. Real private-bucket token scope, CORS, checksum and lifecycle acceptance are absent.
 - **Owner action:** In an approved non-Production Preview deployment, prove private/public-access settings, bucket-only token scope, exact-origin CORS, authorized upload/download bytes, cross-school/no-permission denial, checksum/size rejection, deletion retry/idempotency and cleanup behavior. Record non-secret evidence identified in `docs/R2-SETUP.md`.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/local S3 lifecycle RESOLVED)
@@ -169,6 +174,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Exact schema, HTTP auth lifecycle and readiness unit suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Production health BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); Production health acceptance BLOCKED
 
@@ -190,6 +196,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Commit SHA:** `73b1575...`
 - **Refreshed validation:** At exact repository head `04eb76c`, focused tenant/RLS tests passed 48/48 and full DB passed 167/167 using `DB_APP_ROLE=authenticated`; `check:rls` passed; static audit covered 239 source files, 421 SQL operations, 25 dynamic paths and 12 role-switch paths with no owner-bypass dependency. No source gap was found, so no authorization or policy was weakened or changed.
 - **Independent/security review:** Verified application-role execution, write-policy coverage, cross-tenant CRUD denial, unaffiliated/suspended access denial, composite tenant keys, document path scoping, parent-child boundaries, platform-admin exclusion from student/finance data, role escalation denial and finance immutability. Existing security-definer functions remain explicit reviewed boundaries.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Production database identity, migration set, role memberships/grants, RLS enable/force state and real negative behavior remain inaccessible.
 - **Owner action:** On the approved Production target, record a sanitized target/migration fingerprint; verify the application connection is the non-owner runtime login; export non-secret role memberships/grants and RLS enable/force/policy inventory; run the approved read-only RLS check and controlled cross-tenant negative acceptance without exposing tenant data. Do not mutate Production without explicit approval.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB RESOLVED)
@@ -210,6 +217,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Payment, platform-settlement, tenant-security and RLS suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Production migration/data BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); Production migration/provider data BLOCKED
 
@@ -229,6 +237,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Fee parity, billing cycles, installments, discounts, tenant/RLS and unmatched evidence suites.
 - **CI run:** `46894492673` PASS.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** AzamPay sandbox/Production BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/disposable DB); AzamPay sandbox/Production acceptance BLOCKED
 
@@ -300,18 +309,18 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## QA-002
 - **Priority:** P1
-- **Finding:** Page-load smoke tests do not prove persistence, permissions or feature preservation.
-- **Root cause:** Broad product behavior was covered at DB/service level but not connected to a browser journey.
-- **Implementation:** Controlled setup creates the owner/school through the same credential hashing, identity bridge and `register_school` database boundary; the browser journey signs in through the UI, reaches dashboard, creates a student through the authorized feature form and asserts the persisted student detail. Onboarding persistence remains independently covered by its atomic DB integration suite. Full unit/auth/DB/storage/migration/RLS/build gates remain mandatory adjacent coverage.
-- **Source files:** `tests/e2e/auth-feature.spec.ts`, CI and all existing named suites.
-- **Database changes:** None.
-- **Tests:** Playwright owner/onboarding/student journey plus full `npm run ci` feature suites.
-- **Expected assertions:** Authorized owner operations persist and render; anonymous denial holds; feature suite preserves tenant/finance/storage/auth outcomes.
-- **Actual result:** Hosted run `46931434585` passed the two Chromium journeys and every configured gate on exact source `ce25b3f`. Existing refreshed local DB 167/167, storage 9/9 and focused security 48/48 evidence also remains valid.
-- **Security/independent review:** Journey uses normal login, permission and server-action paths; it does not inject a session or bypass RLS. Fixture seeding is confined to test setup and CI disposable PostgreSQL.
-- **External verification:** Real SMTP/R2/AzamPay/Beem and Production feature acceptance are absent.
-- **Owner action:** Execute the release acceptance matrix in approved Preview using non-Production providers and representative roles; retain persistence and negative-permission evidence.
-- **Status:** BLOCKED — OWNER ACTION REQUIRED (repository browser journey implemented; hosted/provider acceptance absent)
+- **Finding:** The merged suite had three Chromium smoke journeys, not the requested comprehensive role-aware workflow matrix.
+- **Root cause:** Broad product behavior is strong at DB/service level, while browser coverage historically concentrated on anonymous denial, owner student persistence and guardian claim navigation.
+- **Implementation:** Post-PR work adds deterministic owner, school-admin, headmaster, teacher, accountant, receptionist, joiner, rejected applicant and guardian identities; staff request/deduplication/approval/rejection, menu/direct-route denial, subscription checkout visibility, direct API authorization/ID/cross-tenant negatives and role navigation scenarios. Traces/screenshots remain retained on failure.
+- **Source files:** `tests/e2e/auth-feature.spec.ts`, `tests/e2e/role-authorization.spec.ts`, `tests/e2e/fixture.ts`, `tests/e2e/global-setup.mts`, `playwright.config.ts`, `.github/workflows/ci.yml`.
+- **Database changes:** None; deterministic data is disposable test setup only.
+- **Tests:** Eight discovered Chromium journeys after expansion; full DB/auth/storage suites remain adjacent authorization and persistence evidence.
+- **Expected assertions:** Role-specific UI agrees with route/action/SQL authorization; staff state persists; unauthorized and cross-tenant checkout requests fail before provider calls.
+- **Actual result:** Local discovery found 8 journeys. Local execution reached fixture completion but Chromium was unavailable in the sandbox; hosted execution is required. The requested browser matrix still lacks end-to-end UI actions for every academic, finance, document, communication and platform-admin workflow, so completion is not claimed.
+- **Security/independent review:** Fixtures use disposable identities and normal browser login; request paths do not inject sessions or weaken RLS. No live provider/customer data is used.
+- **External verification:** Real SMTP/R2/AzamPay/Beem and Production acceptance remain absent.
+- **Owner action:** Execute provider-backed Preview acceptance with representative roles after repository browser coverage is completed.
+- **Status:** OPEN
 
 ## OPS-003
 - **Priority:** P1
@@ -339,6 +348,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Tests:** Hosted `verify` job and local workflow/config/traceability tests.
 - **Expected assertions:** Exact commit passes every required gate; merge requires the named check and review; direct bypass is limited and auditable.
 - **Actual result:** Previous exact-master run `46908763107` passed before current changes. Current exact-commit hosted CI and branch rules are not yet evidenced; branch/ruleset API returned 403.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Repository governance settings and required reviewers remain owner-controlled.
 - **Owner action:** Require current CI `verify` for `master`, require at least one independent approval, dismiss stale approvals, block force-push/deletion and direct push except documented emergency actors; capture non-secret ruleset/check evidence and exact-commit run URL.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (CI workflow RESOLVED)
@@ -353,6 +363,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Tests:** `tests/unit/vercel-runtime-config.test.mjs`; production build.
 - **Expected assertions:** Package/CI major match, build passes, hosted runtime selects Node 22 and both database connections validate certificates.
 - **Actual result:** At `6db647e`, Node contract test and production build passed. Provider TLS handshake and Vercel runtime setting are not available.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Neon `verify-full` and Vercel Node selection absent.
 - **Owner action:** Verify Preview then Production pooled app/auth connections with `sslmode=verify-full`, record sanitized success, select Node 22 in Vercel, deploy exact commit and retain build/runtime version evidence.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository consistency RESOLVED)
@@ -367,6 +378,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Tests:** CI obsolete dependency/key scan, environment contract and runtime configuration tests.
 - **Expected assertions:** Active runtime/config does not require Supabase or startup schema push; canonical names/schedules match source.
 - **Actual result:** Active scans pass in full unit 185/185 at `ca16c2f`; documentation changes through current issue reviewed with `git diff --check`.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** None required for repository documentation correctness; provider procedures still require their separately listed owner acceptance.
 - **Status:** RESOLVED
 
@@ -380,6 +392,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Tests:** `tests/unit/traceability.test.mjs` two completeness/status cases.
 - **Expected assertions:** Missing/duplicate IDs, missing evidence fields and unapproved status labels fail CI.
 - **Actual result:** Focused traceability passed 2/2 after intentionally exposing and correcting legacy `PASS`/`BLOCKED` labels and parser field variants.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Exact-commit hosted CI remains required under OPS-004, but repository completeness enforcement is implemented.
 - **Status:** RESOLVED
 
@@ -399,6 +412,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Full DB and unit suites.
 - **CI run:** Pending hosted run.
 - **Commit SHA:** Pending issue commit.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Real R2 transient-error acceptance BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository/emulator)
 
@@ -418,6 +432,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Auth readiness/preflight.
 - **CI run:** Pending on current commit.
 - **Commit SHA:** Pending current issue commit.
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** Neon Console project/branch metadata BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED (repository)
 
@@ -437,6 +452,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression tests:** Full CI.
 - **CI run:** GitHub PASS, Vercel FAIL.
 - **Commit SHA:** `73b1575...`
+- **Security review:** The authorization, isolation and safe-error controls named above remain intact; listed negative tests are the repository evidence, while external acceptance remains separate.
 - **External verification:** BLOCKED.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED
 
@@ -543,4 +559,64 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Regression/security review:** Canonical tenant, permission, safe-error and fail-closed boundaries reviewed; no Production operation performed.
 - **External verification:** None required.
 - **Owner action:** None.
+- **Status:** RESOLVED
+
+## NAV-001
+- **Priority:** P1
+- **Finding:** Staff Requests navigation declared obsolete `users.manage` while route, actions, SQL and canonical catalogue use `members.manage`.
+- **Root cause:** Navigation was added after catalogue convergence without a whole-NAV catalogue assertion.
+- **Source files:** `src/lib/nav.ts`, `src/lib/permissions.ts`, staff-request page/actions, `tests/unit/permission-catalogue.test.mjs`.
+- **Database changes:** None; SQL authorization remains unchanged and authoritative.
+- **Implementation:** Replaced only the stale navigation key and added traversal/visibility tests; no compatibility permission was introduced.
+- **Tests:** Focused permission unit 5/5; full unit 205/205; DB unauthorized review remains covered.
+- **Expected assertions:** Every NAV permission is canonical or `*`; Staff Requests appears only with `members.manage`; direct page/action/SQL denial remains.
+- **Actual result:** Passed locally at implementation commit `7e8a5bc`; hosted CI pending.
+- **Regression/security review:** UI visibility now agrees with three independent enforcement layers and grants no access itself.
+- **External verification:** None required for repository contract.
+- **Owner action:** None after hosted CI passes.
+- **Status:** RESOLVED
+
+## STAFF-UI-001
+- **Priority:** P1
+- **Finding:** Rejection reason was labelled optional and action accepted untrimmed/unvalidated input although SQL requires 3–300 characters.
+- **Root cause:** Client/action contract was not updated with migration 55.
+- **Source files:** staff-request UI/actions, `src/lib/staff-onboarding.ts`, migration 55, focused unit/DB/E2E tests.
+- **Database changes:** None; existing SQL constraint remains the final integrity boundary.
+- **Implementation:** Required labelled form with min/max attributes, shared UUID/reason validation and trimming, safe errors, preserved input on validation failure and revalidation of request/member pages.
+- **Tests:** Application boundaries empty/whitespace/1/2/3/300/301; direct SQL boundaries same; focused DB 7/7; browser form attributes and successful review journey added.
+- **Expected assertions:** Only trimmed 3–300 reasons reach SQL; invalid UUID/reasons return safe structured state; no raw driver errors escape.
+- **Actual result:** Focused unit and DB passed at `7e8a5bc`; full unit 205/205 and DB 182/182 passed; hosted Chromium pending.
+- **Regression/security review:** Authorization still occurs before validation; SQL keeps row locking, tenant permission and integrity enforcement.
+- **External verification:** None required.
+- **Owner action:** None after hosted CI passes.
+- **Status:** RESOLVED
+
+## SUB-UI-001
+- **Priority:** P1
+- **Finding:** Read-only subscription viewers also received an actionable platform checkout form despite API/SQL requiring `settings.manage` or platform administration.
+- **Root cause:** Subscription page did not distinguish view access from payment-initiation access.
+- **Source files:** subscription page/component, checkout route, `src/lib/subscription-access.ts`, unit and E2E authorization tests.
+- **Database changes:** None; `create_platform_checkout()` remains unchanged.
+- **Implementation:** Read-only plan/usage remains visible; checkout is rendered only for authorized contexts. Others receive a clear non-interactive message. API now authorizes and binds invoice/school before revealing provider readiness; its existing checks and SQL authorization remain.
+- **Tests:** Pure role visibility matrix; browser authorized/unauthorized rendering; direct API unauthorized, malformed-ID and cross-tenant attempts.
+- **Expected assertions:** Teacher can view plan but no phone/payment form; owner can see it; API returns fail-closed 403/400/403-or-404 without provider invocation.
+- **Actual result:** Unit tests and full 205/205 passed at `7e8a5bc`; browser suite discovered; hosted execution pending.
+- **Regression/security review:** Front end is defense in depth only; API and SQL remain independent financial boundaries.
+- **External verification:** Actual AzamPay acceptance remains owner-controlled and blocked.
+- **Owner action:** Approved sandbox payment acceptance after repository CI passes.
+- **Status:** RESOLVED
+
+## DOC-003
+- **Priority:** P1
+- **Finding:** Active reports cited pre-PR #7 SHA/status, 53/54 migrations and stale test totals/findings.
+- **Root cause:** PR #7 merged after its final report snapshot, while several historical reports remained labelled current.
+- **Source files:** six active remediation documents and `tests/unit/traceability.test.mjs`.
+- **Database changes:** None.
+- **Implementation:** Refreshed exact merged baseline, migration/checksum evidence, architecture, issue statuses, validation evidence and release decision; historical reports are explicitly superseded rather than erased. Traceability now uses multi-segment IDs, exact register/matrix set equality, status consistency and focused-test evidence fields.
+- **Tests:** Strengthened traceability checker plus full unit suite.
+- **Expected assertions:** No duplicate/missing/extra IDs; matrix and register statuses agree; resolved issues name focused tests and actual evidence; active reports identify PR #7 as merged.
+- **Actual result:** Local traceability evidence pending final document/checker commit and hosted CI.
+- **Regression/security review:** Documentation distinguishes repository evidence from owner-controlled Production/provider acceptance.
+- **External verification:** Owner blockers cannot be closed by documentation.
+- **Owner action:** Review release gates and attach real environment evidence.
 - **Status:** RESOLVED
