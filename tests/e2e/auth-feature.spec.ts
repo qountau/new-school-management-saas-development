@@ -11,7 +11,7 @@ test("verified owner signs in and persists an authorized student",async({page})=
  const sessionCookies=(await page.context().cookies()).filter(cookie=>cookie.name.includes("shuledesk"));
  expect(sessionCookies.length).toBeGreaterThan(0);
  if(production)expect(sessionCookies.every(cookie=>cookie.secure)).toBe(true);
- await page.goto("/students/new");await page.locator('[name="first_name"]').fill("Amina");await page.locator('[name="last_name"]').fill("Acceptance");await page.locator('[name="gender"]').selectOption("female");await page.locator('[name="date_of_birth"]').fill("2015-06-15");await page.locator('form:has([name="first_name"]) button[type="submit"]').click();await expect(page).toHaveURL(/\/students\//);await expect(page.getByText("Amina Acceptance",{exact:false})).toBeVisible();
+ await page.goto("/students/new");await page.locator('[name="first_name"]').fill("Amina");await page.locator('[name="last_name"]').fill("Acceptance");await page.locator('[name="gender"]').selectOption("female");await page.locator('[name="date_of_birth"]').fill("2015-06-15");await page.locator('form:has([name="first_name"]) button[type="submit"]').click();await expect(page).toHaveURL(/\/students\//);await expect(page.getByRole("heading",{name:"Amina Acceptance",exact:true})).toBeVisible();
 });
 
 test("guardian claim succeeds and redirects instead of returning a framework error",async({page})=>{
