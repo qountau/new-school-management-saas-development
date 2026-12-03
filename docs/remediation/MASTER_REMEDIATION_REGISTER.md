@@ -2,7 +2,7 @@
 
 **Authoritative task register**
 **Established:** 2026-12-02
-**Verified baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (`origin/master`, merged PR #20)
+**Verified baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (`origin/master`, merged PR #21)
 **Working branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -16,21 +16,21 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 ## Baseline facts
 
-- `origin/master` is `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57`; the assigned branch was fast-forwarded to it before this cycle. No branch switch, master write, force push, deployment, Production operation, or provider setting change occurred.
+- `origin/master` is `34efb1d524fc95f8566df4118aba4279206d9072`; the assigned branch was fast-forwarded to it before this cycle. No branch switch, master write, force push, deployment, Production operation, or provider setting change occurred.
 - PR #19 was externally merged as `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03` despite its incomplete/draft warning and failing exact-head checks. Commit `60104d9` was then pushed to master; workflow `47126931939` failed Quality and Database/identity. This chronology is release-control evidence, not acceptance.
 - Historical master `f8099de25f3453380251e6ecfd1b8df712521c02` (PR #16) contained 58 migrations. PR #17 merged migrations 59–60 as current master `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
 - PR #17 was merged by another actor without a submitted GitHub review despite its `DO NOT MERGE` classification. Exact candidate run `47091584638` passed all six mandatory jobs.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
 - PR #18 merged migration 61 and OWNER-001/OWNER-002 as current master `0d000ec125c097ae09a98ca414f443f57667a754`; candidate runs `47098618985` and `47099105835` passed, but no formal review was submitted.
-- Audited baseline `a2a2ae5` contains 64 immutable migrations, including merged migrations 62–64. This branch adds forward-only migration 65 for explicit SMS provider-acceptance semantics; migrations 1–64 remain unmodified.
-- PR #20 merged as `a2a2ae5` without submitted review despite its draft warning. Post-merge workflow `47140478144` passed all mandatory jobs; governance remains owner-controlled.
+- Audited baseline `34efb1d` contains 65 immutable migrations, including merged migration 65. This branch adds forward-only migrations 66–67 for guardian communication revocation and atomic subscription usage; migrations 1–65 remain unmodified.
+- PR #21 merged as `34efb1d` without a submitted review despite its draft warning. Post-merge workflow `47164520179` passed all mandatory jobs; governance remains owner-controlled.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `a2a2ae5`, merged PR #20, 64 immutable migrations, and passed post-merge run `47140478144` reconciled; older failed evidence retained |
+| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `34efb1d`, merged PR #21, 65 immutable migrations, and passed post-merge run `47164520179` reconciled; older evidence retained |
 | 1 | OWNER-001 | P0 | Minimum-data owner identity boundary | VERIFIED COMPLETE | Preserve migration 61 and rerun restricted-login, rollback and identity-path evidence |
 | 2 | OWNER-002 | P0 | Atomic, idempotent and recoverable school provisioning | VERIFIED COMPLETE | Preserve migration 61; rerun parallel convergence and activation recovery evidence |
 | 3 | AUTH-001 | P0 | Authentication target/readiness contract (historical predecessor to AUTH-004A) | VERIFIED COMPLETE | Prior code evidence retained; Production state remains owner-controlled |
@@ -38,14 +38,14 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
 | 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
 | 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
-| 8 | DB-001 | P0 | Database login and role contract | VERIFIED COMPLETE | Read-only preflight and separate owner/runtime/auth CI login contract passed exact-head run `47162540085`; actual Neon Production membership remains owner-controlled |
+| 8 | DB-001 | P0 | Database login and role contract | IMPLEMENTED — NOT VERIFIED | Preflight now checks PostgreSQL 16 SET/INHERIT/ADMIN membership options; exact-head CI and Neon Production evidence pending |
 | 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | VERIFIED COMPLETE | Migration 62 explicit maintenance/SMS/settlement allowlists passed fresh/upgrade, RLS audit and cross-role denials in `47134256727` |
 | 10 | DB-003 | P0 | Restricted worker database execution | VERIFIED COMPLETE | Fake UUID removed; short role transactions and actual RPC/cross-table denial tests passed run `47134256727` |
 | 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | VERIFIED COMPLETE | Migration 63 binds TOTP/recovery completion to the resulting session; password freshness/enrollment alone denied; run `47138348097` passed |
 | 12 | TENANT-001 | P0 | Trusted school context | VERIFIED COMPLETE | Existing forged selector/context negatives and exact-head DB/browser suites passed `47138348097` |
 | 13 | TENANT-002 | P0 | RLS coverage and policy correctness | VERIFIED COMPLETE | Static catalog audit plus non-superuser behavior suites passed `47138348097` |
 | 14 | TENANT-003 | P0 | Adversarial cross-school operations | VERIFIED COMPLETE | Existing cross-school CRUD/file/finance and pooled concurrency regression passed `47138348097` |
-| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | VERIFIED COMPLETE | Linked/unlinked/revoked portal RLS and role-browser regression passed `47138348097` |
+| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | IMPLEMENTED — NOT VERIFIED | Migration 66 binds outbox/notifications to active links and preserves sibling access/history; focused DB and exact-head CI pending |
 | 16 | AUTHZ-001 | P0 | Role and method-level permission consistency | VERIFIED COMPLETE | Behavioral exact-permission/pre-DB denial tests plus linked/revoked/cross-school DB/browser regressions passed `47162540085` |
 | 17 | AUTHZ-002 | P0 | Platform administration authorization | NOT STARTED | Genuine MFA plus function/action audit |
 | 18 | FIN-001 | P0 | Provider-authoritative payment verification | VERIFIED COMPLETE | Exact provider identity/amount/currency/reference and malformed-response suites passed `47138348097` |
@@ -55,7 +55,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | VERIFIED COMPLETE | STARTTLS success, no-STARTTLS and invalid-cert rejection, bounded timeouts and transport cleanup passed `47138348097` |
 | 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | BLOCKED — EXTERNAL ACCESS REQUIRED | Code distinguishes submission failure and lifecycle state; real recipient delivery requires owner/provider evidence |
 | 24 | SMS-001 | P1 | Truthful Beem configuration and health | VERIFIED COMPLETE | Credentials, sender validity, dispatch toggle and configured-unverified states are distinct; run `47138348097` passed |
-| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | VERIFIED COMPLETE | Separate provider/report boundaries, conservative classification, migration 65 acceptance state, fresh/upgrade DB and crash/concurrency regressions passed `47162540085` |
+| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | IMPLEMENTED — NOT VERIFIED | Migration 67 atomically reserves student/staff/SMS capacity, counts ambiguous outcomes, and tenant-authorizes usage; multi-connection tests/CI pending |
 | 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | VERIFIED COMPLETE | Health reports configuration/enabled/unverified states without provider-success claims or secrets; run `47138348097` passed |
 | 27 | R2-001 | P1 | Tenant-safe private file authorization | VERIFIED COMPLETE | Production HTTP endpoints fail closed; private tenant/key/presign/tamper/storage suites passed `47138348097` |
 | 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | VERIFIED COMPLETE | Reference/race/recovery/dry-run/retry/restricted-worker suites passed `47138348097`; live R2 remains external |
@@ -66,7 +66,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 33 | RUNTIME-002 | P1 | Certificate-verified PostgreSQL TLS | NOT STARTED | verify-full source tests and owner verification |
 | 34 | SEC-001 | P0 | Complete application security review | NOT STARTED | Negative reproduction and correction for every confirmed issue |
 | 35 | GOV-001 | P1 | Enforced branch protection and independent review | BLOCKED — EXTERNAL ACCESS REQUIRED | Owner settings and bypass evidence |
-| 36 | DOC-001 | P1 | Current documentation and exact evidence | IMPLEMENTING | Baseline/PR #20/migration 65 chronology reconciled; exact-head evidence and new PR remain pending |
+| 36 | DOC-001 | P1 | Current documentation and exact evidence | IMPLEMENTING | Baseline/PR #21/migrations 66–67 reconciled; exact-head evidence and new unmerged PR pending |
 
 ## Historical issue retention
 

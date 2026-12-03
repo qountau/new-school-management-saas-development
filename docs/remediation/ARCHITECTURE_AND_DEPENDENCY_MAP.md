@@ -1,7 +1,7 @@
 # ShuleDesk Architecture and Dependency Map
 
-**Verified repository baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (`origin/master`, merged PR #20)
-**Inventory:** 64 immutable baseline migrations plus branch migration 65; Better Auth `1.7.29`; Node `22.x`
+**Verified repository baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (`origin/master`, merged PR #21)
+**Inventory:** 65 immutable baseline migrations plus branch migrations 66–67; Better Auth `1.7.29`; Node `22.x`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 This is the current Phase-0 map. Earlier dated reports remain historical evidence.
@@ -16,6 +16,7 @@ This is the current Phase-0 map. Earlier dated reports remain historical evidenc
 - PR #18 merged migration 61 at `0d000ec125c097ae09a98ca414f443f57667a754`. Runs `47098618985` and `47099105835` passed; PR #18 nevertheless had no submitted review.
 - PR #19 merged externally as `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03` despite its incomplete warning and failed checks. Direct master commit `60104d920af52a4359da9424c76d26e19ca6eaad` followed; run `47126931939` failed Quality and Database/identity.
 - PR #20 merged migrations 62–64 as baseline `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` without a submitted review despite its draft warning. Post-merge run `47140478144` passed all mandatory jobs; governance and Production validation remained unresolved.
+- PR #21 merged migration 65 as baseline `34efb1d524fc95f8566df4118aba4279206d9072` without a submitted review despite its draft warning. Post-merge run `47164520179` passed all mandatory jobs; governance and Production validation remain unresolved.
 
 These references preserve audit chronology; they do not convert missing independent review or owner-controlled acceptance into completion.
 

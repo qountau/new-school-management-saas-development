@@ -4,11 +4,12 @@
 
 Use Neon's pooled connection string as `DATABASE_URL` for the Next.js runtime. Use the direct connection string as `DATABASE_URL_UNPOOLED` only in migration/admin jobs. The migration command refuses the pooled-only configuration. These URLs may and should use different PostgreSQL logins; a grant made to the migration owner does not grant anything to the runtime login.
 
-The `DATABASE_URL` login is a dedicated `LOGIN NOINHERIT` identity and must be a direct member of exactly `authenticated`, `maintenance_service`, `settlement_service`, and `sms_service`. It must not be superuser, owner, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or replication-capable. The service roles remain `NOLOGIN`. An authorized Neon owner configures the named runtime identity after migrations, substituting the reviewed identifier (never interpolating untrusted input):
+The `DATABASE_URL` login is a dedicated `LOGIN NOINHERIT` identity and must be a direct member of exactly `authenticated`, `maintenance_service`, `settlement_service`, and `sms_service`. Every PostgreSQL 16 membership must have `SET TRUE`, `INHERIT FALSE`, and `ADMIN FALSE`: workers explicitly use `SET LOCAL ROLE`, privileges must not be inherited, and the runtime login must not delegate roles. It must not be superuser, owner, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or replication-capable. The service roles remain `NOLOGIN`. An authorized Neon owner configures the named runtime identity after migrations, substituting the reviewed identifier (never interpolating untrusted input):
 
 ```sql
 alter role shuledesk_app_runtime login noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
-grant authenticated, maintenance_service, settlement_service, sms_service to shuledesk_app_runtime;
+grant authenticated, maintenance_service, settlement_service, sms_service to shuledesk_app_runtime
+  with inherit false, set true;
 ```
 
 Do not run that example automatically or against an unconfirmed project/branch. From an approved operator environment, run `DATABASE_URL='…' npm run runtime:preflight`. This read-only check reports stable categories for missing roles, missing memberships, unexpected memberships, inheritance, login state, or elevated attributes without printing the URL or provider error. Run it separately against Preview and Production and retain sanitized output with the deployment SHA. CI creates separate migration-owner, runtime, and Better Auth logins and runs the same preflight, but disposable CI evidence does not establish Neon Production grants.

@@ -111,7 +111,7 @@ export async function parentDashboard(ctx: SchoolCtx, today: string) {
        from public.students st 
        join public.student_guardians sg on sg.student_id = st.id and sg.school_id = st.school_id
        join public.guardians g on g.id = sg.guardian_id and g.school_id = st.school_id
-       where st.school_id = $1 and g.email = $3
+       where st.school_id = $1 and g.email = $3 and sg.active
        order by st.first_name`, [s, today, ctx.email]);
 
     // 🟢 FIXED: Strictly filter payments by the logged-in parent's email
@@ -121,7 +121,7 @@ export async function parentDashboard(ctx: SchoolCtx, today: string) {
        join public.students st on st.school_id = p.school_id and st.id = p.student_id
        join public.student_guardians sg on sg.student_id = st.id and sg.school_id = st.school_id
        join public.guardians g on g.id = sg.guardian_id and g.school_id = st.school_id
-       where p.school_id = $1 and g.email = $2
+       where p.school_id = $1 and g.email = $2 and sg.active
        order by p.received_on desc, p.created_at desc limit 5`, [s, ctx.email]);
 
     return { children, payments };
