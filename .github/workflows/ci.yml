@@ -66,6 +66,20 @@ jobs:
           path: test-results/
           if-no-files-found: warn
           retention-days: 14
+      - name: Surface sanitized database diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f test-results/auth-role-privileges.json ]; then
+            diagnostic="$(tr -d '\n\r' < test-results/auth-role-privileges.json)"
+            echo "::error title=AUTH-003 privilege contract::$diagnostic"
+            {
+              echo '### AUTH-003 privilege contract'
+              echo '```json'
+              cat test-results/auth-role-privileges.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: npm run test:auth
       - run: npm run test:storage
 
