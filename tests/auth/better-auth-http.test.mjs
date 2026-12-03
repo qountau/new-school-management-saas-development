@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import net from "node:net";
 import {after,before,test} from "node:test";
 import {createOTP} from "@better-auth/utils/otp";
 import {base32} from "@better-auth/utils/base32";
 import pg from "pg";
 import {auth} from "../../src/lib/better-auth.ts";
 import {authPool} from "../../src/db/auth.ts";
+import {startStartTlsSmtp} from "./smtp-fixture.mjs";
 
-let smtp;const smtpMessages=[];
+let smtp,previousTls;
 const root=new pg.Client({connectionString:process.env.DATABASE_URL});
 const email=`http-${randomUUID()}@test.local`,oldPassword="Lifecycle-Test-Password-42!";let password=oldPassword,userId;
-before(async()=>{smtp=net.createServer(socket=>{socket.setEncoding("utf8");socket.write("220 test\r\n");let buffer="",data=false,message="";socket.on("data",chunk=>{buffer+=chunk;while(buffer.includes("\r\n")){const i=buffer.indexOf("\r\n"),line=buffer.slice(0,i);buffer=buffer.slice(i+2);if(data){if(line==="."){data=false;smtpMessages.push(message);message="";socket.write("250 queued\r\n");}else message+=`${line}\n`;continue;}const cmd=line.toUpperCase();if(cmd.startsWith("EHLO"))socket.write("250-test\r\n250 AUTH PLAIN\r\n");else if(cmd.startsWith("AUTH"))socket.write("235 authenticated\r\n");else if(cmd.startsWith("MAIL")||cmd.startsWith("RCPT"))socket.write("250 ok\r\n");else if(cmd==="DATA"){data=true;socket.write("354 go\r\n");}else if(cmd==="QUIT"){socket.write("221 bye\r\n");socket.end();}}});});await new Promise((resolve,reject)=>{smtp.once("error",reject);smtp.listen(0,"127.0.0.1",resolve);});Object.assign(process.env,{SMTP_HOST:"127.0.0.1",SMTP_PORT:String(smtp.address().port),SMTP_USER:"mailer",SMTP_PASSWORD:"test-password",MAIL_FROM:"ShuleDesk <noreply@example.invalid>"});await root.connect();});
-after(async()=>{if(userId){await root.query('delete from better_auth."user" where id=$1',[userId]).catch(()=>{});await root.query('delete from auth.users where id=$1',[userId]).catch(()=>{});}await Promise.all([root.end(),authPool.end(),new Promise(resolve=>smtp.close(resolve))]);});
+before(async()=>{smtp=await startStartTlsSmtp();previousTls=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED="0";Object.assign(process.env,{SMTP_HOST:"127.0.0.1",SMTP_PORT:String(smtp.port),SMTP_USER:"mailer",SMTP_PASSWORD:"test-password",MAIL_FROM:"ShuleDesk <noreply@example.invalid>"});await root.connect();});
+after(async()=>{if(userId){await root.query('delete from better_auth."user" where id=$1',[userId]).catch(()=>{});await root.query('delete from auth.users where id=$1',[userId]).catch(()=>{});}if(previousTls===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=previousTls;await Promise.all([root.end(),authPool.end(),smtp.close()]);});
 const call=(path,body,cookie)=>auth.handler(new Request(`https://example.invalid/api/auth${path}`,{method:body?"POST":"GET",headers:{origin:"https://example.invalid",...(body?{"content-type":"application/json"}:{}),...(cookie?{cookie}:{})},body:body?JSON.stringify(body):undefined}));
 const cookieOf=response=>{const values=response.headers.getSetCookie?.()??[];if(values.length)return values.map(value=>value.split(";",1)[0]).join("; ");return response.headers.get("set-cookie")?.match(/([^;,\s]*better-auth[^=]*=[^;,]+)/g)?.join("; ")??"";};
 
@@ -21,7 +21,7 @@ test("HTTP auth lifecycle enforces verification, recovery, sessions, TOTP replay
  response=await call("/sign-in/email",{email,password});assert.equal(response.status,403,"unverified identity cannot sign in");
  await root.query('delete from better_auth."rateLimit"');
  response=await call("/send-verification-email",{email,callbackURL:"/login?verified=1"});assert.equal(response.status,200,"verification request is accepted");
- const verificationMessage=(smtpMessages.at(-1)??"").replace(/=3D/g,"=").replace(/=\n/g,"");const verificationToken=verificationMessage.match(/verify-email\?token=([^&\s<]+)/)?.[1];assert.ok(verificationToken,"verification token is delivered only through mail");
+ const verificationMessage=(smtp.messages.at(-1)??"").replace(/=3D/g,"=").replace(/=\n/g,"");const verificationToken=verificationMessage.match(/verify-email\?token=([^&\s<]+)/)?.[1];assert.ok(verificationToken,"verification token is delivered only through mail");
  response=await call(`/verify-email?token=${verificationToken}`);assert.ok(response.status===200||response.status===302,"mailed verification token verifies the identity");assert.equal((await root.query('select "emailVerified" v from better_auth."user" where id=$1',[userId])).rows[0].v,true);
  const ctx=await auth.$context;const expiredToken=randomUUID();await ctx.internalAdapter.createVerificationValue({identifier:`reset-password:${expiredToken}`,value:userId,expiresAt:new Date(Date.now()-1_000)});response=await call("/reset-password",{token:expiredToken,newPassword:"Expired-Password-42!"});assert.notEqual(response.status,200,"expired reset token is rejected");
  const resetToken=randomUUID();await ctx.internalAdapter.createVerificationValue({identifier:`reset-password:${resetToken}`,value:userId,expiresAt:new Date(Date.now()+60_000)});password="Replacement-Password-84!";

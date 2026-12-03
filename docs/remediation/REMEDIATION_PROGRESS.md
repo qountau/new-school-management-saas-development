@@ -68,7 +68,7 @@ Workflow `47105785377` at head `e5163a6` passed all mandatory jobs. The HTTP lif
 
 ## Current implementation — DB-001 / DB-002 / DB-003
 
-Root cause is confirmed: global PUBLIC execution removal was correct, but worker entry points lacked explicit role grants; three workers also substituted an unprovisioned all-zero UUID. Migration 62 adds narrow maintenance, settlement and dedicated SMS role grants. Cron routes now use explicit worker-role transactions, SMS provider calls occur outside database transactions, the duplicate reconciliation route is removed, and non-superuser tests invoke each RPC plus cross-role/table denials. Verification is pending; no completion claim is made.
+Root cause is confirmed: global PUBLIC execution removal was correct, but worker entry points lacked explicit role grants; three workers also substituted an unprovisioned all-zero UUID. Migration 62 adds narrow maintenance, settlement and dedicated SMS role grants. Cron routes now use explicit worker-role transactions, SMS provider calls occur outside database transactions, the duplicate reconciliation route is removed, and non-superuser tests invoke each RPC plus cross-role/table denials. Run `47130604698` proved the restricted contract and migration upgrade pass, then exposed duplicate execution of the contract without its restricted URL; the URL is now retained across the database suite. Run `47131276778` passed database tests but was canceled after the plaintext SMTP fixture hung under mandatory STARTTLS. The fixture now performs a real TLS upgrade and includes a no-STARTTLS rejection test. Verification is pending; no completion claim is made.
 
 ## Files changed in this program
 
