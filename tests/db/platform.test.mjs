@@ -11,6 +11,7 @@ const id = () => randomUUID();
 const tag = id().slice(0, 8);
 const U = {};
 let A, B;
+const provisionTag=id().slice(0,8);
 
 async function as(user, text, params = []) {
   await c.query("savepoint t");
@@ -63,10 +64,10 @@ describe("atomic owner and school provisioning", () => {
 
   test("reuses a legacy identity, creates the school atomically, and replays one request", async () => {
     const request=id();
-    const email=`legacy-owner.${tag}@test.local`;
-    const legacy=await newUser("legacy-owner");
+    const email=`legacy-owner.${provisionTag}@test.local`;
+    const legacy=await newUser(`legacy-owner-${provisionTag}`);
     await root("update auth.users set email=$1,encrypted_password='legacy-hash-must-not-copy' where id=$2",[email,legacy]);
-    const args=[request,"Legacy Owner",email,"+255712345678",`Legacy ${tag}`,`legacy-${tag}`,"primary",null,null,null,null,"trial",30];
+    const args=[request,"Legacy Owner",email,"+255712345678",`Legacy ${provisionTag}`,`legacy-${provisionTag}`,"primary",null,null,null,null,"trial",30];
     const first=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) r",args)).rows[0].r;
     assert.equal(first.owner_user_id,legacy);
     assert.equal(first.account_kind,"legacy");
@@ -75,16 +76,16 @@ describe("atomic owner and school provisioning", () => {
     const replay=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) r",args)).rows[0].r;
     assert.equal(replay.school_id,first.school_id);
     assert.equal(replay.replayed,true);
-    assert.equal((await root("select count(*)::int n from public.schools where slug=$1",[`legacy-${tag}`])).rows[0].n,1);
+    assert.equal((await root("select count(*)::int n from public.schools where slug=$1",[`legacy-${provisionTag}`])).rows[0].n,1);
     assert.equal((await root("select phone from public.profiles where id=$1",[legacy])).rows[0].phone,"+255712345678");
     assert.equal((await root("select \"emailVerified\" from better_auth.\"user\" where id=$1",[legacy])).rows[0].emailVerified,false);
     assert.equal((await root("select count(*)::int n from better_auth.account where \"userId\"=$1",[legacy])).rows[0].n,0);
   });
 
   test("creates a new unverified owner without a password or automatic verification", async () => {
-    const email=`new-owner.${tag}@test.local`;
+    const email=`new-owner.${provisionTag}@test.local`;
     const r=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'secondary',null,null,null,null,'trial',30) r",
-      [id(),"New Owner",email,`New ${tag}`,`new-owner-${tag}`])).rows[0].r;
+      [id(),"New Owner",email,`New ${provisionTag}`,`new-owner-${provisionTag}`])).rows[0].r;
     assert.equal(r.account_kind,"created");
     assert.equal(r.credential_active,false);
     const user=(await root("select \"emailVerified\",\"verificationProvenance\" from better_auth.\"user\" where id=$1",[r.owner_user_id])).rows[0];
@@ -95,19 +96,19 @@ describe("atomic owner and school provisioning", () => {
   });
 
   test("reuses an existing verified Better Auth credential unchanged", async () => {
-    const owner=id();const email=`existing-owner.${tag}@test.local`;const password="reviewed-hash-sentinel";
+    const owner=id();const email=`existing-owner.${provisionTag}@test.local`;const password="reviewed-hash-sentinel";
     await root("insert into better_auth.\"user\"(id,name,email,\"emailVerified\",\"verificationProvenance\") values($1,'Existing Owner',$2,true,'better_auth')",[owner,email]);
     await root("insert into better_auth.account(id,\"accountId\",\"providerId\",\"userId\",password) values($1,$2,'credential',$2,$3)",[id(),owner,password]);
     const r=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'primary',null,null,null,null,'trial',30) r",
-      [id(),"Existing Owner",email,`Existing ${tag}`,`existing-owner-${tag}`])).rows[0].r;
+      [id(),"Existing Owner",email,`Existing ${provisionTag}`,`existing-owner-${provisionTag}`])).rows[0].r;
     assert.equal(r.owner_user_id,owner);assert.equal(r.account_kind,"existing");assert.equal(r.credential_active,true);assert.equal(r.activation_status,"not_needed");
     assert.equal((await root("select password from better_auth.account where \"userId\"=$1",[owner])).rows[0].password,password);
   });
 
   test("rolls identity creation back when school validation fails", async () => {
-    const email=`rollback-owner.${tag}@test.local`;
+    const email=`rollback-owner.${provisionTag}@test.local`;
     await denied(as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'primary',null,null,null,null,'trial',30)",
-      [id(),"Rollback Owner",email,`Rollback ${tag}`,"invalid slug"]),/slug/);
+      [id(),"Rollback Owner",email,`Rollback ${provisionTag}`,"invalid slug"]),/slug/);
     assert.equal((await root("select count(*)::int n from better_auth.\"user\" where email=$1",[email])).rows[0].n,0);
     assert.equal((await root("select count(*)::int n from auth.users where email=$1",[email])).rows[0].n,0);
   });
