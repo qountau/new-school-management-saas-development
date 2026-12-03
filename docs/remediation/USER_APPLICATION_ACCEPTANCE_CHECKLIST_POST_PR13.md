@@ -1,6 +1,6 @@
-# User application acceptance checklist — current post-PR #14 remediation
+# User application acceptance checklist — current post-PR #15 remediation
 
-Baseline: `e4aac404049e7caf02ad09ca92431b2324d12f68` (57 migrations). This checklist is intentionally unexecuted by the coding agent. Record evidence against an exact candidate SHA using normal Better Auth login, `next build` + `next start`, genuine HTTPS, disposable PostgreSQL, isolated fixtures and local disposable S3. Use visible UI for tested mutations; direct SQL may create prerequisites only.
+Baseline: `1691ebd494fe693115baa0613a2df9d2c4757861` (58 migrations). This checklist is intentionally unexecuted by the coding agent. Record evidence against an exact candidate SHA using normal Better Auth login, `next build` + `next start`, genuine HTTPS, disposable PostgreSQL, isolated fixtures and local disposable S3. Use visible UI for tested mutations; direct SQL may create prerequisites only.
 
 For each case retain role, timestamp, fixture IDs, before/after database query, browser screenshot/trace, response/error context, reload result and cleanup result. Run every cross-school case with two isolated schools.
 

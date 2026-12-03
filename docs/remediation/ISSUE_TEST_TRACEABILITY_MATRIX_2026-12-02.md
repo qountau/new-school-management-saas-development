@@ -1,6 +1,6 @@
-> **Current audit status — post-PR #14, 3 December 2026**
+> **Current audit status — post-PR #15, 3 December 2026**
 >
-> Current audited `master` is `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`), merge commit for PR #14. Candidate `93b085a1da2e28a13917e358c8f7766f548ee8e3` passed all six mandatory jobs in run `47058650864`; post-merge run `47059681104` passed all six jobs. PR #14 merged without a formal review despite its NOT READY / DO NOT MERGE warning. Historical PR #11–#13 evidence below remains chronology. Live master has 57 immutable migrations; this remediation branch adds forward-only migration 58. QA-002, GOV-001/GOV-002, independent review and owner-controlled provider/Production gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+> Current audited `master` is `1691ebd494fe693115baa0613a2df9d2c4757861` (tree `d41fc96af20b3d06f19c601a6a567ca241b34052`), merge commit for PR #15. Candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed all six mandatory jobs twice in runs `47063561435` and `47064001648`; post-merge master run `47065029004` passed all six jobs. PR #15 merged without a formal review despite its NOT READY / DO NOT MERGE warning. Historical PR #11–#14 evidence below remains chronology. Live master has 58 immutable migrations; this payment/E2E remediation adds no schema migration. QA-002, GOV-001/GOV-002, independent review and owner-controlled provider/Production gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Issue-to-test traceability matrix — 2026-12-02
 
@@ -721,10 +721,10 @@ Each issue section contains every mandatory field. `External verification` is in
 
 ## DOC-005
 - **Priority:** P1
-- **Finding:** Documentation drift recurred after PR #14 merged: active reports and README still identified the PR #13 baseline and 56/57 migration state as current.
-- **Implementation:** Reconcile active banners, baseline, issue register, traceability matrix, QA-002 plan, owner/user templates and README to PR #14 master while retaining PR #11–#13 evidence as explicit history.
-- **Test files/cases:** `tests/unit/traceability.test.mjs` verifies register/matrix equality, current master SHA/tree, post-merge run and 57-master/58-branch migration state.
-- **Actual result:** Top matter now identifies master `e4aac404049e7caf02ad09ca92431b2324d12f68`, tree `942acc8d40d52430c814203e5b3d847edad6866a`, candidate run `47058650864`, master run `47059681104`, absent formal review and migration 58 remediation. Remediation candidate `3da49ce9686a18b35d55395b28b9c577abef50bc` passed all six jobs in run `47063130317`.
+- **Finding:** Documentation drift recurred after PR #15 merged: active reports and README still identified PR #14 master and its 57/58 migration state as current.
+- **Implementation:** Reconcile active banners, baseline, issue register, traceability matrix, QA-002 plan, owner/user templates and README to PR #15 master; add `POST_PR15_RELEASE_REMEDIATION_2026-12-02.md` as the new authoritative candidate report while retaining PR #11–#15 evidence as history.
+- **Test files/cases:** `tests/unit/traceability.test.mjs` verifies register/matrix equality, current master SHA/tree, post-merge run and 58-migration inventory.
+- **Actual result:** Active material identifies master `1691ebd494fe693115baa0613a2df9d2c4757861`, tree `d41fc96af20b3d06f19c601a6a567ca241b34052`, candidate runs `47063561435`/`47064001648`, master run `47065029004`, absent formal review and 58 immutable migrations. The new report separates final-candidate hosted validation from completed documentation reconciliation.
 - **Security/independent review:** Documentation separates repository doubles from owner-controlled provider/Production acceptance and retains the unreviewed NOT READY merge chronology. Independent review remains absent.
 - **Status:** RESOLVED
 
@@ -753,4 +753,31 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Test files/cases:** `tests/db/academic-workflows.test.mjs`; `tests/unit/academic-workflow-invariants.test.mjs` remains a supplementary architecture guardrail.
 - **Actual result:** Dedicated behavior/concurrency tests passed in the Database and identity job at `3da49ce9686a18b35d55395b28b9c577abef50bc` in run `47063130317`.
 - **Security/independent review:** Tests use disposable PostgreSQL, the authenticated role and normal RLS claims; no Production or owner runtime credentials are used. Independent review is pending.
+- **Status:** RESOLVED
+
+## PAY-002
+- **Priority:** P1
+- **Finding:** The AzamPay token client assumed a 55-minute lifetime when the provider omitted expiry, allowing an unverifiable credential lifetime.
+- **Implementation:** Require a successful token envelope with an explicit ISO expiry; reject missing, malformed, expired or within-skew expiry values without caching the token.
+- **Test files/cases:** `tests/unit/azampay-client.test.mjs` missing, malformed and expired token responses.
+- **Actual result:** Repository implementation complete; exact final-candidate hosted evidence pending.
+- **Security/independent review:** Token values remain unlogged and cache keys remain environment/client scoped. Real provider acceptance remains owner-controlled.
+- **Status:** RESOLVED
+
+## PAY-003
+- **Priority:** P1
+- **Finding:** Platform payment configuration silently selected sandbox when `PLATFORM_AZAMPAY_ENVIRONMENT` was absent.
+- **Implementation:** Require explicit canonical `sandbox` or `production` plus complete app name, client ID, client secret and API key; otherwise provider configuration is unavailable and callers fail closed.
+- **Test files/cases:** `tests/unit/environment-contract.test.mjs` rejects source-level fallback and requires the explicit enum guard.
+- **Actual result:** Repository implementation complete; exact final-candidate hosted evidence pending.
+- **Security/independent review:** Platform and school credential namespaces remain separate. Vercel environment metadata/values remain owner-controlled.
+- **Status:** RESOLVED
+
+## PAY-004
+- **Priority:** P1
+- **Finding:** Untrusted checkout/status JSON was cast to TypeScript types, permitting malformed or ambiguous status bodies, and returned transaction identifiers were not bound to the queried reference.
+- **Implementation:** Add runtime parsers for token, checkout and status envelopes; status requires exactly one typed entry and a provider identifier, and the returned transaction/PG reference must exactly equal the queried stored reference.
+- **Test files/cases:** `tests/unit/azampay-client.test.mjs` malformed checkout, empty/multiple/missing-ID status, mismatched reference and exact-match success.
+- **Actual result:** Repository implementation complete; exact final-candidate hosted evidence pending.
+- **Security/independent review:** Settlement still requires provider status, exact amount/currency, one-time settlement token and role-separated database execution. Real AzamPay evidence remains owner-controlled.
 - **Status:** RESOLVED

@@ -271,10 +271,35 @@ describe("AzamPay API Contract Tests", () => {
   });
 });
 
-describe("actual AzamPay client retry and timeout policy",()=>{
+describe("actual AzamPay client retry, expiry, and response validation",()=>{
   afterEach(()=>restoreFetch());
   test("checkout maps timeout safely and never retries POST",async()=>{let calls=0;originalFetch=globalThis.fetch;globalThis.fetch=async()=>{calls++;if(calls===1)return{ok:true,status:200,text:async()=>JSON.stringify(tokenResponse.body)};throw Object.assign(new Error("socket detail"),{name:"AbortError"});};const cfg={...sandboxConfig,clientId:"timeout-post"};await assert.rejects(mnoCheckout(cfg,{accountNumber:"255712345678",amount:"50000",currency:"TZS",provider:"Airtel",externalId:"timeout-post"}),error=>error instanceof AzamPayError&&error.message==="Request timed out"&&!error.message.includes("socket"));assert.equal(calls,2);clearTokenCache(cfg);});
   test("status GET retries one transient network failure only",async()=>{let calls=0;originalFetch=globalThis.fetch;globalThis.fetch=async()=>{calls++;if(calls===1)return{ok:true,status:200,text:async()=>JSON.stringify(tokenResponse.body)};throw new Error("network unavailable");};const cfg={...sandboxConfig,clientId:"retry-get"};await assert.rejects(transactionStatus(cfg,{pgReferenceId:"ref",bankName:"Airtel"}),error=>error instanceof AzamPayError&&error.code==="network-error");assert.equal(calls,3);clearTokenCache(cfg);});
+  test("token responses without an explicit usable expiry fail closed",async()=>{
+    for(const [suffix,expire,code] of [["missing",undefined,"parse-error"],["invalid","not-a-date","invalid-expiry"],["expired",new Date(Date.now()-60_000).toISOString(),"invalid-expiry"]]){
+      const body={...tokenResponse.body,data:{accessToken:"token",...(expire===undefined?{}:{expire})}};
+      mockFetch([{status:200,body}]);const cfg={...sandboxConfig,clientId:`expiry-${suffix}`};
+      await assert.rejects(mnoCheckout(cfg,{accountNumber:"255712345678",amount:50000,currency:"TZS",provider:"Airtel",externalId:`expiry-${suffix}`}),error=>error instanceof AzamPayError&&error.code===code);
+      clearTokenCache(cfg);restoreFetch();
+    }
+  });
+  test("checkout rejects malformed successful provider responses",async()=>{
+    const cfg={...sandboxConfig,clientId:"malformed-checkout"};mockFetch([tokenResponse,{status:200,body:{success:true,message:"missing transaction"}}]);
+    await assert.rejects(mnoCheckout(cfg,{accountNumber:"255712345678",amount:50000,currency:"TZS",provider:"Airtel",externalId:"malformed-checkout"}),error=>error instanceof AzamPayError&&error.code==="parse-error");clearTokenCache(cfg);
+  });
+  test("status rejects malformed, ambiguous, and mismatched transaction identifiers",async()=>{
+    const cases=[
+      {name:"empty",body:{success:true,data:[]},code:"parse-error"},
+      {name:"ambiguous",body:{success:true,data:[{status:"SUCCESS",transactionId:"REF"},{status:"SUCCESS",transactionId:"REF"}]},code:"parse-error"},
+      {name:"missing-id",body:{success:true,data:[{status:"SUCCESS",amount:"1",currency:"TZS"}]},code:"parse-error"},
+      {name:"mismatch",body:{success:true,data:[{status:"SUCCESS",transactionId:"OTHER",amount:"1",currency:"TZS"}]},code:"reference-mismatch"},
+    ];
+    for(const item of cases){const cfg={...sandboxConfig,clientId:`status-${item.name}`};mockFetch([tokenResponse,{status:200,body:item.body}]);await assert.rejects(transactionStatus(cfg,{pgReferenceId:"REF",bankName:"Airtel"}),error=>error instanceof AzamPayError&&error.code===item.code);clearTokenCache(cfg);restoreFetch();}
+  });
+  test("status accepts only an exact provider transaction reference",async()=>{
+    const cfg={...sandboxConfig,clientId:"status-exact"};mockFetch([tokenResponse,{status:200,body:{success:true,data:[{status:"SUCCESS",transactionId:"REF",amount:"1",currency:"TZS"}]}}]);
+    const result=await transactionStatus(cfg,{pgReferenceId:"REF",bankName:"Airtel"});assert.equal(result.data?.[0]?.transactionId,"REF");clearTokenCache(cfg);
+  });
 });
 
 describe("AzamPay Production Host Verification", () => {
