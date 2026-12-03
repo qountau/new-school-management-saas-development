@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {checkAuthDatabaseReadiness,checkAuthMigrationReadiness,publicReadiness,REQUIRED_AUTH_INDEXES,REQUIRED_AUTH_MIGRATIONS,REQUIRED_AUTH_TABLES} from "../../src/lib/auth-db-readiness.ts";
+import {checkAuthDatabaseReadiness,publicReadiness,REQUIRED_AUTH_INDEXES,REQUIRED_AUTH_TABLES} from "../../src/lib/auth-db-readiness.ts";
+import {checkAuthMigrationReadiness,REQUIRED_AUTH_MIGRATIONS} from "../../scripts/lib/auth-migration-readiness.mts";
 const q=(row,throws=false)=>({query:async()=>{if(throws)throw new Error("postgres://secret:password@private/relation missing");return{rows:[row]};}});
 const sequence=(results)=>{let i=0;return{query:async()=>results[i++]}};
 const app={database_name:"shuledesk",role_name:"shuledesk_runtime"};

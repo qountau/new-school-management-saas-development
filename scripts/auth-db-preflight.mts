@@ -1,7 +1,8 @@
 import "dotenv/config";
 import pg from "pg";
 import {checkDatabaseTargets,databaseTarget} from "../src/lib/database-target";
-import {checkAuthMigrationReadiness,REQUIRED_AUTH_COLUMNS,REQUIRED_AUTH_INDEXES,REQUIRED_AUTH_TABLES} from "../src/lib/auth-db-readiness";
+import {REQUIRED_AUTH_COLUMNS,REQUIRED_AUTH_INDEXES,REQUIRED_AUTH_TABLES} from "../src/lib/auth-db-readiness";
+import {checkAuthMigrationReadiness} from "./lib/auth-migration-readiness.mts";
 
 const appUrl=process.env.DATABASE_URL?.trim();
 const authUrl=process.env.AUTH_DATABASE_URL?.trim();
