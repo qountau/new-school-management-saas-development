@@ -1,3 +1,7 @@
+> **Current audit status — 3 December 2026**
+>
+> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+
 # Issue-to-test traceability matrix — 2026-12-02
 
 Each issue section contains every mandatory field. `External verification` is independent of repository `Status`.
@@ -659,3 +663,40 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Security/independent review:** Repository controls reduce skip-on-failure risk, but workflow YAML cannot establish GitHub enforcement. An independent human review has not yet been submitted.
 - **Owner action:** Require `Required checks`, at least one independent approval, stale-approval dismissal, force-push/deletion denial and documented emergency bypass; provide non-secret settings evidence. Do not merge this remediation until two consecutive exact-head runs pass.
 - **Status:** BLOCKED — OWNER ACTION REQUIRED
+
+## GOV-002
+- **Priority:** P0
+- **Finding:** PR #11 was merged after its Production browser acceptance and `Required checks` failed, with no formal review submission.
+- **Implementation:** Repository CI remains fail-closed. No source edit can enforce the owner-controlled merge policy; an authorized owner must require `Required checks`, one independent approval, stale-review dismissal, deletion/force-push restrictions and auditable, bounded bypass actors.
+- **Test files/cases:** `.github/workflows/ci.yml`; `tests/unit/ci-workflow.test.mjs`; owner-run failed-check merge-negative verification.
+- **Actual result:** PR run `47040334009` failed, then PR #11 merged at `2026-12-03T05:11:04Z`; master run `47040708580` reproduced the failure. Reviews are empty. Rulesets returned `[]`; classic protection returned HTTP 403, so actual configuration is unverified.
+- **Security/independent review:** No independent review is recorded. The integration did not alter GitHub settings or infer configuration from denied access.
+- **Owner action:** Inspect/configure master protection with authorized admin access; export non-secret rules and bypass actors; prove failed/cancelled/missing `Required checks` cannot merge normally; retain audit evidence.
+- **Status:** BLOCKED — OWNER ACTION REQUIRED
+
+## SUP-001
+- **Priority:** P1
+- **Finding:** `replyTicketAction()` named four `ticket_replies` columns but supplied three expressions and parameters, producing SQLSTATE 42601.
+- **Implementation:** Preserve `requireSchool()` and restricted `withUser(ctx.userId, ...)`; insert four parameters including `ctx.userId`; preserve safe error mapping and support-detail revalidation.
+- **Test files/cases:** `tests/db/support-replies.test.mjs` exact school/ticket/body/author insert and two cross-tenant denials; `tests/e2e/communications-support.spec.ts` create/reply/persist/reload/resolve/reload flow.
+- **Actual result:** Focused restricted-role DB tests passed 2/2 locally. Hosted run `47048827749` proved reply persistence/author assertions before exposing an exact visible-label defect in the later resolve step; exact-final run is pending.
+- **Security/independent review:** No owner connection or RLS bypass was added. Composite tenant FK and restricted-role RLS are asserted. Raw SQL errors remain mapped by `safe()`.
+- **Status:** OPEN
+
+## E2E-PAY-001
+- **Priority:** P1
+- **Finding:** The stale-token assertion queried nonexistent `public.payments.gateway_reference`; that field belongs to `public.gateway_orders`.
+- **Implementation:** Use a valid-length stale public token, query `gateway_orders.public_token`, and compare before/after counts for orders, payments, allocations, receipts, gateway events and settlement verifications.
+- **Test files/cases:** `tests/e2e/payments-storage.spec.ts` unauthorized checkout, malformed invoice and stale public status capability.
+- **Actual result:** Hosted run `47048827749` passed this browser case; exact-final candidate evidence remains pending because later source/test changes reset the requirement.
+- **Security/independent review:** No schema/migration change was made. The test does not synthesize provider confirmation or call a live provider.
+- **Status:** OPEN
+
+## E2E-FILE-001
+- **Priority:** P2
+- **Finding:** `/file/i` matched both document type and file input, causing strict-mode failure.
+- **Implementation:** Target stable `#up-file`; retain normal UI signed PUT/confirm/download/delete lifecycle, exact bytes/hash/size, restricted access and durable deletion-state checks against local S3 only.
+- **Test files/cases:** `tests/e2e/payments-storage.spec.ts`; existing `tests/storage/files-storage.test.mjs` lifecycle/retry coverage.
+- **Actual result:** Hosted run `47048827749` passed upload, metadata, reload, exact-byte download and denial, then correctly exposed that deletion is durable (`deleted`) rather than physical row removal. The assertion now follows the canonical durable lifecycle; exact-final run is pending.
+- **Security/independent review:** Harness endpoint remains the local in-memory S3 fixture. Signed URLs, tenant key scope, metadata confirmation and private access were not weakened.
+- **Status:** OPEN

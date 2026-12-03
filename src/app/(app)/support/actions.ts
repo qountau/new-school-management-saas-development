@@ -33,8 +33,8 @@ export async function replyTicketAction(_p: ActionState, fd: FormData): Promise<
     const p = parseForm(z.object({ ticket_id: uuid, body: text(2, 4000) }), fd);
     if (!p.ok) return p.state;
     await withUser(ctx.userId, (db) => db.query(
-      "insert into public.ticket_replies (school_id, ticket_id, body, author_user_id) values ($1,$2,$3)",
-      [ctx.schoolId, p.data.ticket_id, p.data.body]));
+      "insert into public.ticket_replies (school_id, ticket_id, body, author_user_id) values ($1,$2,$3,$4)",
+      [ctx.schoolId, p.data.ticket_id, p.data.body, ctx.userId]));
     revalidatePath(`/support/${p.data.ticket_id}`);
     return done("msg.saved");
   });
