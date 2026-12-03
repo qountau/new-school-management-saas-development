@@ -209,6 +209,8 @@ describe("check_school_subscription", () => {
     await root("update public.school_subscriptions set status='active', renews_on = current_date - 30 where school_id=$1", [A]);
     const r = await as(U.ownerA, "select public.check_school_subscription($1) s", [A]);
     assert.equal(r.rows[0].s, "past_due");
-    assert.equal((await as(U.ownerB, "select public.check_school_subscription($1) s", [B])).rows[0].s, "none");
+    // School B was closed by the preceding lifecycle test: even its owner is no longer an active member.
+    await denied(as(U.ownerB, "select public.check_school_subscription($1) s", [B]), /Permission denied/);
+    assert.equal((await as(U.platform, "select public.check_school_subscription($1) s", [B])).rows[0].s, "none");
   });
 });
