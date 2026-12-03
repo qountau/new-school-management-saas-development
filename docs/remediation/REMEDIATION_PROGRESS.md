@@ -1,12 +1,20 @@
 # ShuleDesk Remediation Progress
 
-**Updated:** 2026-12-02
+**Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (PR #17 merge; 60 migrations)
-**Current phase:** Phase 1 — Better Auth lifecycle
-**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
+**Current verified implementation revision:** `e3fec632a7feee9d28631748aedcd116f03083d3` (workflow `47105086207`)
+**Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
+**Current phase:** Phase 2 — database roles, worker permissions and connection security
+**Current issue:** DB-001 — database login and role contract
 **Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
+
+## Current PR #18 baseline reconciliation
+
+- Verified `origin/master` at `0d000ec125c097ae09a98ca414f443f57667a754`, merge commit for PR #18, with exactly 61 migrations.
+- Fast-forwarded and pushed only the assigned remediation branch to that merge commit; local/master was not changed.
+- Confirmed PR #18 merged at 2026-12-03T11:53:59Z with no submitted reviews or review decision.
+- Preserved PR #18 owner-provisioning implementation and runs `47098618985` / `47099105835`; they are evidence for their exact revisions, not Production acceptance.
 
 ## Completed
 
@@ -47,9 +55,19 @@ Migration 61 replaces the forbidden Better Auth-pool lookup with a no-direct-gra
 
 Exact implementation head `04e0615` passed workflow `47098618985`: fresh and historical upgrade migrations; real eight-connection duplicate provisioning; all database, Better Auth, storage and restricted-role suites; Quality; Security; production build; 24 Chromium cases; Vercel; and Required checks.
 
-## Current investigation — AUTH-004
+## AUTH-004A code boundary complete; Production state external
 
-Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, encrypted mail transport and controlled provider mocks. Real SMTP delivery remains owner-controlled and cannot be inferred from source checks.
+Head `e3fec63` passed workflow `47105086207`, including fresh/upgrade migrations, the dedicated auth login, migration-ledger preflight, schema/index/privilege checks, all database/auth/storage suites, static RLS/security, build and browser acceptance. Diagnostics now separate endpoint fingerprint, database name, migration ledger/state, schema existence/access, tables, columns, indexes, direct login/role attributes and table privileges without returning connection data. The owner procedure requires a read-only direct migration-ledger probe and never applies migrations. Actual Production Neon branch, migration state, credentials and post-deploy health remain `BLOCKED — EXTERNAL ACCESS REQUIRED`.
+
+The same run re-executed OWNER-001/OWNER-002 new/legacy/existing identity, rollback, restricted-role, parallel convergence, activation claim/ambiguity and audited recovery coverage on the 61-migration baseline.
+
+## AUTH-004 — VERIFIED COMPLETE
+
+Workflow `47105785377` at head `e5163a6` passed all mandatory jobs. The HTTP lifecycle now proves mailed verification-token completion rather than directly mutating verification state, unverified sign-in denial, expired and single-use reset-token rejection, old-password invalidation, revocation of pre-reset sessions, MFA/TOTP/recovery-code regression, and protected MFA disable. Existing registration orchestration tests retain duplicate non-enumeration and explicit delivery/configuration failure states. Real SMTP acceptance remains an owner-controlled MAIL-001/MAIL-002 gate and is not inferred from the controlled test server.
+
+## Current investigation — DB-001
+
+Inventory every pool, direct transaction, role switch and SECURITY DEFINER call; map the effective login/role and reproduce runtime membership gaps with non-superuser PostgreSQL connections before changing grants.
 
 ## Files changed in this program
 
@@ -62,9 +80,10 @@ Registration, email verification, password recovery/reset and owner activation a
 
 ## Migrations
 
-- Current master migrations 1–60 are immutable.
+- Current master migrations 1–61 are immutable.
 - Migration 59 aligns the Better Auth index contract; migration 60 removes implicit PUBLIC SECURITY DEFINER execution.
-- Migration 61 is being added for atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
+- Migration 61 implements verified atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
+- Any proven database correction must begin with a unique forward-only migration 62.
 
 ## Tests executed in this program
 

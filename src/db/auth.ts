@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import {checkDatabaseTargets} from "@/lib/database-target";
 
 const authUrl=process.env.AUTH_DATABASE_URL?.trim();
 if(!authUrl) throw new Error("AUTH_DATABASE_URL is required for Better Auth");
@@ -9,6 +10,10 @@ if(process.env.NODE_ENV==="production"){
   const expectedRole=process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime";
   if(!appUser||!authUser||appUser===authUser) throw new Error("AUTH_DATABASE_URL must use a dedicated database role in production");
   if(authUser!==expectedRole) throw new Error("AUTH_DATABASE_URL username does not match AUTH_DB_ROLE");
+  const configuredSchema=process.env.AUTH_DB_SCHEMA?.trim()||"better_auth";
+  if(configuredSchema!=="better_auth") throw new Error("AUTH_DB_SCHEMA must be better_auth");
+  const target=checkDatabaseTargets(app,authUrl,process.env.DATABASE_TARGET_FINGERPRINT?.trim());
+  if(!target.ok) throw new Error(`AUTH_DATABASE_URL target validation failed: ${target.code}`);
 }
 const globalAuth=globalThis as typeof globalThis&{__shuledeskAuthPool?:Pool};
 export const authPool=globalAuth.__shuledeskAuthPool??new Pool({

@@ -21,7 +21,7 @@ export async function GET(){
   checks.database_target=target.ok?(target.code==="verified"?{status:"ok"}:{status:"warning",code:"provider_identity_unverified"}):{status:"error",code:target.code};
   const auth=await checkAuthDatabaseReadiness(pool,authPool,process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime");
   checks.authentication_database=publicReadiness(auth);
-  if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0});
+  if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0,missing_index_count:auth.missingIndexes?.length??0});
 
   const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","APP_URL"]);
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};

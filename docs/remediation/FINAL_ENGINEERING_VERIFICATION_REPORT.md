@@ -1,23 +1,23 @@
 # ShuleDesk Final Engineering Verification Report
 
 **Status:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
-**Historical audit/current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
+**Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
+**Current remediation SHA:** `0d000ec125c097ae09a98ca414f443f57667a754` before new edits
 **Final remediation SHA:** pending
-**Pull request:** pending new unmerged PR
+**Pull request:** pending new unmerged PR after all code-level gates
 
 This file is intentionally an evidence scaffold. It must not claim completion until `MASTER_REMEDIATION_REGISTER.md` and the final exact-head verification support that conclusion.
 
 ## A. Executive summary
 
-Phase 0 is complete. Current source already contains substantial prior hardening, but all current-program P0/P1 issues require sequential re-verification. AUTH-001 is the current issue. Production/provider/governance actions remain external.
+Phase 0 baseline reconciliation is in progress against merged PR #18. OWNER-001 and OWNER-002 have prior exact-head evidence and are being preserved/reverified rather than rewritten. AUTH-004A is the first unresolved implementation issue. Production/provider/governance actions remain external.
 
 ## B. Baseline
 
-- Remote master verified at `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
-- Working branch fast-forwarded to the same commit before edits.
-- Master has 58 immutable migrations; remediation migration 59 aligns the Better Auth index contract and migration 60 removes implicit PUBLIC execution of public SECURITY DEFINER routines without modifying history.
-- PR #16 exact candidate run `47072004648` passed but PR #16 was merged by another actor without a submitted review.
+- Remote master verified at `0d000ec125c097ae09a98ca414f443f57667a754`; the assigned branch was fast-forwarded to it without writing master.
+- Master has 61 immutable migrations. Migrations 59–61 preserve Better Auth schema/isolation and atomic owner provisioning; the historical 58/60 counts remain documented.
+- PR #18 candidate runs `47098618985` and `47099105835` passed, but PR #18 was merged by another actor without a submitted review despite its DO NOT MERGE status.
 
 ## C. Issue-by-issue resolution
 

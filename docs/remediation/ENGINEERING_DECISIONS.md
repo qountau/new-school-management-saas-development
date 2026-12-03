@@ -1,12 +1,12 @@
 # ShuleDesk Engineering Decisions
 
-**Baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
+**Current baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 immutable migrations)
 
 ## ED-001 — Preserve the assigned Arena branch
 
 - **Decision:** Continue on `arena/3d0426f8-new-school-management-saas-dev`, fast-forwarding it to verified `origin/master` before new work.
 - **Reason:** The execution environment fixes the session branch; switching or creating another branch would detach work from the assignment. The branch remains separate from read-only master for all new commits.
-- **Consequence:** Because PR #16 was already merged by another actor, subsequent changes require a new unmerged PR from the same branch after it advances beyond master.
+- **Consequence:** PR #18 was also merged by another actor without review despite its DO NOT MERGE status. The assigned branch was fast-forwarded to merge commit `0d000ec`; subsequent work requires a new unmerged PR only after the complete sequential program passes its code-level gates.
 
 ## ED-002 — Do not duplicate Better Auth schema
 
@@ -22,7 +22,7 @@
 
 ## ED-004 — Immutable migrations and owner-controlled Production
 
-- **Decision:** Never edit migrations 1–58. Add a forward-only migration only after proving a genuine database change is necessary.
+- **Decision:** Never edit migrations 1–61. Add migration 62 or later, forward-only, only after proving a genuine database change is necessary. The earlier 58- and 60-migration inventories remain historical.
 - **Reason:** Historical migrations may already be applied and are part of audit evidence.
 - **Consequence:** All migration verification uses disposable PostgreSQL. Production migration, data, credential and provider operations are owner-controlled.
 

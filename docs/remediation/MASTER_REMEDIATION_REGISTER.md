@@ -2,7 +2,7 @@
 
 **Authoritative task register**
 **Established:** 2026-12-02
-**Verified baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (`origin/master`, PR #17 merge)
+**Verified baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (`origin/master`, PR #18 merge)
 **Working branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -16,52 +16,56 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 ## Baseline facts
 
-- `origin/master` is `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`; the user-supplied SHA is therefore current, not stale.
-- The working branch was fast-forwarded to that commit before this program began. No branch switch, force push, deployment, Production operation, or provider setting change occurred.
+- `origin/master` is `0d000ec125c097ae09a98ca414f443f57667a754`, the PR #18 merge commit supplied by the user.
+- The assigned working branch was fast-forwarded to that commit before new edits. No branch switch, master write, force push, deployment, Production operation, or provider setting change occurred.
 - Historical master `f8099de25f3453380251e6ecfd1b8df712521c02` (PR #16) contained 58 migrations. PR #17 merged migrations 59–60 as current master `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
 - PR #17 was merged by another actor without a submitted GitHub review despite its `DO NOT MERGE` classification. Exact candidate run `47091584638` passed all six mandatory jobs.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
-- Current master contains 60 immutable migration files. Any new database change starts at migration 61; migrations 1–60 must not be edited.
+- PR #18 merged migration 61 and OWNER-001/OWNER-002 as current master `0d000ec125c097ae09a98ca414f443f57667a754`; candidate runs `47098618985` and `47099105835` passed, but no formal review was submitted.
+- Current master contains 61 immutable migrations. Any new database change starts at migration 62; migrations 1–61 must not be edited.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Current baseline, 60-migration inventory and architecture reconciliation | VERIFIED COMPLETE | Current master `43f50af5`, PR #17/run `47091584638`, unreviewed merge chronology and preserved `f8099de` history reconciled |
-| 1 | OWNER-001 | P0 | Owner provisioning queried `auth.users` through the intentionally restricted Better Auth role | VERIFIED COMPLETE | Migration 61 minimum-data platform boundary; direct restricted-role denial and exact-head run `47098618985` passed |
-| 2 | OWNER-002 | P0 | Identity creation/email preceded school transaction, permitting orphan identity/message and unsafe retries | VERIFIED COMPLETE | Atomic request, parallel PostgreSQL convergence, durable delivery outcomes/reconciliation and exact-head run `47098618985` passed |
-| 3 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
-| 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
-| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | VERIFIED COMPLETE | Migration 60 and catalog-wide relation/sequence/schema/function allowlist passed fresh/upgrade PostgreSQL and full exact-head run `47091022176` |
-| 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | INVESTIGATING | Inspect Better Auth/mail flows and existing HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
-| 5 | AUTH-005 | P0 | Sessions, expiry/revocation, lockout, MFA and TOTP replay prevention | NOT STARTED | Lifecycle/browser/database tests; authenticator acceptance remains owner-controlled |
-| 6 | TENANT-001 | P0 | Effective school identity must derive from authenticated server context | NOT STARTED | Route/action/DAL inventory and forged identifier/cookie negatives |
-| 7 | TENANT-002 | P0 | RLS coverage and ownership/BYPASSRLS posture for every school-owned table | NOT STARTED | Catalog-driven policy/role audit and restricted-role behavior tests |
-| 8 | TENANT-003 | P0 | Cross-school read, insert, update, delete, export, finance, file, API, action and worker protection | NOT STARTED | Two-school adversarial PostgreSQL/browser tests, including concurrent pooled requests |
-| 9 | TENANT-004 | P0 | Guardian/student isolation and immediate revocation | NOT STARTED | Linked/unlinked/cross-school/revoked application and database tests |
-| 10 | AUTHZ-001 | P0 | Canonical permissions, role delegation and forged-role escalation | NOT STARTED | Catalogue, action and restricted-function malicious tests |
-| 11 | AUTHZ-002 | P0 | Platform administration separation, MFA and genuine fresh reauthentication | NOT STARTED | Platform browser/API/database negatives and audit evidence |
-| 12 | DB-001 | P0 | Least privilege for `authenticated`, `better_auth_runtime`, `settlement_service`, `maintenance_service` | NOT STARTED | Catalog assertions and restricted-login allow/deny tests |
-| 13 | DB-002 | P0 | SECURITY DEFINER ownership, search path, grants, argument binding and tenant checks | NOT STARTED | Complete function inventory and invocation negatives |
-| 14 | FIN-001 | P0 | Provider-authoritative payment verification, exact identity/amount/currency and immutable reversals | NOT STARTED | Existing AzamPay hardening must be revalidated with finance/database/browser suites |
-| 15 | FIN-002 | P0 | Financial idempotency, callback duplication, allocation and settlement concurrency | NOT STARTED | Deterministic parallel PostgreSQL tests and duplicate/late callback cases |
-| 16 | WORK-001 | P0 | Worker authentication, schedules, role usage, budgets and overlap prevention | NOT STARTED | Route/workflow inventory plus unauthorized/overlap tests |
-| 17 | WORK-002 | P1 | Queue claims, leases, bounded retries, crash recovery, fairness and ambiguous outcomes | NOT STARTED | Concurrent/crash/retry/idempotency behavior tests |
-| 18 | MAIL-001 | P1 | SMTP validation, secure transport, timeouts, truthful delivery and redaction | NOT STARTED | Config/unit/auth delivery tests; real mailbox evidence owner-controlled |
-| 19 | SMS-001 | P1 | Beem key/secret fallback/sender/toggle validation | NOT STARTED | Focused configuration tests; live provider credentials owner-controlled |
-| 20 | SMS-002 | P1 | SMS submission versus delivery, duplicate-send safety, privacy, quota and school ownership | NOT STARTED | Mock provider plus disposable PostgreSQL queue tests; live delivery owner-controlled |
-| 21 | HEALTH-001 | P1 | Health currently checks only `BEEM_API_KEY` + `BEEM_SECRET_KEY`, omits sender/fallback/toggle, and can overstate SMS readiness | NOT STARTED | Sanitized health contract tests distinguishing configured, enabled and externally verified states |
-| 22 | R2-001 | P1 | Private file ownership, upload/download validation and signed URL boundaries | NOT STARTED | Storage/API/browser cross-school and tampering tests |
-| 23 | R2-002 | P1 | Deletion/cleanup retry, race, reference and audit lifecycle | NOT STARTED | Disposable S3 double + PostgreSQL concurrency/lifecycle tests; real R2 owner-controlled |
-| 24 | ACAD-001 | P1 | Academic/student/staff invariants and preservation of migrations 57/58 concurrency controls | NOT STARTED | Existing focused PostgreSQL suite plus broader workflow regression |
-| 25 | PERF-001 | P1 | Query plans, indexes, pooling, transaction duration and bounded workers | NOT STARTED | Measured plans/benchmarks for confirmed changes; no unsupported capacity claim |
-| 26 | PERF-002 | P2 | Tenant-safe pagination/caching and bounded exports/reports | NOT STARTED | Query/action inventory and isolation-aware tests |
-| 27 | RUNTIME-001 | P1 | Node/CI/Vercel runtime consistency | NOT STARTED | Repository contract plus owner-controlled observed Vercel runtime |
-| 28 | RUNTIME-002 | P1 | PostgreSQL TLS, direct migration connection and serverless pool contract | NOT STARTED | Source/config tests; Neon certificate evidence owner-controlled |
-| 29 | SEC-001 | P0 | Full API/action attack-surface review | NOT STARTED | Injection, BOLA/BFLA, XSS, CSRF, redirect, SSRF, upload, CSV, session and leakage tests |
-| 30 | GOV-001 | P1 | Enforced branch protection and independent review are not evidenced; rulesets are empty and API protection lookup is inconclusive | BLOCKED — EXTERNAL ACCESS REQUIRED | Owner must enforce PR/review/check/conversation/force-push/deletion controls and provide negative bypass evidence |
-| 31 | DOC-001 | P1 | Current traceability, progress, preservation, decisions and final verification | IMPLEMENTING | Permanent files established; remains open until every issue and final exact-head evidence are reconciled |
+| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `0d000ec`, 61 immutable migrations, PR #18 chronology and active traceability reconciled; run `47105086207` passed |
+| 1 | OWNER-001 | P0 | Minimum-data owner identity boundary | VERIFIED COMPLETE | Preserve migration 61 and rerun restricted-login, rollback and identity-path evidence |
+| 2 | OWNER-002 | P0 | Atomic, idempotent and recoverable school provisioning | VERIFIED COMPLETE | Preserve migration 61; rerun parallel convergence and activation recovery evidence |
+| 3 | AUTH-001 | P0 | Authentication target/readiness contract (historical predecessor to AUTH-004A) | VERIFIED COMPLETE | Prior code evidence retained; Production state remains owner-controlled |
+| 4 | AUTH-002 | P0 | Better Auth 1.7.29 schema contract | VERIFIED COMPLETE | Migration 59 and adapter-derived schema contract preserved |
+| 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
+| 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
+| 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
+| 8 | DB-001 | P0 | Database login and role contract | INVESTIGATING | Inventory every connection and prove exact least privilege |
+| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | NOT STARTED | Catalog and behavior verification |
+| 10 | DB-003 | P0 | Restricted worker database execution | NOT STARTED | Non-superuser worker contracts, recovery and tests |
+| 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
+| 12 | TENANT-001 | P0 | Trusted school context | NOT STARTED | Forged school/entity selector negatives |
+| 13 | TENANT-002 | P0 | RLS coverage and policy correctness | NOT STARTED | Catalog plus restricted-role behavior |
+| 14 | TENANT-003 | P0 | Adversarial cross-school operations | NOT STARTED | CRUD/API/export/file/finance and pooled concurrency |
+| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | NOT STARTED | Linked/unlinked/revoked/multi-child/wrong-school tests |
+| 16 | AUTHZ-001 | P0 | Role and method-level permission consistency | NOT STARTED | DAL/action delegation and escalation negatives |
+| 17 | AUTHZ-002 | P0 | Platform administration authorization | NOT STARTED | Genuine MFA plus function/action audit |
+| 18 | FIN-001 | P0 | Provider-authoritative payment verification | NOT STARTED | Exact provider identity/amount/currency/reference |
+| 19 | FIN-002 | P0 | Financial concurrency and immutable evidence | NOT STARTED | Parallel settlement/allocation/reversal cases |
+| 20 | WORK-001 | P0 | Worker identity, authentication, schedules and budgets | NOT STARTED | Restricted invocation and bounded execution |
+| 21 | WORK-002 | P1 | Queue claims, crash recovery and ambiguous outcomes | NOT STARTED | Real concurrency and provider doubles |
+| 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | NOT STARTED | Encrypted SMTP, downgrade, invalid-cert, timeout and leakage tests |
+| 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | NOT STARTED | Submission/delivery distinction and activation state preservation |
+| 24 | SMS-001 | P1 | Truthful Beem configuration and health | NOT STARTED | Credential/sender/toggle/connectivity/evidence distinctions |
+| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | NOT STARTED | Deadline, claims, concurrency, crash and ambiguity tests |
+| 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | NOT STARTED | No environment-presence operational claims |
+| 27 | R2-001 | P1 | Tenant-safe private file authorization | NOT STARTED | Cross-school/tampering/metadata tests |
+| 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | NOT STARTED | Reference/race/recovery/worker-role tests |
+| 29 | ACAD-001 | P1 | Academic workflow invariants | NOT STARTED | Concurrent workflow and invalid-transition suites |
+| 30 | PERF-001 | P1 | Measured query and database performance | NOT STARTED | Plans, pooling and realistic measurements |
+| 31 | PERF-002 | P2 | Tenant-safe pagination and bounded exports | NOT STARTED | Bounds, formula safety and isolation |
+| 32 | RUNTIME-001 | P1 | Node runtime alignment | NOT STARTED | Repository/CI/effective Vercel contract |
+| 33 | RUNTIME-002 | P1 | Certificate-verified PostgreSQL TLS | NOT STARTED | verify-full source tests and owner verification |
+| 34 | SEC-001 | P0 | Complete application security review | NOT STARTED | Negative reproduction and correction for every confirmed issue |
+| 35 | GOV-001 | P1 | Enforced branch protection and independent review | BLOCKED — EXTERNAL ACCESS REQUIRED | Owner settings and bypass evidence |
+| 36 | DOC-001 | P1 | Current documentation and exact evidence | IMPLEMENTING | Remains open through final exact-head reconciliation |
 
 ## Historical issue retention
 

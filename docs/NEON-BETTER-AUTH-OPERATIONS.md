@@ -21,7 +21,18 @@ Legacy hashes are not migrated. Users establish a Better Auth password through m
 
 Before migration, record the intended Neon project, branch, endpoint and database in the change ticket without copying credentials. Generate a non-secret approved target fingerprint from the reviewed direct URL with `DATABASE_URL_UNPOOLED='…' npm run auth:target-fingerprint`, then store that hash as `DATABASE_TARGET_FINGERPRINT` in the matching environment. The hash covers normalized endpoint hostname (pooled/direct forms converge), port and database—not username, password or query parameters. It detects different configured branches/projects/endpoints even when database names match. It does **not** query authoritative Neon control-plane metadata; the owner must still compare the project/branch/endpoint in the Neon Console. Without the expected hash, preflight reports `PARTIAL` and health reports `provider_identity_unverified`, never a full target all-clear.
 
-After migration run `npm run auth:preflight` with the pooled app/auth URLs and expected fingerprint. An authorized SQL operator may additionally run these read-only checks through the auth connection:
+After migration, run `npm run auth:preflight` with `DATABASE_URL`, `AUTH_DATABASE_URL`, the direct owner-readable `DATABASE_URL_UNPOOLED`, and the expected fingerprint. The command is read-only: it never creates or alters schema. It separately diagnoses wrong endpoint/branch fingerprint, wrong database name, absent migration ledger, missing required authentication migrations, missing schema, missing tables, missing columns or indexes, wrong/direct login, unsafe role attributes/membership, and missing privileges. Connection values and provider errors are never printed. `DATABASE_URL_UNPOOLED` is required here only so an authorized operator can read `public.schema_migrations`; runtime health deliberately does not grant that ledger access to `better_auth_runtime`.
+
+Use this owner-controlled sequence:
+
+1. In Neon Console, record the intended project, branch, endpoint and database without copying credentials into a ticket.
+2. Generate and compare the non-secret fingerprint from the reviewed direct URL.
+3. Run `npm run auth:preflight` from an approved operator environment. Stop on every `FAILED` category.
+4. If migrations are absent, review the exact repository revision and backup/recovery plan; applying `npm run migrate` is a separate, explicit owner action and is never performed by preflight or application startup.
+5. Confirm the auth URL logs in directly as `better_auth_runtime`, the adapter schema is `better_auth`, and `/api/health` reports sanitized target and authentication checks only after redeployment.
+6. Record Preview/Production evidence separately. Disposable tests and Preview success do not establish the Production target.
+
+An authorized SQL operator may additionally run these read-only checks through the auth connection:
 
 ```sql
 select current_database(), current_user;

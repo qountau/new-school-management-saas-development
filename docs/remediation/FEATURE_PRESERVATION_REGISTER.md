@@ -1,6 +1,6 @@
 # ShuleDesk Feature Preservation Register
 
-**Baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
+**Baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 immutable migrations)
 **Purpose:** prevent security and reliability remediation from removing or silently changing working product behavior.
 
 Every issue review must identify affected rows below, execute the listed protection where relevant, and record intentional behavior changes in `ENGINEERING_DECISIONS.md`.
@@ -36,6 +36,6 @@ Every issue review must identify affected rows below, execute the listed protect
 
 1. No feature may be removed to resolve a test or configuration failure.
 2. Security-sensitive behavior changes require a recorded decision and negative regression test.
-3. Migrations 1–58 are immutable; any genuine schema correction uses the next verified forward-only migration.
+3. Migrations 1–61 are immutable; any genuine schema correction uses the next verified forward-only migration. Historical inventories of 58 and 60 remain audit chronology, not current counts.
 4. Application checks and PostgreSQL enforcement remain independent boundaries.
 5. Provider doubles prove code behavior only; owner-controlled real-provider acceptance remains separate.

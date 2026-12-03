@@ -53,9 +53,15 @@ jobs:
           npm run migrate
           PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
           alter role better_auth_runtime login password 'ci-auth-only';
+          create role shuledesk_app_test login password 'ci-app-only' noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
+          grant authenticated, maintenance_service, settlement_service to shuledesk_app_test;
           SQL
           echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
       - run: npm run auth:preflight
+      - name: Restricted runtime role contract
+        env:
+          RUNTIME_DATABASE_URL: postgres://shuledesk_app_test:ci-app-only@localhost:5432/shuledesk_test
+        run: node --import tsx --test tests/db/runtime-role-contract.test.mjs
       - run: npm run test:migrations
       - name: Run database integration tests
         shell: bash
