@@ -31,6 +31,9 @@ The Vercel fallback invokes `/api/cron/sms` daily at 02:45 UTC with `Authorizati
 - A crash before provider delivery begins may requeue until the attempt cap.
 - Provider submission and database reporting have separate error boundaries. If reporting fails after acceptance, the known acceptance is retained in process evidence and the claim remains recoverable; it is never reclassified as rejection or automatically resent.
 - Every settled task is inspected; database reporting failures contribute to the failed counter and remain recoverable.
+- Monthly quota is reserved atomically in PostgreSQL when each SMS outbox row is inserted. Queued, processing, accepted, legacy sent, and ambiguous rows consume quota; a definite failed/rejected row releases it.
+- Student, staff, and SMS counters are updated by database triggers under row-level serialization, so concurrent requests cannot consume the same final plan slot.
+- `usage_counts(school)` is tenant-authorized for that school's members and platform administrators; private trigger helpers are not executable by application roles.
 - Recipient details, message bodies, credentials, authorization headers, and raw provider payloads are not logged.
 
-Provider doubles and database tests establish code behavior only. Actual Beem acceptance and delivery evidence remain owner-controlled.
+Provider doubles and database tests establish code behavior only. The repository validates transport status and a bounded provider request identifier, but an authoritative account-specific Beem response schema was not available in this environment; positive/negative body indicators remain `BLOCKED — EXTERNAL ACCESS REQUIRED` rather than invented. Actual Beem acceptance and handset-delivery evidence remain owner-controlled.

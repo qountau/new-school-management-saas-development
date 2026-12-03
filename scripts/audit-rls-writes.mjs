@@ -68,10 +68,19 @@ for (const file of files) {
 
 const bad = [];
 for (const item of operations.values()) {
-  const allowed = (await client.query(
+  let allowed = (await client.query(
     "select has_table_privilege($1,$2,$3) as ok",
     [role, `public.${item.table}`, item.op],
   )).rows[0].ok;
+  // Notification actions intentionally receive UPDATE only on read_at; granting
+  // table-wide UPDATE would let clients rewrite security-relevant source data.
+  if (!allowed && item.op === "UPDATE" && item.table === "notifications") {
+    const columns=(await client.query(
+      "select has_column_privilege($1,'public.notifications','read_at','UPDATE') read_at, has_column_privilege($1,'public.notifications','user_id','UPDATE') user_id, has_column_privilege($1,'public.notifications','kind','UPDATE') kind, has_column_privilege($1,'public.notifications','message_outbox_id','UPDATE') source",
+      [role],
+    )).rows[0];
+    allowed=columns.read_at&&!columns.user_id&&!columns.kind&&!columns.source;
+  }
   if (!allowed) bad.push(item);
 }
 

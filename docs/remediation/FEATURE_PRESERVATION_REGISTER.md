@@ -1,6 +1,6 @@
 # ShuleDesk Feature Preservation Register
 
-**Baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations); branch adds forward-only migration 65
+**Baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations); branch adds forward-only migrations 66–67
 **Purpose:** prevent security and reliability remediation from removing or silently changing working product behavior.
 
 Every issue review must identify affected rows below, execute the listed protection where relevant, and record intentional behavior changes in `ENGINEERING_DECISIONS.md`.
@@ -36,6 +36,6 @@ Every issue review must identify affected rows below, execute the listed protect
 
 1. No feature may be removed to resolve a test or configuration failure.
 2. Security-sensitive behavior changes require a recorded decision and negative regression test.
-3. Migrations 1–64 are immutable. Migration 65 is the forward-only provider-acceptance correction; later corrections use unique forward-only numbers. Historical inventories remain audit chronology.
+3. Migrations 1–65 are immutable. Migrations 66–67 are forward-only guardian-communication and quota-integrity corrections; later corrections use unique forward-only numbers. Historical inventories remain audit chronology.
 4. Application checks and PostgreSQL enforcement remain independent boundaries.
 5. Provider doubles prove code behavior only; owner-controlled real-provider acceptance remains separate.

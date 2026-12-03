@@ -232,16 +232,22 @@ describe("guardian invitations (parent portal)", () => {
     assert.equal((await root("select user_id from public.guardians where id=$1", [guardian])).rows[0].user_id, U.owner);
   });
 
-  test("revoking the link hides the child from the parent's every read path", async () => {
-    // parent is linked; sees the child now
-    assert.equal((await as(U.parent, "select count(*)::int n from public.students where id=$1", [student1])).rows[0].n, 1);
-    assert.equal((await as(U.parent, "select public.is_guardian_of($1,$2) b", [S, student1])).rows[0].b, true);
-    await as(U.owner, "select public.set_student_guardian_active($1,$2,false)", [student1, guardian1]);
-    assert.equal((await as(U.parent, "select public.is_guardian_of($1,$2) b", [S, student1])).rows[0].b, false);
-    assert.equal((await as(U.parent, "select count(*)::int n from public.students where id=$1", [student1])).rows[0].n, 0);
-    // and back again
-    await as(U.owner, "select public.set_student_guardian_active($1,$2,true)", [student1, guardian1]);
-    assert.equal((await as(U.parent, "select count(*)::int n from public.students where id=$1", [student1])).rows[0].n, 1);
+  test("revocation immediately hides only the affected child's communications", async () => {
+    const other=(await as(U.owner,"insert into public.students(school_id,first_name,last_name,gender,date_of_birth) values($1,'Neema','Sibling','female','2019-02-02') returning id",[S])).rows[0].id;
+    await as(U.owner,"insert into public.student_guardians(school_id,student_id,guardian_id,relationship) values($1,$2,$3,'mother')",[S,other,guardian1]);
+    await as(U.owner,"select public.send_message($1,$2,'Amina notice','Private Amina message','email')",[S,student1]);
+    await as(U.owner,"select public.send_message($1,$2,'Neema notice','Private Neema message','email')",[S,other]);
+    const visible=async(student)=>(await as(U.parent,"select count(*)::int n from public.message_outbox where student_id=$1",[student])).rows[0].n;
+    const notices=async(student)=>(await as(U.parent,"select count(*)::int n from public.notifications n join public.message_outbox m on m.school_id=n.school_id and m.id=n.message_outbox_id where m.student_id=$1",[student])).rows[0].n;
+    assert.equal(await visible(student1),1);assert.equal(await notices(student1),1);assert.equal(await visible(other),1);
+    await as(U.owner,"select public.set_student_guardian_active($1,$2,false)",[student1,guardian1]);
+    assert.equal((await as(U.parent,"select public.is_guardian_of($1,$2) b",[S,student1])).rows[0].b,false);
+    assert.equal(await visible(student1),0);assert.equal(await notices(student1),0);
+    assert.equal(await visible(other),1);assert.equal(await notices(other),1);
+    assert.equal((await root("select count(*)::int n from public.audit_logs where school_id=$1 and action='guardian_link.revoked' and entity_id=$2",[S,guardian1])).rows[0].n,1);
+    await as(U.owner,"select public.set_student_guardian_active($1,$2,true)",[student1,guardian1]);
+    assert.equal(await visible(student1),1);assert.equal(await notices(student1),1);
+    assert.ok((await root("select count(*)::int n from public.audit_logs where school_id=$1 and action='guardian_link.activated' and entity_id=$2",[S,guardian1])).rows[0].n>=1);
   });
 
   test("cross-tenant: an invitation minted in one school grants nothing in another", async () => {

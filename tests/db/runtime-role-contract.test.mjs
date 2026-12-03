@@ -13,11 +13,11 @@ async function role(name,sql){await c.query("begin");try{await c.query(`set loca
 
 test("runtime login is direct, nonprivileged, NOINHERIT and has only approved role memberships",async()=>{
  const me=(await c.query(`select current_user,session_user,r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls,
-   array(select parent.rolname::text from pg_auth_members m join pg_roles member on member.oid=m.member join pg_roles parent on parent.oid=m.roleid where member.rolname=current_user order by parent.rolname) memberships
+   (select jsonb_agg(jsonb_build_object('role',parent.rolname,'set',m.set_option,'inherit',m.inherit_option,'admin',m.admin_option) order by parent.rolname) from pg_auth_members m join pg_roles member on member.oid=m.member join pg_roles parent on parent.oid=m.roleid where member.rolname=current_user) memberships
    from pg_roles r where r.rolname=current_user`)).rows[0];
  assert.equal(me.current_user,me.session_user);assert.equal(me.current_user,"shuledesk_app_test");
  for(const key of ["rolsuper","rolinherit","rolcreaterole","rolcreatedb","rolreplication","rolbypassrls"])assert.equal(me[key],false,key);
- assert.deepEqual(me.memberships,["authenticated","maintenance_service","settlement_service","sms_service"]);
+ assert.deepEqual(me.memberships,["authenticated","maintenance_service","settlement_service","sms_service"].map(role=>({role,set:true,inherit:false,admin:false})));
 });
 
 test("runtime login can assume only documented application and worker roles",async()=>{

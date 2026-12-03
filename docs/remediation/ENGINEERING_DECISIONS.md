@@ -1,6 +1,6 @@
 # ShuleDesk Engineering Decisions
 
-**Current baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations); branch adds forward-only migration 65
+**Current baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations); branch adds forward-only migrations 66–67
 
 ## ED-001 — Preserve the assigned Arena branch
 
@@ -22,7 +22,7 @@
 
 ## ED-004 — Immutable migrations and owner-controlled Production
 
-- **Decision:** Never edit migrations 1–64. Migration 65 records provider acceptance separately from handset delivery; any later database change uses the next unique migration. Earlier inventories remain historical.
+- **Decision:** Never edit migrations 1–65. Migrations 66–67 bind communications to active guardian links and introduce atomic plan reservations; any later database change uses the next unique migration. Earlier inventories remain historical.
 - **Reason:** Historical migrations may already be applied and are part of audit evidence.
 - **Consequence:** All migration verification uses disposable PostgreSQL. Production migration, data, credential and provider operations are owner-controlled.
 
@@ -75,6 +75,18 @@
 - **Decision:** Keep a plan-compatible daily Vercel fallback at 02:45 UTC, after invoice and reminder generation, pending owner verification of more frequent scheduler support.
 - **Reason:** The old midnight run preceded 02:30 reminder enqueueing and could delay messages by about 21.5 hours.
 - **Consequence:** Scheduled reminder delay is at most 15 minutes; repository configuration still does not prove Production execution.
+
+## ED-013 — Communication authorization follows the active student link
+
+- **Decision:** Student-specific outbox and notification visibility requires the exact active student–guardian relationship; notification records retain their source outbox identity.
+- **Alternatives rejected:** deleting history, guardian-user-only policies, or application-only filtering.
+- **Consequence:** Revocation is immediate at RLS while unrelated announcements and active sibling links remain visible.
+
+## ED-014 — Plan usage is an atomic reservation
+
+- **Decision:** PostgreSQL counter rows serialize student, staff, and monthly SMS capacity changes. Ambiguous SMS attempts retain reservations; definite failure releases them.
+- **Alternatives rejected:** count-then-insert checks, application locks, or excluding uncertain provider attempts.
+- **Consequence:** Concurrent commits cannot consume the same final slot; tenant-facing usage is separately authorized from private trigger helpers.
 
 ## Decision log protocol
 

@@ -2,20 +2,20 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current verified implementation revision:** `df43bc1108b492dbce1c4497cc6f82a48ce35213` (workflow `47162540085`)
-**Current master baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations; passed workflow `47140478144`)
-**Current branch inventory:** 65 migrations; migrations 1–64 immutable; migration 65 forward-only
-**Current phase:** Post-PR #20 deep-audit remediation
-**Current issue:** DB-001 / SMS-002 / WORK-001 / AUTHZ-001 / DOC-001
+**Current verified implementation revision:** `8266cb8695af74f4f3e7023b301e8766e478f027` (workflow `47173545992`)
+**Current master baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations; passed workflow `47164520179`)
+**Current branch inventory:** 67 migrations; migrations 1–65 immutable; migrations 66–67 forward-only
+**Current phase:** Post-PR #21 tenant privacy and quota-integrity remediation
+**Current issue:** TENANT-004 / SMS-002 / DB-001 / DOC-001
 **Current status:** `VERIFIED COMPLETE`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Current baseline reconciliation
 
-- Verified and fast-forwarded the assigned branch to `origin/master` at `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57`; baseline has exactly 64 immutable migrations.
-- PR #20 was externally merged without a submitted review. Its post-merge workflow `47140478144` passed Quality, Database/identity, browser, security/policy, build, and Required checks; this does not establish Production readiness.
-- Current implementation adds read-only runtime-role membership preflight, post-reminder SMS scheduling, separated provider/report persistence errors, conservative Beem acceptance classification, safe cron logging, behavioral student authorization tests, and migration 65.
-- Exact-head workflow `47162540085` passed all mandatory gates: 242 unit tests, fresh/upgrade migrations, read-only runtime preflight, restricted RPC contract, full database/auth/storage suites, RLS/security, dependency audit, production build, browser acceptance, and Required checks.
+- Verified and fast-forwarded the assigned branch to `origin/master` at `34efb1d524fc95f8566df4118aba4279206d9072`; baseline has exactly 65 immutable migrations.
+- PR #21 was externally merged without a submitted review. Post-merge workflow `47164520179` passed all mandatory jobs; this does not establish Production readiness.
+- Current implementation adds migration 66 for active-link communication RLS and migration 67 for tenant-authorized usage plus atomic student/staff/SMS reservations. Runtime preflight now validates PostgreSQL membership options.
+- Exact-head workflow `47173545992` passed all mandatory gates: 243 unit tests, fresh/upgrade migrations, membership-option preflight, restricted role RPCs, full database/auth/storage suites, RLS/security/dependency audit, production build, browser acceptance, and Required checks.
 
 ## Historical PR #19 baseline reconciliation
 

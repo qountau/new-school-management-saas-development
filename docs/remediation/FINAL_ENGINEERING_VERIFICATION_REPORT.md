@@ -1,23 +1,23 @@
 # ShuleDesk Final Engineering Verification Report
 
 **Status:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
-**Current master baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations; post-merge run `47140478144` passed)
+**Current master baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations; post-merge run `47164520179` passed)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current branch inventory:** 65 migrations (migrations 1–64 immutable; forward-only migration 65)
-**Verified implementation SHA:** `df43bc1108b492dbce1c4497cc6f82a48ce35213` (workflow `47162540085`)
-**Pull request:** draft PR #21, open and unmerged; independent review pending
+**Current branch inventory:** 67 migrations (migrations 1–65 immutable; forward-only migrations 66–67)
+**Verified implementation SHA:** `8266cb8695af74f4f3e7023b301e8766e478f027` (workflow `47173545992`)
+**Pull request:** draft PR #22 open and unmerged; independent review pending
 
 This file is intentionally an evidence scaffold. It must not claim completion until `MASTER_REMEDIATION_REGISTER.md` and the final exact-head verification support that conclusion.
 
 ## A. Executive summary
 
-The branch is reconciled to audited master `a2a2ae5`, the externally merged PR #20 commit. Post-merge workflow `47140478144` passed all mandatory jobs, but PR #20 had no submitted review and Production/provider/governance actions remain external. This cycle adds runtime-role preflight, SMS scheduling/outcome corrections, safe worker logging, behavioral student authorization tests, and forward-only migration 65.
+The branch is reconciled to audited master `34efb1d`, the externally merged PR #21 commit. Post-merge workflow `47164520179` passed all mandatory jobs, but PR #21 had no submitted review and Production/provider/governance actions remain external. This cycle adds guardian communication revocation, tenant-authorized usage, atomic plan reservations, membership-option preflight, and forward-only migrations 66–67.
 
 ## B. Baseline
 
-- Remote master verified at `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57`; the assigned branch was fast-forwarded to it without writing master.
-- Baseline migrations 1–64 remain immutable; branch migration 65 is forward-only. Historical 58/60/61/64 inventories remain documented.
-- PR #20 merged externally without a submitted review; post-merge run `47140478144` passed all six mandatory jobs.
+- Remote master verified at `34efb1d524fc95f8566df4118aba4279206d9072`; the assigned branch was fast-forwarded to it without writing master.
+- Baseline migrations 1–65 remain immutable; branch migrations 66–67 are forward-only. Historical inventories remain documented.
+- PR #21 merged externally without a submitted review; post-merge run `47164520179` passed all six mandatory jobs.
 - PR #19 merged externally as `6e35e24` despite its incomplete warning and failed checks; baseline run `47126931939` also failed. Earlier green runs remain evidence only for their exact SHAs.
 
 ## C. Issue-by-issue resolution
@@ -52,7 +52,7 @@ Pending measured PERF-001/PERF-002 work. No capacity claim is made.
 
 ## I. Automated verification
 
-Current local verification: typecheck, lint, 242/242 unit tests, and `git diff --check` passed. Exact-head workflow `47162540085` at `df43bc1` passed Quality, fresh/upgrade migrations, read-only runtime preflight, restricted worker RPCs, complete database/auth/storage suites, security/RLS and dependency audit, Production build, browser acceptance, and Required checks. Post-merge baseline workflow `47140478144` remains historical evidence for `a2a2ae5`.
+Current local verification: typecheck, lint, 243/243 unit tests, and `git diff --check` passed. Exact-head workflow `47173545992` at `8266cb8` passed Quality, fresh/upgrade migrations, membership-option preflight, restricted worker RPCs, complete database/auth/storage suites, security/RLS and dependency audit, Production build, browser acceptance, and Required checks. Post-merge baseline workflow `47164520179` remains historical evidence for `34efb1d`.
 
 ## J. Outstanding owner actions
 
@@ -60,7 +60,7 @@ At minimum: enforced GitHub governance and independent review; Production Neon t
 
 ## K. Pull request
 
-Draft PR #21 is open and unmerged. Exact-head implementation checks pass; independent review is still required and no merge is authorized.
+Draft PR #22 is open and unmerged. Exact-head implementation checks pass; independent review is still required and no merge is authorized.
 
 ## L. Final release decision
 
