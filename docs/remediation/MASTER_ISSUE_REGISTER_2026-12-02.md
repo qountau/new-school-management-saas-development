@@ -50,10 +50,10 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 40 | E2E-FILE-001 | P2 | File upload browser locator ambiguously matched two controls | RESOLVED | Stable `#up-file` selector passed PR #12 exact-head runs; E2E-FILE-002 tracks the later action race |
 | 41 | E2E-FILE-002 | P1 | File deletion test reloaded before the server-action response completed | RESOLVED | Deterministic completion passed two exact-head hosted runs |
 | 42 | SUP-002 | P1 | Support-reply insert policy did not bind author identity or platform provenance | RESOLVED | Forward migration and restricted-role tests passed two exact-head hosted runs |
-| 43 | DOC-005 | P1 | Active baseline drift recurred after PR #13 and again after PR #14 merged | OPEN | Post-PR14 baseline reconciled in this candidate; exact-head evidence pending, history retained |
-| 44 | TT-001 | P1 | Timetable resource conflicts compared period IDs instead of overlapping clock intervals | RESOLVED | Forward-only migration 58 uses half-open intervals and school/year/day transaction locks; DB evidence pending hosted run |
-| 45 | TERM-001 | P1 | Current term/year and parent date invariants were not serialized against concurrent writes | RESOLVED | Migration 58 parent/child row locking plus deterministic two-connection test; DB evidence pending hosted run |
-| 46 | DB-TEST-001 | P1 | Migration 57 had static source assertions but no focused PostgreSQL behavior/concurrency suite | RESOLVED | `tests/db/academic-workflows.test.mjs` added; hosted database evidence pending |
+| 43 | DOC-005 | P1 | Active baseline drift recurred after PR #13 and again after PR #14 merged | RESOLVED | Post-PR14 baseline reconciled; candidate `3da49ce` passed run `47063130317`; history retained |
+| 44 | TT-001 | P1 | Timetable resource conflicts compared period IDs instead of overlapping clock intervals | RESOLVED | Forward-only migration 58 uses half-open intervals and school/year/day transaction locks; passed hosted run `47063130317` |
+| 45 | TERM-001 | P1 | Current term/year and parent date invariants were not serialized against concurrent writes | RESOLVED | Migration 58 parent/child row locking plus deterministic two-connection test; passed hosted run `47063130317` |
+| 46 | DB-TEST-001 | P1 | Migration 57 had static source assertions but no focused PostgreSQL behavior/concurrency suite | RESOLVED | `tests/db/academic-workflows.test.mjs` added; hosted database evidence passed in `47063130317` |
 
 ## Current-prompt ID crosswalk
 

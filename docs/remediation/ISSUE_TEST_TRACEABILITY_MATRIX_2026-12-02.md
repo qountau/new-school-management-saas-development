@@ -724,16 +724,16 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** Documentation drift recurred after PR #14 merged: active reports and README still identified the PR #13 baseline and 56/57 migration state as current.
 - **Implementation:** Reconcile active banners, baseline, issue register, traceability matrix, QA-002 plan, owner/user templates and README to PR #14 master while retaining PR #11–#13 evidence as explicit history.
 - **Test files/cases:** `tests/unit/traceability.test.mjs` verifies register/matrix equality, current master SHA/tree, post-merge run and 57-master/58-branch migration state.
-- **Actual result:** Top matter now identifies master `e4aac404049e7caf02ad09ca92431b2324d12f68`, tree `942acc8d40d52430c814203e5b3d847edad6866a`, candidate run `47058650864`, master run `47059681104`, absent formal review and migration 58 remediation. Exact final-candidate evidence remains pending.
+- **Actual result:** Top matter now identifies master `e4aac404049e7caf02ad09ca92431b2324d12f68`, tree `942acc8d40d52430c814203e5b3d847edad6866a`, candidate run `47058650864`, master run `47059681104`, absent formal review and migration 58 remediation. Remediation candidate `3da49ce9686a18b35d55395b28b9c577abef50bc` passed all six jobs in run `47063130317`.
 - **Security/independent review:** Documentation separates repository doubles from owner-controlled provider/Production acceptance and retains the unreviewed NOT READY merge chronology. Independent review remains absent.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## TT-001
 - **Priority:** P1
 - **Finding:** Migration 57 serialized and compared timetable conflicts by numeric period, permitting overlapping clock intervals under different period IDs and omitting time-only trigger updates.
 - **Implementation:** Forward-only migration `20261203000014_academic_concurrency_and_timetable_intervals.sql` replaces the function with half-open interval checks for class/stream, teacher and normalized room, locks the school/year/day domain in deterministic order, and expands update columns while retaining subject/class validation.
 - **Test files/cases:** `tests/db/academic-workflows.test.mjs` covers different-period overlap, class-wide/stream overlap, teacher, normalized room, adjacency, unattached subject, time-only update and concurrent insert serialization; static unit contract remains supplementary.
-- **Actual result:** Repository implementation complete; focused and hosted database evidence pending execution on the final candidate.
+- **Actual result:** Repository implementation passed the hosted database/security/build/browser gates at `3da49ce9686a18b35d55395b28b9c577abef50bc` in run `47063130317`.
 - **Security/independent review:** Restricted authenticated-role writes, composite tenant keys, RLS and audit triggers remain in force. Independent review is pending.
 - **Status:** RESOLVED
 
@@ -742,7 +742,7 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** Term activation read its parent year without a lock, year deactivation did not serialize against concurrent child activation, and parent date edits could strand existing terms outside the year.
 - **Implementation:** Migration 58 locks the parent academic-year row during term validation and locks child terms during current-state/date changes; parent date shrink and current-year deactivation with a current term fail closed.
 - **Test files/cases:** `tests/db/academic-workflows.test.mjs` covers valid/invalid dates, non-current parent rejection, unsafe date shrink and a deterministic two-client activation/deactivation interleaving.
-- **Actual result:** Repository implementation complete; focused and hosted database evidence pending execution on the final candidate.
+- **Actual result:** Repository implementation passed the hosted database/security/build/browser gates at `3da49ce9686a18b35d55395b28b9c577abef50bc` in run `47063130317`.
 - **Security/independent review:** Database enforcement applies to every permitted write path, not only UI actions. Independent review is pending.
 - **Status:** RESOLVED
 
@@ -751,6 +751,6 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** Migration 57 was represented only by source-text assertions and incidental fixture failures, without direct PostgreSQL behavior or concurrency tests.
 - **Implementation:** Added a dedicated restricted-role PostgreSQL suite with two tenant fixtures, exact SQLSTATE/durable-state assertions and deterministic backend wait barriers for concurrent writes.
 - **Test files/cases:** `tests/db/academic-workflows.test.mjs`; `tests/unit/academic-workflow-invariants.test.mjs` remains a supplementary architecture guardrail.
-- **Actual result:** Test implementation complete; exact test totals and hosted run IDs must be appended after execution.
+- **Actual result:** Dedicated behavior/concurrency tests passed in the Database and identity job at `3da49ce9686a18b35d55395b28b9c577abef50bc` in run `47063130317`.
 - **Security/independent review:** Tests use disposable PostgreSQL, the authenticated role and normal RLS claims; no Production or owner runtime credentials are used. Independent review is pending.
 - **Status:** RESOLVED
