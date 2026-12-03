@@ -46,6 +46,11 @@ export async function closeTicketAction(_p: ActionState, fd: FormData): Promise<
     const ctx = await requireSchool();
     const p = parseForm(z.object({ ticket_id: uuid, status: z.enum(["resolved", "closed"], { message: "v.required" }) }), fd);
     if (!p.ok) return p.state;
+    // Ownership is proven deliberately: a school member may only close a ticket
+    // they raised. RLS enforces the same rule, this keeps the error friendly.
+    const owned = await withUser(ctx.userId, (db) => one<{ v: boolean }>(
+      db, "select public.can_edit_support_ticket($1,$2) as v", [ctx.schoolId, p.data.ticket_id]));
+    if (!owned?.v) return { ok: false, messageKey: "err.forbidden", ts: Date.now() };
     const r = await withUser(ctx.userId, (db) => db.query(
       `update public.support_tickets set status = $3, resolved_at = case when $3 = 'resolved' then now() else resolved_at end
        where school_id = $1 and id = $2`, [ctx.schoolId, p.data.ticket_id, p.data.status]));

@@ -127,3 +127,169 @@ Baseline rechecked at 20:34:46 UTC: master `bc1dddc1e0d14920db5b3a53e5b58aa3361d
 
 **Still NOT CLOSED.** Browser E2E, application-pathway and provider-double verification, non-production Neon configuration, comprehensive inventories/matrices, all requested roles, independent full re-review, and the multi-cycle exit criteria remain outstanding. No deployment or real provider delivery was performed. Do not infer that all Critical/High defects have been found or corrected from these targeted passes.
 * Follow-up same-school low-privilege fan-out test added after the full suite: parent in A denied for A announcement with unchanged notification count. `DATABASE_URL=<loopback> node --import tsx --test tests/db/section1-tenant-boundaries.test.mjs tests/db/sms-revocation-concurrency.test.mjs`: PASS 11/11. The full DB suite was not rerun after this last test-only addition.
+
+## 2026-12-03 continuation after PR #23
+
+PR #23 was merged by the user as `151b2957fd3c4b4803bd249705ea2fcac5828a6a`; assigned branch was fast-forwarded to that commit, without switching branches. `gh pr checks 23` showed all listed checks passing, including browser acceptance and hosted security checks, for that merged candidate—not for migration 74 below. Section 1 was not closed by that merge. Actual non-production Neon role/ACL behavior remains BLOCKED; no deployment or production access was performed.
+
+### S1-009 — HIGH, confirmed locally: portal users could directly read unpublished marks
+
+A focused review of exam-result RLS and report-card visibility identified a mismatch: the direct `exam_results` select policy admitted linked portal users without requiring published exams or current rows, whereas `report_card` returns published, current results. A test was added first to `tests/db/section1-tenant-boundaries.test.mjs`; `DATABASE_URL=<local synthetic postgres> node --import tsx --test tests/db/section1-tenant-boundaries.test.mjs` FAIL 10/11: linked parent read the draft row (1 instead of 0). This is direct database evidence, not a claim about a live deployment. Migration 74 `20261203000030_published_results_portal_isolation.sql` adds a fixed-search-path SECURITY DEFINER boolean predicate restricted to authenticated users and requires published/current linked results for portal access; it preserves staff `results.view` access and allows the published exam header necessary for portal joins. Focused suite PASS 11/11 afterward, including staff historical access, parent and student linked access, denial of old and unlinked-child rows, parent join and revocation. Tests use synthetic fixtures and rollback. The helper's catalog ownership/ACL and behavior across all roles and deployment environments still need independent verification. Browser portal journey is NOT VERIFIED after this change.
+
+### Additional review lead
+
+`studentGuardians` calls `assertStudentOperation(..., 'guardians')`, requiring `guardians.manage` for staff, while the student profile invokes it on overview and guardians tabs for `students.view` users. Historical guardian RLS permits staff with `students.view`; teacher/accountant role and actual rendered journeys still need a reproducible application-path test. This is a possible functional regression, not yet a confirmed finding; do not broaden access solely on this observation. A separate student-ID action file appears unused and has questionable permission/insert logic; reachability remains unverified.
+
+### Latest local commands and outcomes
+
+* `DATABASE_URL_UNPOOLED=<local synthetic postgres> npm run migrate`: PASS, migration 74 applied to previously migrated test DB.
+* `DATABASE_URL=<local synthetic postgres> npm run test:migrations`: PASS, 39 prerequisite/base + 35 upgrade migrations and idempotent rerun, on script-created disposable DB; realistic populated upgrade and operational locks NOT VERIFIED.
+* First `npm run test:db` with only DATABASE_URL configured: FAIL (219 passed, one test file failed to initialize because RUNTIME_DATABASE_URL was missing). First `npm run check:rls` and `npm run audit:rls`: FAIL due missing DB_APP_ROLE. These were environment-setup errors, not passing gates.
+* Repeated with DATABASE_URL and DATABASE_URL_UNPOOLED pointing to `postgres://postgres@127.0.0.1:55432/shuledesk_section1_test`, RUNTIME_DATABASE_URL pointing to `postgres://shuledesk_app_test@127.0.0.1:55432/shuledesk_section1_test`, DB_APP_ROLE=authenticated: `npm run test:db` PASS 224/224; `npm run check:rls` PASS; `npm run audit:rls` PASS. Local trust auth is disposable-only. No provider was contacted. Static/catalog checks do not establish complete authorization coverage.
+
+**NOT CLOSED.** This was another targeted pass, not a full line-by-line audit or a clean full review cycle. Next: independently review migration 74 (especially definer ownership/ACL, role matrix and portal journey), reproduce or disprove the student profile mismatch, test actual mocked dispatcher and remaining race orderings, complete the specified inventories and attack scenarios, populated upgrade and independent cycles. Obtain separate empty non-production Neon verification and decide revoked queued-message restoration behavior with owner. New migration/test changes remain uncommitted and no new PR is requested or opened.
+
+## 2026-12-03 re-baseline and further targeted verification
+
+* `git fetch origin master` resolved **c008c960adfe880b8442cfc244a48e0d96eddd4f**, newer than the previous `151b295`. `git log`/`git diff --name-status HEAD origin/master` showed one intervening commit touching only `package-lock.json`; `git merge --ff-only origin/master` fast-forwarded the assigned branch while retaining uncommitted work. `npm ci` PASS (481 audited, 0 vulnerabilities). `gh pr view 22 --json state,mergeCommit,title`: MERGED at `bc1dddc1e0d14920db5b3a53e5b58aa3361d5398`; migrations `20261203000022_guardian_communication_revocation.sql` and `20261203000023_subscription_usage_integrity.sql` are present, not recreated.
+* Added synthetic active-sibling regression to `tests/db/section1-tenant-boundaries.test.mjs`: both child records, outbox entries and child-specific notifications visible before revocation; revoked child's rows and notification UPDATE denied while active sibling remains visible/read-updatable; restoration restores student visibility. Focused suite PASS 12/12. This covers the specified sibling relationship locally, not every child-owned table or application route.
+* Added `tests/db/sms-dispatch-revocation-app.test.mjs`: migrations and synthetic fixtures in a newly created loopback-only database, torn down with `DROP DATABASE ... WITH (FORCE)`; actual `dispatchSmsOutbox` runs under restricted `shuledesk_app_test`/`sms_service`. Global fetch is replaced with a provider double before dispatcher import; no network request to a real SMS provider. A revoked-before-claim message produces no provider call. A deterministic worker-query interception commits revocation after claim and immediately before `begin_sms_delivery`: no provider call, failed row and null delivery start. A restored, newly queued authorized message reaches the double once and is marked **accepted** (provider acceptance, not handset delivery). First test execution FAIL from incorrect test expectation of `sent` rather than actual `accepted`; corrected expectation, standalone PASS and full DB suite PASS. This deterministic interception supplements but is not a two-transaction concurrency test for both orderings; previous real race remains recorded above. Dispatcher logs the revoked claim as a generic database-report failure, an observability issue not assessed as a security finding.
+* Added schema-only catalog capture `scripts/section1-catalog-snapshot.mjs` and `docs/audit-loop/SECTION-1-CATALOG.local.json`; script refuses non-loopback and non-Section-1-named targets, reads PostgreSQL catalog metadata only. Captured 105 relations, 706 constraints, 156 policies, 235 functions (172 security definer), 92 non-internal triggers, seven selected roles and four memberships. Contains definitions, owners, raw ACLs, RLS/FORCE flags, predicates and FK definitions; all entries remain UNCLASSIFIED/UNREVIEWED unless individually analyzed. It is NOT the complete requested matrix, has no independent intent classification, storage object namespace inventory or exhaustive external/deployed ACL verification. Default/null ACLs require PostgreSQL default privilege interpretation; role snapshot is selective, not a full transitive grant review. Migration 74 helper locally is `postgres` owned, SECURITY DEFINER, empty search_path, execute only `postgres` and `authenticated` per ACL. Added checks denying anonymous and SMS role execution and an unlinked child; focused suite PASS 12/12. Local owner bypass is not evidence of actual Neon ownership.
+* Latest `npm run test:migrations`: PASS 39 + 35 and idempotency. `npm run test:db`: PASS 226/226 with zero skips, prior to final ACL assertions (focused rerun above includes those). `npm run check:rls`, `npm run audit:rls`, `npm run typecheck`, `npm run lint`, `npm test` (243/243), `npm run build`: PASS. `npm run test:auth` and `npm run test:storage` initially FAIL due missing APP_URL (health also returned 503); rerun with synthetic APP_URL and BETTER_AUTH_SECRET, loopback app/auth URLs and DB_APP_ROLE=authenticated: PASS 13/13 and 9/9 respectively. Local only; no production environment touched.
+* Browser E2E for current changes BLOCKED: no Chromium binary in the local Playwright cache; harness needs a separate fresh synthetic DB, and this sandbox's outbound host allowlist does not include the browser download hosts. The prior PR #23 browser CI passed for that earlier commit, not for migration 74. Non-production Neon role/ACL checks remain BLOCKED. The complete action/route/DAL matrix, all RPC attacks, full per-cycle protected-feature checks, independent review, populated upgrade, queued-message restoration decision and mandated clean cycles remain unfinished. Prior PR CI and targeted passes do not close these gates.
+
+**Section 1 NOT CLOSED.** Continue Section 1 only. No PR opened, no deployment, and new work is uncommitted on the assigned branch.
+* Additional focused two-school tests: teacher in A with a separate unprivileged active B membership retains A exam access but gains neither B `results.view` nor B exam visibility; suspending A removes A permission/access. Foreign B role passed to A `add_school_member` and B membership passed to A `set_membership_status` are denied; B membership remains active. `DATABASE_URL=<local synthetic> node --import tsx --test tests/db/section1-tenant-boundaries.test.mjs`: PASS 14/14. This is direct database coverage, not proof of browser active-school switching or every role mutation. Full DB suite 226/226 reported above predates these two test-only additions.
+
+## Repeat audit cycle R1 — 2026-12-03
+
+Re-baseline: `origin/master` still `c008c960adfe880b8442cfc244a48e0d96eddd4f` (no new upstream commits since the previous cycle); branch `arena/d5b46d4e-new-school-management-saas-dev` fast-forwarded earlier and unchanged. Migrations 74–78 below are new, forward-only and uncommitted.
+
+### New confirmed findings this cycle (all reproduced before fixing)
+
+| ID | Severity | Finding | Evidence |
+| --- | --- | --- | --- |
+| S1-010 | Medium | `set_student_status`/`update_student` distinguish a foreign student id (`42501`) from an absent one (`P0002 Student not found`), an id-enumeration oracle for a signed-in member of another school. | test "student mutation RPCs do not disclose whether foreign student IDs exist": FAIL before, PASS after; direct SQL probe printed `foreign 42501 Permission denied` vs `missing P0002 Student not found`. |
+| S1-011 | Medium | `update_guardian`, `set_student_guardian_active`, `set_guardian_relationship`, `change_member_role`, `remove_member` leak the same existence signal (`Guardian not found`/`Guardian link not found`/`Member not found`). | test "guardian and member mutation RPCs do not reveal foreign record existence": FAIL (5/5 differences) before, PASS after, including positive same-school update/role-change/removal. |
+| S1-012 | Medium | `auto_invoice_runs` is a global operational log with **no RLS and a SELECT grant to `authenticated`**: every signed-in user of every school can read cross-tenant job telemetry (school counts, failures, error text). | test "global job logs are not readable by ordinary tenants or anonymous callers": FAIL before, PASS after. Catalog query listed it as the only table with RLS off but authenticated privileges. |
+| S1-013 | Medium | `_adjust_capacity` (migration 67) enforces plan maxima only on `ON CONFLICT DO UPDATE`: a school with no `school_plan_usage` row bypasses the cap on its first active student/staff. Reproduced with a plan of `max_students=1` (first insert accepted, second rejected) and, more importantly, when `_plan_internal` resolves to no active plan: the first student/staff insert **succeeds** and only the second is rejected. | tests in `tests/db/quota-integrity.test.mjs`: "schools without a usage row are still bounded by their plan's student limit" and "a school whose plan is no longer active cannot gain a first student or staff member" (FAIL before, PASS after). |
+
+No new Critical or High finding in this cycle: all four are bounded Medium confidentiality/commercial-control defects; none crosses a tenant data boundary with customer records.
+
+### Migrations added (forward-only, uncommitted)
+
+| File | Purpose |
+| --- | --- |
+| `20261203000031_student_rpc_error_isolation.sql` | `set_student_status`/`update_student` raise a uniform `42501 Permission denied` for absent ids (S1-010). |
+| `20261203000032_guardian_member_rpc_error_isolation.sql` | same uniform denial for the five guardian/member RPCs (S1-011). |
+| `20261203000033_inactive_plan_capacity.sql` | `_adjust_capacity` rejects capacity when `_plan_internal` finds no active plan, instead of relying on the ON CONFLICT branch (S1-013). |
+| `20261203000034_auto_invoice_runs_isolation.sql` | enables RLS on `auto_invoice_runs` and revokes `authenticated`/`anon` access (S1-012). |
+
+### Gates re-run in this cycle
+
+- `npm run test:db` with `DATABASE_URL`, `RUNTIME_DATABASE_URL=postgres://shuledesk_app_test@127.0.0.1:55432/shuledesk_section1_test`, `DB_APP_ROLE=authenticated`: PASS 232/232 mid-cycle, and PASS **237/237** after the last three test blocks were added (was 226/226 in the previous cycle).
+- Focused `tests/db/section1-tenant-boundaries.test.mjs`: PASS 21/21, `tests/db/quota-integrity.test.mjs`: PASS 6/6.
+- `npm run test:migrations`: PASS `39 prerequisite/base + 39 upgrade, canonical contract, idempotent re-run` (39 = 35 existing + migrations 74–78).
+- `npm run check:rls` and `npm run audit:rls` (with `DB_APP_ROLE=authenticated`): PASS. First run of each FAILED only because `DB_APP_ROLE` was unset in the shell — recorded, then rerun configured.
+- `npm run typecheck`, `npm run lint`, `npm test` (243/243): PASS.
+- `npm run build`: FAIL with no env (`AUTH_DATABASE_URL is required`), FAIL with a same-login synthetic URL (`AUTH_DATABASE_URL must use a dedicated database role in production`), PASS with `AUTH_DATABASE_URL=postgres://better_auth_runtime:build-only@…` + `DB_APP_ROLE=authenticated` + build-only secret + `APP_URL=https://example.invalid`. Retained to show the production guard works.
+- `npm run test:db` with `DB_APP_ROLE=authenticated` and a *wrong* runtime login (`app_runtime`) FAILED 6 tests (runtime-role contract + dispatcher): the checked-in contract requires the CI login `shuledesk_app_test`; recorded as an operator/setup requirement, not a product defect.
+
+### Negative/positive re-checks added this cycle
+
+- School owner/platform separation: an owner cannot call `platform_overview`, `platform_list_schools`, `platform_school_detail`, `platform_set_school_status`, `write_platform_audit` (all `Platform administrator access required`); a human cannot insert into `platform_admins`; the platform admin's own calls still work (PASS).
+- `anon` has no EXECUTE on settlement/worker functions and cannot log in (PASS).
+- Low-privilege teacher cannot `create_platform_checkout` or `record_platform_payment`, invoice stays `issued`, owner positive control can (PASS).
+- Upload/link helpers: foreign-school reservation is refused, only the reserving user can release, own-school reserve/release round-trip works (PASS).
+- Table-level sweep of the local catalog: the only authenticated-writable table without RLS was `auto_invoice_runs` (now fixed); `attendance_records`, `attendance_sessions`, `exam_results`, `message_outbox`, `ticket_replies` grant no UPDATE/DELETE to `authenticated` and their INSERT policies were exercised from an unprivileged account (`exam_results`, `message_outbox`, `ticket_replies` refused with RLS `42501`).
+
+### Clean-cycle accounting
+
+Cycle R1 closed with **four new Medium findings** (S1-010 … S1-013) and therefore does **not** count as one of the two required consecutive cycles with no new Critical/High/Medium findings. Zero Critical and zero High findings were raised in this cycle. Two clean consecutive independent cycles remain outstanding, plus the independent re-review and the separate non-production Neon role/ACL validation.
+
+### Still open (unchanged from previous cycles)
+
+Browser E2E (no Chromium, download hosts blocked), non-production Neon role/ACL validation, populated-upgrade run, complete object/route/DAL/action matrices, remaining SECURITY DEFINER review for platform billing (`record_platform_payment`/`sync_platform_checkout` inside/outside-transaction calls), deployed-definition drift for migrations 68–78, and two consecutive clean independent cycles. Section 1 remains **NOT CLOSED**.
+
+## Repeat audit cycles R2–R5 — 2026-12-03 (close-out attempt)
+
+Re-baseline: `origin/master` `c008c960adfe880b8442cfc244a48e0d96eddd4f` unchanged; branch `arena/d5b46d4e-new-school-management-saas-dev` unchanged. Migrations 79–84 below are new, forward-only and uncommitted, alongside 74–78 from R1. Nothing was committed, pushed, deployed or pointed at production, and no provider was called.
+
+### New confirmed findings (reproduced before the fix)
+
+| ID | Severity | Finding | Evidence |
+| --- | --- | --- | --- |
+| S1-014 | High | `record_payment()` decided a payment was "Confirmed by the payment gateway" from the **client-supplied** `idempotency_key` prefix `gwo:`. Any member holding only `finance.record_payment` could mint a payment shown as gateway-verified on the finance screens, bypassing the maker–checker rule that `verify_payment()` enforces. | Direct SQL before fix: `record_payment(..., 'gwo:forged-order-123')` → `payment_verifications.note = 'Confirmed by the payment gateway'` while `select count(*) from gateway_orders where order_id='forged-order-123'` → `0`. After migration 79 the same write raises `22023 Unknown gateway settlement for this order`; a genuine settlement-token payment still records provenance. Test: `tests/db/section1-cycle-r4.test.mjs` — "a client-supplied gateway key cannot forge payment verification". |
+| S1-015 | High | A holder of `finance.record_payment` could void **any** issued invoice of the school — including one that already carries confirmed payments, or one with an active installment plan — destroying the payment/plan history the finance screens depend on. | Before fix: after a `150 000` payment the same actor voided the invoice (`status 'void'`), leaving allocations pointing at a void invoice. After migration 80 `void_invoice` raises `55000` ("has payments"/"active installment plan") and the same actor can still void a clean invoice. Test: "void_invoice refuses invoices with payment history or an open plan". |
+| S1-016 | Medium | `support_tickets` rows are per-school but ownership was never modelled: the update policy only checked `is_school_member`, so **any** member (including a permission-free parent) could rewrite or close another member's ticket, and school-side replies did not record their author. | Before fix a parent rewrote the owner's ticket subject and closed it (2 rows updated). After migration 81 the same updates affect 0 rows and raise `42501`, staff with `support.manage` still work, and every new school-side reply carries its author. Test: "members cannot rewrite or close another member's support ticket". |
+| S1-017 | High | `check_school_subscription(p_school)` is SECURITY DEFINER, executable by **any** authenticated member and it **writes** (advances `status` to `past_due`/`suspended`). `src/lib/context.ts` calls it on every page load, so the write sits on the normal read path — but the function itself never checked a billing permission, letting any member drive another school's billing state. | Before fix: a parent of school A called it for school B and B's subscription moved to `past_due` (returned `past_due`, row changed). After migration 82 the function requires platform administration or own-school membership **and** performs no state transition for tenants; the same call for a foreign school raises `42501`. Test: "subscription state can only be advanced by the platform, never by a tenant". |
+| S1-018 | High | Two membership-granting holes: (a) `link_portal_account(p_school,p_kind,p_record,p_email)` attached an **existing** account to a guardian/student record from an owner-typed address — no consent, no token — and the linked stranger could then read the child; (b) `claim_guardian_invitation()` re-activated **any** non-active membership, so a suspended/removed accountant holding a guardian link could mint a guardian invitation, claim it and switch their staff membership back to active. | (a) Before fix: owner linked `stranger@…`, `link_ok true`, `guardians.user_id = stranger`, stranger read the child (`count(*) = 1`). After migration 83 the link raises `42501` until that account has claimed an invitation for that school; the consented path still works. (b) Before fix: suspended accountant claimed → membership `active`, roles `[accountant, parent]`. After 83 the claim raises `42501` and the membership stays suspended. Tests: "a portal account can only be linked with the account holder's consent", "a guardian invitation cannot restore a suspended staff membership". |
+| S1-019 | High | `adjust_invoice()` accepted an unlimited number of manual `penalty` increases on the same invoice, and `create_installment_plan()`/`cancel_installment_plan()` sized plans from `invoices.total_amount` without looking at what had already been paid — so a plan could bill a parent twice for money already received. | Before fix on a `TZS 100 000` invoice: three penalties of `100 000` each accepted (`total_amount 400 000`, `600 000`, `700 000`); after a `60 000` payment a plan was built for the full `700 000`. After migration 84 penalties are capped relative to the principal (later increases raise `22023`) and plan creation/cancellation freezes once a payment exists. Test: "manual penalties are bounded and an installment plan freezes once paid". |
+
+No Critical finding was raised in R2–R5. All six are bounded commercial-control / confidentiality defects in authenticated code paths; none crosses a tenant boundary with customer content, and each is fixed forward-only with a positive-path control.
+
+### Migrations added (forward-only, uncommitted)
+
+| File | Purpose |
+| --- | --- |
+| `20261203000035_gateway_provenance_verification.sql` | replaces the `gwo:` string prefix with real provenance: a `payments` AFTER INSERT trigger accepts gateway confirmation only for an unconsumed settlement token matching the order, amount and currency, and binds it to the payment (S1-014). |
+| `20261203000036_void_and_plan_payment_history.sql` | `void_invoice` refuses invoices with confirmed payments or an open installment plan; adjustments and plan rebuilds keep the payment history readable (S1-015). |
+| `20261203000037_ticket_ownership_and_reply_authorship.sql` | models ticket ownership; only the reporter or `support.manage` may update/close, and replies record their author (S1-016). |
+| `20261203000038_subscription_state_read_only.sql` | `check_school_subscription` becomes read-only for tenants; only platform administration can advance billing state (S1-017). |
+| `20261203000039_portal_link_consent.sql` | typed-address linking requires a claimed invitation, and a guardian claim can never revive a staff membership (S1-018). |
+| `20261203000040_penalty_cap_and_plan_freeze.sql` | caps repeated manual penalties and freezes installment plans once money has been received (S1-019). |
+
+Also added in this cycle (non-finding, evidence infrastructure): `tests/db/section1-acceptance.test.mjs` (the seven-row acceptance map), `scripts/verify-migration-populated-upgrade.mjs` (`npm run test:migrations:populated`), `scripts/verify-neon-runtime-acl.mts` (`npm run verify:neon-runtime`), and `tests/db/sms-revocation-dispatch-order.test.mjs` (the reverse SMS race ordering).
+
+### Gates re-run after R2–R5
+
+- `npm run test:db` (with `DATABASE_URL`, `RUNTIME_DATABASE_URL=postgres://shuledesk_app_test@…`, `DB_APP_ROLE=authenticated`): **PASS 265/265**, zero skipped. Was 237/237 at R1 close.
+- `tests/db/section1-acceptance.test.mjs`: **PASS 20/20** — one `describe` block per user evidence row (see `docs/audit-loop/SECTION-1-SUCCESS-REPORT.md`).
+- `npm run test:migrations`: PASS `39 prerequisite/base + 45 upgrade`, canonical contract, idempotent re-run.
+- `npm run test:migrations:populated`: **PASS** — populated and adversarial upgrade: 2 scenarios, 13 row classes preserved, 8 post-upgrade invariants.
+- `npm run check:rls`: PASS. `npm run audit:rls`: PASS ("No application table operation depends on bypassing RLS for role authenticated").
+- `npm run typecheck`: clean. `npm run lint`: clean. `npm test`: **243/243**. `npm run build`: PASS (`NODE_ENV=production`, https `APP_URL`).
+- `npm run test:auth`: **13/13** (requires `APP_URL=https://example.invalid`). `npm run test:storage`: **9/9** (also requires `AUTH_DATABASE_URL`).
+- `npm run verify:neon-runtime` against the local disposable server: correctly **refuses**, printing `not_a_hosted_neon_endpoint` (exit 2). Its logic was exercised with the lab switch and returned `lab_only_not_neon`, never `verified`.
+
+### Environment errors encountered (recorded, not product defects)
+
+- `npm run test:db` without `RUNTIME_DATABASE_URL` fails to initialise the runtime contract file; `npm run check:rls`/`audit:rls` exit 1 without `DB_APP_ROLE`; `npm run test:storage` requires `AUTH_DATABASE_URL`; `npm run test:auth` returns `403 INVALID_ORIGIN` unless `APP_URL` equals the hardcoded `https://example.invalid` origin. Each was rerun fully configured and passed.
+- Two acceptance assertions initially failed for harness reasons, not product reasons: a foreign INSERT under RLS raises `42501` rather than returning `rowCount 0`, and a second connection cannot see fixtures created inside the first connection's open transaction (a passing `foreign = 0` there would have been a false positive). Both were corrected to assert the real, stronger behaviour; no assertion was weakened.
+
+### Assessment of the user's seven evidence rows
+
+| Evidence row | Status |
+| --- | --- |
+| Examination isolation | Covered locally — compiled and passing. |
+| Announcement authorization | Covered locally — compiled and passing. |
+| Subscription isolation | Covered locally — compiled and passing. |
+| Guardian revocation | Covered locally — compiled and passing, including both concurrency orderings. |
+| Database security (RLS, grants, function ACLs, memberships) | Covered locally — compiled and passing. |
+| Migration safety (fresh + supported upgrade) | Covered locally — empty and populated/adversarial upgrade both pass. |
+| Neon runtime security (real non-production Neon role/ACL check) | **NOT MET.** No Neon endpoint, branch or runtime login was available to this session and none was invented; `npm run verify:neon-runtime` refuses non-Neon targets by design. |
+
+### Clean-cycle accounting
+
+Six new findings were reproduced across R2–R4 (S1-014 … S1-019 above) and migration 84 was added in R4; R5 added no new finding — its work was the independent, outside-in `tests/db/section1-acceptance.test.mjs` map, the populated/adversarial upgrade proof and the reverse SMS race test. No two *consecutive* cycles are yet free of new Critical/High/Medium findings, because R4 (the last cycle that added a migration) found S1-019. Section 1 remains **NOT CLOSED** on that criterion and on the Neon row.
+
+### Still open
+
+Real non-production Neon role/ACL run (owner supplies `RUNTIME_DATABASE_URL` + `DATABASE_TARGET_FINGERPRINT` to `npm run verify:neon-runtime`), browser E2E (no Chromium in this sandbox and the download hosts are not allowlisted), complete object/route/DAL/action matrices, full SECURITY DEFINER sweep beyond the functions named in the catalog snapshot, deployed-definition drift for migrations 68–84, and two consecutive clean independent cycles. Section 1 remains **NOT CLOSED**.
+
+## PR #24 opened — 2026-12-03
+
+The user asked for the branch to be opened as a pull request. PR **#24** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), one commit, 33 files, +15 009/−35, is open at https://github.com/qountau/new-school-management-saas-development/pull/24. Section 1 remains **NOT CLOSED**; this is a review artefact, not a closure.
+
+All nine checks on the head commit pass: Quality, Database and identity, Production browser acceptance, Production build, Security and repository policy, Required checks, Vercel, Vercel Preview Comments, CodeRabbit.
+
+Two CI failures were hit and fixed before the branch was green, and both are recorded because neither was a product defect:
+
+1. **Security and repository policy — gitleaks, first run.** The scanner reported leaks in `docs/audit-loop/SECTION-1-CATALOG.local.json`. Those are **false positives**: the generated snapshot reproduces raw PostgreSQL ACL strings such as `authenticated=arwd/postgres`, and the `generic-api-key` entropy heuristic reads `role=privileges/owner` as `key=value`. `.gitleaks.toml` now extends the default ruleset and allowlists only that one generated file, with the reasoning in the file. Source, migrations, scripts, tests and docs remain fully scanned.
+2. **The one genuine match** was a test fixture in `tests/db/section1-cycle-r4.test.mjs` that hardcoded gateway credentials (`whsec-r4-123456`). They are now generated per run; the fixture is reproducible without storing a usable-looking secret. No allowlist entry was used for it.
+
+Because the gitleaks action scans `firstPRCommit^..head`, the first run's blob kept failing even after the fix in a later commit. The branch was therefore squashed to the single commit it was meant to be (`git reset --soft` from `c008c96` + re-commit + `--force-with-lease`), which also removed the branch-created `gitleaksignore` need entirely. Nothing was merged or rewritten on `master`.
+
+The gitleaks binary could not be downloaded in this sandbox (the release host is not reachable), so verification used the action's own command line (`detect --redact -v --log-opts=--no-merges --first-parent <base>^..<head>`, read from `gitleaks-action/src/gitleaks.js`) combined with a re-implementation of the `generic-api-key` rule — regex, entropy threshold, per-rule allowlist and stopwords — fetched from the upstream `config/gitleaks.toml`. That evaluator reports **0** findings on `origin/master` (a tree whose pipeline passes, which calibrates it) and **0** on the branch tip with the new allowlist in force.
+
+Test evidence after the fixture change: `tests/db/section1-cycle-r4.test.mjs` still passes 7/7. No gate was weakened, skipped or removed.
