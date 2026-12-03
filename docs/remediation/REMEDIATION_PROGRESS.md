@@ -2,12 +2,12 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current verified master revision:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (workflow `47140478144`)
+**Current verified implementation revision:** `df43bc1108b492dbce1c4497cc6f82a48ce35213` (workflow `47162540085`)
 **Current master baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations; passed workflow `47140478144`)
 **Current branch inventory:** 65 migrations; migrations 1–64 immutable; migration 65 forward-only
 **Current phase:** Post-PR #20 deep-audit remediation
 **Current issue:** DB-001 / SMS-002 / WORK-001 / AUTHZ-001 / DOC-001
-**Current status:** `IMPLEMENTED — NOT VERIFIED`
+**Current status:** `VERIFIED COMPLETE`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Current baseline reconciliation
@@ -15,7 +15,7 @@
 - Verified and fast-forwarded the assigned branch to `origin/master` at `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57`; baseline has exactly 64 immutable migrations.
 - PR #20 was externally merged without a submitted review. Its post-merge workflow `47140478144` passed Quality, Database/identity, browser, security/policy, build, and Required checks; this does not establish Production readiness.
 - Current implementation adds read-only runtime-role membership preflight, post-reminder SMS scheduling, separated provider/report persistence errors, conservative Beem acceptance classification, safe cron logging, behavioral student authorization tests, and migration 65.
-- Local typecheck, lint, 242 unit tests, and diff checks pass. Disposable PostgreSQL, migration, auth, storage, RLS, build, browser, and exact-head CI evidence are pending.
+- Exact-head workflow `47162540085` passed all mandatory gates: 242 unit tests, fresh/upgrade migrations, read-only runtime preflight, restricted RPC contract, full database/auth/storage suites, RLS/security, dependency audit, production build, browser acceptance, and Required checks.
 
 ## Historical PR #19 baseline reconciliation
 

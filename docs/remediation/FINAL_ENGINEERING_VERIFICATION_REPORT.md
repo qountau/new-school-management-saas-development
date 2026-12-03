@@ -4,8 +4,8 @@
 **Current master baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations; post-merge run `47140478144` passed)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Current branch inventory:** 65 migrations (migrations 1–64 immutable; forward-only migration 65)
-**Final remediation SHA:** pending
-**Pull request:** pending new unmerged PR after exact-head verification
+**Verified implementation SHA:** `df43bc1108b492dbce1c4497cc6f82a48ce35213` (workflow `47162540085`)
+**Pull request:** draft PR #21, open and unmerged; independent review pending
 
 This file is intentionally an evidence scaffold. It must not claim completion until `MASTER_REMEDIATION_REGISTER.md` and the final exact-head verification support that conclusion.
 
@@ -52,7 +52,7 @@ Pending measured PERF-001/PERF-002 work. No capacity claim is made.
 
 ## I. Automated verification
 
-Current local verification: `npm run typecheck` passed; `npm run lint` passed; `npm test` passed 242/242 with no failures or skips; `git diff --check` passed. Disposable PostgreSQL, auth, storage, migration, RLS, build and browser evidence for the current branch remains pending. Post-merge baseline workflow `47140478144` passed all mandatory jobs at `a2a2ae5`, but is evidence only for that exact baseline.
+Current local verification: typecheck, lint, 242/242 unit tests, and `git diff --check` passed. Exact-head workflow `47162540085` at `df43bc1` passed Quality, fresh/upgrade migrations, read-only runtime preflight, restricted worker RPCs, complete database/auth/storage suites, security/RLS and dependency audit, Production build, browser acceptance, and Required checks. Post-merge baseline workflow `47140478144` remains historical evidence for `a2a2ae5`.
 
 ## J. Outstanding owner actions
 
@@ -60,7 +60,7 @@ At minimum: enforced GitHub governance and independent review; Production Neon t
 
 ## K. Pull request
 
-A new unmerged PR will be opened only after the branch advances beyond merged master and code-level gates pass. It must include the exact head SHA and review status.
+Draft PR #21 is open and unmerged. Exact-head implementation checks pass; independent review is still required and no merge is authorized.
 
 ## L. Final release decision
 
