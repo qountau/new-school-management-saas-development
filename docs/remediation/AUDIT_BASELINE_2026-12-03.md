@@ -1,6 +1,16 @@
 # ShuleDesk remediation baseline — 3 December 2026
 
-## Current source of truth
+## Current source of truth — post-PR #13
+
+- Live audited `master`: `36ec84275c562713d709c5767a5b66a639bf4913`; tree `3f9b581310b57f437327f9641425a48efdd0cc03`.
+- PR #13 candidate: `d7d8c8683e200fda60d4413142dd6926d0c80302`; exact-head runs `47053659647` and `47053663942` passed all six mandatory jobs, including 20/20 production-built HTTPS Chromium acceptance.
+- PR #13 merged at `2026-12-03T07:01:22Z` without a recorded formal review despite the NOT READY warning. The candidate and merge commit have the same tree.
+- Post-merge master run `47054564734` passed all six mandatory jobs. This closes the PR #12 file-delete regression at the repository baseline; it does not close QA-002, governance, independent review, or provider/Production acceptance.
+- Migration inventory at this baseline: 56 immutable applied files. New work must use migration 57 or later and prove fresh install, upgrade and idempotency.
+- Post-PR13 remediation implementation candidate `0c386c2305a8a42452454df4a5f0be5a53ba86dc` passed all six independent/fail-closed jobs in run `47058292311`, including fresh/upgrade/idempotent migration checks, database/auth/storage suites, security policy, build and 20/20 Chromium. User application acceptance and owner evidence remain separate and unexecuted.
+- Release decision: **NOT READY FOR PRODUCTION**.
+
+## Historical PR #12 / PR #13-candidate chronology
 
 - Audited `master`: `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, merge commit for PR #12.
 - PR #12 head: `acba472319aad06945c14cd77fd98645e482b3c8`; merged at `2026-12-03T06:32:46Z`; formal review submissions: none.

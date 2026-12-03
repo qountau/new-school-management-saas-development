@@ -21,14 +21,18 @@ export async function saveAttendanceAction(_p: ActionState, fd: FormData): Promi
     const p = parseForm(saveSchema, fd);
     if (!p.ok) return p.state;
     const entries: Record<string, AttStatus> = {};
+    const notes: Record<string, string> = {};
     for (const [k, v] of Object.entries(formToObject(fd))) {
-      if (!k.startsWith("status_") || !v) continue;
-      const id = k.slice(7);
-      if (!uuid.safeParse(id).success || !(ATT_STATUSES as readonly string[]).includes(v)) continue;
-      entries[id] = v as AttStatus;
+      if (!v) continue;
+      const prefix = k.startsWith("status_") ? "status_" : k.startsWith("note_") ? "note_" : null;
+      if (!prefix) continue;
+      const id = k.slice(prefix.length);
+      if (!uuid.safeParse(id).success) continue;
+      if (prefix === "status_" && (ATT_STATUSES as readonly string[]).includes(v)) entries[id] = v as AttStatus;
+      if (prefix === "note_" && v.trim().length <= 300) notes[id] = v;
     }
     try {
-      await saveAttendance(ctx, p.data.class_id, p.data.stream_id ?? null, p.data.date, entries);
+      await saveAttendance(ctx, p.data.class_id, p.data.stream_id ?? null, p.data.date, entries, notes);
     } catch (e) {
       if ((e as { code?: string }).code === "23505") return failed("att.alreadySubmitted");
       throw e;

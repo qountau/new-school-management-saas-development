@@ -21,7 +21,7 @@ const slotSchema = z.object({
   room: optText(40),
   starts_at: timeStr,
   ends_at: timeStr,
-});
+}).refine((slot) => slot.ends_at > slot.starts_at, { message: "v.endAfterStart", path: ["ends_at"] });
 
 export async function saveSlotAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
