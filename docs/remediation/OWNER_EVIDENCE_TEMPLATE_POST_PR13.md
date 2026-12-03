@@ -1,7 +1,7 @@
-# Owner-controlled evidence template — post-PR #13
+# Owner-controlled evidence template — current post-PR #14 baseline
 
 **Release state:** NOT READY FOR PRODUCTION  
-**Repository baseline:** `36ec84275c562713d709c5767a5b66a639bf4913`  
+**Repository baseline:** `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`; 57 migrations)
 **Rule:** record observed evidence; never paste credentials, tokens, private keys, full connection strings, personal data, or payment secrets.
 
 For every section record: executor and independent witness; UTC timestamp; environment/project identifier (non-secret); immutable screenshot/export/artifact location; exact configuration tested; positive result; negative/fail-closed result; cleanup; incident/reference ID; reviewer decision.

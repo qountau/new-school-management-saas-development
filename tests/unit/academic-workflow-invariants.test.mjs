@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const migration = readFileSync("db/migrations/20261203000013_academic_workflow_invariants.sql", "utf8");
+const migration = readFileSync("db/migrations/20261203000014_academic_concurrency_and_timetable_intervals.sql", "utf8");
 const academics = readFileSync("src/app/(app)/academics/actions.ts", "utf8");
 const attendanceAction = readFileSync("src/app/(app)/attendance/actions.ts", "utf8");
 const attendanceDal = readFileSync("src/dal/attendance.ts", "utf8");
@@ -12,8 +12,10 @@ test("academic migration enforces current-term and timetable relationships", () 
   assert.match(migration, /current term must belong to current academic year/);
   assert.match(migration, /new\.starts_on < year_row\.starts_on/);
   assert.match(migration, /subject is not attached to class/);
-  assert.match(migration, /teacher already has a slot in this period/);
-  assert.match(migration, /room already has a slot in this period/);
+  assert.match(migration, /new\.starts_at < s\.ends_at and new\.ends_at > s\.starts_at/);
+  assert.match(migration, /teacher already has an overlapping slot/);
+  assert.match(migration, /room already has an overlapping slot/);
+  assert.match(migration, /for update/);
   assert.match(migration, /pg_advisory_xact_lock/);
 });
 

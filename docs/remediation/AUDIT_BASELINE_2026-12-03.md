@@ -1,13 +1,13 @@
 # ShuleDesk remediation baseline — 3 December 2026
 
-## Current source of truth — post-PR #13
+## Current source of truth — post-PR #14
 
-- Live audited `master`: `36ec84275c562713d709c5767a5b66a639bf4913`; tree `3f9b581310b57f437327f9641425a48efdd0cc03`.
-- PR #13 candidate: `d7d8c8683e200fda60d4413142dd6926d0c80302`; exact-head runs `47053659647` and `47053663942` passed all six mandatory jobs, including 20/20 production-built HTTPS Chromium acceptance.
-- PR #13 merged at `2026-12-03T07:01:22Z` without a recorded formal review despite the NOT READY warning. The candidate and merge commit have the same tree.
-- Post-merge master run `47054564734` passed all six mandatory jobs. This closes the PR #12 file-delete regression at the repository baseline; it does not close QA-002, governance, independent review, or provider/Production acceptance.
-- Migration inventory at this baseline: 56 immutable applied files. New work must use migration 57 or later and prove fresh install, upgrade and idempotency.
-- Post-PR13 remediation implementation candidate `0c386c2305a8a42452454df4a5f0be5a53ba86dc` passed all six independent/fail-closed jobs in run `47058292311`, including fresh/upgrade/idempotent migration checks, database/auth/storage suites, security policy, build and 20/20 Chromium. User application acceptance and owner evidence remain separate and unexecuted.
+- Live audited `master`: `e4aac404049e7caf02ad09ca92431b2324d12f68`; tree `942acc8d40d52430c814203e5b3d847edad6866a`.
+- PR #14 candidate `93b085a1da2e28a13917e358c8f7766f548ee8e3` passed all six mandatory jobs in run `47058650864`, including 20/20 production-built HTTPS Chromium acceptance.
+- PR #14 merged without a recorded formal review despite its explicit NOT READY / DO NOT MERGE warning. Post-merge master run `47059681104` passed all six mandatory jobs.
+- Live-master migration inventory: 57 immutable applied files; aggregate sorted content checksum `b0ccfe2bedac8b347a6e04e5c441757bfeab79486192cf7b9b2e7ffb22582deb`. This remediation leaves all 57 unchanged and adds only migration 58, `20261203000014_academic_concurrency_and_timetable_intervals.sql`; 58-file checksum `e28be920d2bba3dc336d6f7c9278df40760d8bb4917c9c7e9423f2bd274cd14b`.
+- TT-001, TERM-001 and DB-TEST-001 were opened by the post-PR14 audit. Remediation candidate `3da49ce9686a18b35d55395b28b9c577abef50bc` passed all six jobs in run `47063130317`, including fresh/upgrade/idempotent migration checks, restricted-role database/concurrency tests, security, build and 20/20 Chromium.
+- QA-002, governance, independent review and owner-controlled provider/Production evidence remain open.
 - Release decision: **NOT READY FOR PRODUCTION**.
 
 ## Historical PR #12 / PR #13-candidate chronology
