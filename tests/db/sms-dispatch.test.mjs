@@ -74,7 +74,9 @@ describe("queued SMS dispatch contract", () => {
     const claimed = (await root("select * from public.claim_sms_outbox(10)")).rows; // nothing queued: previous row is processing
     const row = (await root("select id from public.message_outbox where school_id=$1 and status='processing' limit 1", [S])).rows[0];
     const claimToken=(await root("select claim_token from public.message_outbox where id=$1",[row.id])).rows[0].claim_token;
+    await root("savepoint stale_claim");
     await assert.rejects(root("select public.report_sms_delivery_owned($1,$2,'sent',null)",[row.id,id()]),/stale|already reported/i);
+    await root("rollback to savepoint stale_claim");
     await root("select public.report_sms_delivery_owned($1,$2,'rejected','provider-rejected')", [row.id,claimToken]);
     let dbRow = (await root("select status, error_note, sent_at from public.message_outbox where id=$1", [row.id])).rows[0];
     assert.equal(dbRow.status, "failed");
