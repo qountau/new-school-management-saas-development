@@ -2,11 +2,11 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Last verified implementation revision:** `e5163a6e0d8e2a15b261b43d3879d9b3fb1b4590` (workflow `47105785377`)
+**Current verified implementation revision:** `fc1a82a6a277418e8c177731eeb128925c9afa44` (workflow `47134256727`)
 **Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed workflow `47126931939`)
 **Current branch inventory:** 62 migrations; migration 62 is forward-only worker-role remediation
-**Current phase:** Phase 2 — database roles, worker permissions and connection security
-**Current issue:** DB-001 — database login and role contract
+**Current phase:** Phase 3 — SMS dispatcher reliability and truthful health
+**Current issue:** SMS-002 — bounded duplicate-safe SMS execution
 **Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -66,9 +66,9 @@ The same run re-executed OWNER-001/OWNER-002 new/legacy/existing identity, rollb
 
 Workflow `47105785377` at head `e5163a6` passed all mandatory jobs. The HTTP lifecycle now proves mailed verification-token completion rather than directly mutating verification state, unverified sign-in denial, expired and single-use reset-token rejection, old-password invalidation, revocation of pre-reset sessions, MFA/TOTP/recovery-code regression, and protected MFA disable. Existing registration orchestration tests retain duplicate non-enumeration and explicit delivery/configuration failure states. Real SMTP acceptance remains an owner-controlled MAIL-001/MAIL-002 gate and is not inferred from the controlled test server.
 
-## Current implementation — DB-001 / DB-002 / DB-003
+## DB-001 / DB-002 / DB-003 — VERIFIED COMPLETE
 
-Root cause is confirmed: global PUBLIC execution removal was correct, but worker entry points lacked explicit role grants; three workers also substituted an unprovisioned all-zero UUID. Migration 62 adds narrow maintenance, settlement and dedicated SMS role grants. Cron routes now use explicit worker-role transactions, SMS provider calls occur outside database transactions, the duplicate reconciliation route is removed, and non-superuser tests invoke each RPC plus cross-role/table denials. Run `47130604698` proved the restricted contract and migration upgrade pass, then exposed duplicate execution of the contract without its restricted URL; the URL is now retained across the database suite. Run `47131276778` passed database tests but was canceled after the plaintext SMTP fixture hung under mandatory STARTTLS. The fixture now performs a real TLS upgrade and includes a no-STARTTLS rejection test. Verification is pending; no completion claim is made.
+Root cause is confirmed: global PUBLIC execution removal was correct, but worker entry points lacked explicit role grants; three workers also substituted an unprovisioned all-zero UUID. Migration 62 adds narrow maintenance, settlement and dedicated SMS role grants. Cron routes now use explicit worker-role transactions, SMS provider calls occur outside database transactions, the duplicate reconciliation route is removed, and non-superuser tests invoke each RPC plus cross-role/table denials. Run `47130604698` proved the restricted contract and migration upgrade pass, then exposed duplicate execution of the contract without its restricted URL; the URL is now retained across the database suite. Run `47131276778` passed database tests but was canceled after the plaintext SMTP fixture hung under mandatory STARTTLS. The fixture now performs a real TLS upgrade and includes a no-STARTTLS rejection test. Exact-head run `47134256727` passed Quality, fresh/upgrade migration verification, restricted-role RPC and denial checks, all database/auth/storage suites, security/RLS, build, 24 Chromium tests and Required checks. DB-001–003 are code-level `VERIFIED COMPLETE`; MAIL-001 and SMS reliability remain open for their broader acceptance criteria.
 
 ## Files changed in this program
 

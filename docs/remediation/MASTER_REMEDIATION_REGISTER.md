@@ -29,7 +29,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | IMPLEMENTING | Reconcile baseline `60104d9`, failed run `47126931939`, externally merged PR #19, and migration 62 evidence |
+| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `60104d9`, failed run `47126931939`, externally merged PR #19, and migration 62 reconciled; run `47134256727` passed |
 | 1 | OWNER-001 | P0 | Minimum-data owner identity boundary | VERIFIED COMPLETE | Preserve migration 61 and rerun restricted-login, rollback and identity-path evidence |
 | 2 | OWNER-002 | P0 | Atomic, idempotent and recoverable school provisioning | VERIFIED COMPLETE | Preserve migration 61; rerun parallel convergence and activation recovery evidence |
 | 3 | AUTH-001 | P0 | Authentication target/readiness contract (historical predecessor to AUTH-004A) | VERIFIED COMPLETE | Prior code evidence retained; Production state remains owner-controlled |
@@ -37,9 +37,9 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
 | 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
 | 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
-| 8 | DB-001 | P0 | Database login and role contract | IMPLEMENTING | Exact NOINHERIT membership parsing fixed; migration 62 and non-superuser RPC invocation require full verification |
-| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | IMPLEMENTING | Explicit maintenance/SMS/settlement allowlists added in migration 62; full catalog review pending |
-| 10 | DB-003 | P0 | Restricted worker database execution | IMPLEMENTING | Fake UUID removed, worker transactions isolated, cross-role denial and real RPC tests added; verification pending |
+| 8 | DB-001 | P0 | Database login and role contract | VERIFIED COMPLETE | Exact NOINHERIT membership and restricted login persisted through full DB suite; run `47134256727` passed |
+| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | VERIFIED COMPLETE | Migration 62 explicit maintenance/SMS/settlement allowlists passed fresh/upgrade, RLS audit and cross-role denials in `47134256727` |
+| 10 | DB-003 | P0 | Restricted worker database execution | VERIFIED COMPLETE | Fake UUID removed; short role transactions and actual RPC/cross-table denial tests passed run `47134256727` |
 | 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
 | 12 | TENANT-001 | P0 | Trusted school context | NOT STARTED | Forged school/entity selector negatives |
 | 13 | TENANT-002 | P0 | RLS coverage and policy correctness | NOT STARTED | Catalog plus restricted-role behavior |
@@ -54,7 +54,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | NOT STARTED | Encrypted SMTP, downgrade, invalid-cert, timeout and leakage tests |
 | 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | NOT STARTED | Submission/delivery distinction and activation state preservation |
 | 24 | SMS-001 | P1 | Truthful Beem configuration and health | NOT STARTED | Credential/sender/toggle/connectivity/evidence distinctions |
-| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | NOT STARTED | Deadline, claims, concurrency, crash and ambiguity tests |
+| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | INVESTIGATING | Short DB transactions/bounded concurrency landed; claim ownership, ambiguity and crash tests remain |
 | 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | NOT STARTED | No environment-presence operational claims |
 | 27 | R2-001 | P1 | Tenant-safe private file authorization | NOT STARTED | Cross-school/tampering/metadata tests |
 | 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | NOT STARTED | Reference/race/recovery/worker-role tests |
