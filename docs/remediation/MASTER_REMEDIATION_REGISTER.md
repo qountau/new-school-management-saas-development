@@ -29,14 +29,14 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | IMPLEMENTING | Reconcile PR #18 merge baseline, 61 immutable migrations, exact branch head and traceability tests |
+| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `0d000ec`, 61 immutable migrations, PR #18 chronology and active traceability reconciled; run `47105086207` passed |
 | 1 | OWNER-001 | P0 | Minimum-data owner identity boundary | VERIFIED COMPLETE | Preserve migration 61 and rerun restricted-login, rollback and identity-path evidence |
 | 2 | OWNER-002 | P0 | Atomic, idempotent and recoverable school provisioning | VERIFIED COMPLETE | Preserve migration 61; rerun parallel convergence and activation recovery evidence |
 | 3 | AUTH-001 | P0 | Authentication target/readiness contract (historical predecessor to AUTH-004A) | VERIFIED COMPLETE | Prior code evidence retained; Production state remains owner-controlled |
 | 4 | AUTH-002 | P0 | Better Auth 1.7.29 schema contract | VERIFIED COMPLETE | Migration 59 and adapter-derived schema contract preserved |
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
-| 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | INVESTIGATING | Separate all nine failure classes in sanitized fail-closed diagnostics and owner procedure |
-| 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | NOT STARTED | Complete only after AUTH-004A code boundary verifies |
+| 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
+| 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | INVESTIGATING | Trace full lifecycle and controlled delivery/failure tests; real mailbox remains external |
 | 8 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
 | 9 | DB-001 | P0 | Database login and role contract | NOT STARTED | Inventory every connection and prove exact least privilege |
 | 10 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | NOT STARTED | Catalog and behavior verification |

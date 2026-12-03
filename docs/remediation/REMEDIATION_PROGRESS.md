@@ -2,11 +2,11 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current branch revision:** `0d000ec125c097ae09a98ca414f443f57667a754`
+**Current verified implementation revision:** `e3fec632a7feee9d28631748aedcd116f03083d3` (workflow `47105086207`)
 **Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
-**Current phase:** Phase 0 — current baseline and existing-fix verification
-**Current issue:** BASE-001, followed by AUTH-004A
-**Current status:** `IMPLEMENTING`
+**Current phase:** Phase 1 — Better Auth lifecycle
+**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
+**Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Current PR #18 baseline reconciliation
@@ -54,6 +54,12 @@ The initial catalog runs exposed a sequence-query defect and then the real gap: 
 Migration 61 replaces the forbidden Better Auth-pool lookup with a no-direct-grant minimum-data platform boundary and makes owner identity, school, membership, subscription, owner contact, request state, and audit one atomic transaction. It supports new, legacy, and existing verified identities without hash copying or automatic verification. Browser-generated request IDs, advisory locks, immutable payload hashes, and canonical uniqueness make retries/concurrency converge. Activation follows commit with durable claims, explicit ambiguous outcomes, and evidence-based audited reconciliation.
 
 Exact implementation head `04e0615` passed workflow `47098618985`: fresh and historical upgrade migrations; real eight-connection duplicate provisioning; all database, Better Auth, storage and restricted-role suites; Quality; Security; production build; 24 Chromium cases; Vercel; and Required checks.
+
+## AUTH-004A code boundary complete; Production state external
+
+Head `e3fec63` passed workflow `47105086207`, including fresh/upgrade migrations, the dedicated auth login, migration-ledger preflight, schema/index/privilege checks, all database/auth/storage suites, static RLS/security, build and browser acceptance. Diagnostics now separate endpoint fingerprint, database name, migration ledger/state, schema existence/access, tables, columns, indexes, direct login/role attributes and table privileges without returning connection data. The owner procedure requires a read-only direct migration-ledger probe and never applies migrations. Actual Production Neon branch, migration state, credentials and post-deploy health remain `BLOCKED — EXTERNAL ACCESS REQUIRED`.
+
+The same run re-executed OWNER-001/OWNER-002 new/legacy/existing identity, rollback, restricted-role, parallel convergence, activation claim/ambiguity and audited recovery coverage on the 61-migration baseline.
 
 ## Current investigation — AUTH-004
 
