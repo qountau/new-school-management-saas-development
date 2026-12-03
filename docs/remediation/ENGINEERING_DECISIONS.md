@@ -51,6 +51,13 @@
 - **Alternatives rejected:** editing migration 1, ignoring adapter metadata, duplicating tables, or broad schema regeneration.
 - **Consequence:** Fresh and upgrade migration paths must both pass dynamic unique/index/FK contract tests before AUTH-002 completes.
 
+## ED-009 — Remove implicit PUBLIC execution from SECURITY DEFINER routines
+
+- **Decision:** Revoke PUBLIC execution from all existing public SECURITY DEFINER routines through migration 60 while retaining explicit intended-role grants.
+- **Reason:** Catalog verification proved the isolated Better Auth login could otherwise execute 19 unrelated privileged routines through PostgreSQL's implicit PUBLIC grant.
+- **Alternatives rejected:** relying only on each routine's internal checks, revoking all public functions (which would break required non-definer pgcrypto calls), or granting Better Auth broad business access.
+- **Consequence:** Role tests enforce an exact two-function Better Auth SECURITY DEFINER allowlist; later privileged-function work must use explicit grants.
+
 ## Decision log protocol
 
 Add a decision before or with any material architecture, security, data-model, provider-contract or user-visible behavior change. Record rejected alternatives and consequences; do not use this file to retroactively justify an untested shortcut.

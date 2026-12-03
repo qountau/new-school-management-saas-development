@@ -5,7 +5,7 @@
 **Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
 **Current phase:** Phase 1 — Better Auth authentication and database readiness
 **Current issue:** AUTH-003 — Authentication database role isolation
-**Current status:** `VERIFICATION FAILED`
+**Current status:** `IMPLEMENTING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -32,7 +32,7 @@ Migration 59 and the dynamic installed-adapter unique/index/FK contract passed e
 
 ## Current implementation — AUTH-003
 
-The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. Sanitized run `47090324372` diagnostics identified a test-query defect rather than an excessive grant: PostgreSQL evaluated `has_sequence_privilege` against a non-sequence toast relation before applying the `relkind='S'` filter. The query now materializes sequence candidates before privilege evaluation. Strict relation/function/schema assertions remain unchanged. AUTH-003 remains failed until the corrected exact-head run passes.
+The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. After correcting a sequence-catalog query defect, sanitized run `47090592721` exposed the actual role gap: `better_auth_runtime` inherited `PUBLIC` execution on 19 unrelated public SECURITY DEFINER routines. Migration 60 revokes PUBLIC execution from existing public SECURITY DEFINER routines while preserving explicit intended-role grants and non-definer pgcrypto execution. The strict catalog allowlist remains unchanged; exact-head verification is pending.
 
 ## Files changed in this program
 
@@ -45,8 +45,8 @@ The existing role attributes, membership isolation, direct Better Auth lifecycle
 
 ## Migrations
 
-- Added `db/migrations/20261203000015_better_auth_schema_contract.sql` as forward-only migration 59.
-- Purpose: add the Better Auth 1.7.29-declared `twoFactor.secret` index.
+- Migration 59, `20261203000015_better_auth_schema_contract.sql`: Better Auth 1.7.29 `twoFactor.secret` index.
+- Migration 60, `20261203000016_auth_role_function_isolation.sql`: remove implicit PUBLIC execution of public SECURITY DEFINER routines while preserving explicit grants.
 - Historical migrations 1–58 remain unmodified.
 
 ## Tests executed in this program

@@ -20,7 +20,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 - The working branch was fast-forwarded to that commit before this program began. No branch switch, force push, deployment, Production operation, or provider setting change occurred.
 - PR #16 was merged by another actor without a submitted GitHub review. Its exact candidate checks passed in run `47072004648`.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
-- Master contains 58 immutable migration files. The remediation branch adds forward-only migration 59, `20261203000015_better_auth_schema_contract.sql`; no historical migration is modified.
+- Master contains 58 immutable migration files. The remediation branch adds forward-only migrations 59–60 for Better Auth schema alignment and SECURITY DEFINER isolation; no historical migration is modified.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
@@ -30,7 +30,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 0 | BASE-001 | P0 | Architecture discovery, current baseline, dependency map and preservation memory | VERIFIED COMPLETE | Repository/ref inventory, architecture map and four permanent memory files established at `f8099de`; substantive work starts with AUTH-001 |
 | 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
 | 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
-| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | VERIFICATION FAILED | Run `47087091277` failed the new catalog test; diagnostics added to expose the unexpected privilege category without weakening the assertion |
+| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | IMPLEMENTING | Catalog proof exposed implicit PUBLIC execution of unrelated SECURITY DEFINER routines; migration 60 revokes that path while preserving explicit grants; verification pending |
 | 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | NOT STARTED | HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
 | 5 | AUTH-005 | P0 | Sessions, expiry/revocation, lockout, MFA and TOTP replay prevention | NOT STARTED | Lifecycle/browser/database tests; authenticator acceptance remains owner-controlled |
 | 6 | TENANT-001 | P0 | Effective school identity must derive from authenticated server context | NOT STARTED | Route/action/DAL inventory and forged identifier/cookie negatives |
@@ -106,4 +106,14 @@ Exact head `4d2f5cb` passed workflow `47086304289`: fresh and upgrade migration 
 
 ## Current issue — AUTH-003
 
-The dedicated role is already `LOGIN`, `NOINHERIT`, non-admin, non-BYPASSRLS and membership-free; direct-login tests prove Better Auth CRUD while selected business relations and elevated role changes are denied. The remaining verification gap is catalog-wide proof that no unrelated business relation, sequence or executable function is reachable through an overlooked direct or `PUBLIC` grant. A focused allowlist test is being added before completion.
+### Root cause confirmed
+
+The dedicated role is `LOGIN`, `NOINHERIT`, non-admin, non-BYPASSRLS and membership-free, with no direct business relation or sequence privileges. Catalog diagnostics from run `47090592721` nevertheless proved it inherited `PUBLIC` execution on 19 unrelated public SECURITY DEFINER routines, including finance, reminder, gateway and audit entry points. Relying on each function's internal checks is not least privilege and leaves unnecessary privilege-escalation surface.
+
+### Implementation
+
+- Migration 60 enumerates every existing public SECURITY DEFINER routine by OID/regprocedure and revokes only the implicit `PUBLIC` execute path.
+- Explicit grants to intended roles are preserved; non-definer pgcrypto functions needed by UUID defaults are untouched; trigger and owner-internal execution are unaffected.
+- The catalog test requires zero business relation/sequence privileges, no schema creation, and exactly the explicit `sync_better_auth_identity` and `consume_totp_code` SECURITY DEFINER grants.
+
+Exact-head disposable verification is pending.
