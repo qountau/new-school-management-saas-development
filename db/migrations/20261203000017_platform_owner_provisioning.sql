@@ -146,6 +146,23 @@ begin
   return v_key;
 end $$;
 
+create or replace function public.platform_reconcile_owner_activation(p_idempotency_key uuid,p_resolution text,p_evidence text)
+returns void language plpgsql security definer set search_path='' as $$
+declare v public.platform_school_provisioning_requests%rowtype;
+begin
+  perform public.platform_assert_admin();
+  if p_resolution not in ('confirmed_sent','confirmed_not_submitted') or char_length(btrim(coalesce(p_evidence,'')))<10 then
+    raise exception 'A valid resolution and evidence of at least 10 characters are required' using errcode='22023';
+  end if;
+  update public.platform_school_provisioning_requests set
+    activation_status=case when p_resolution='confirmed_sent' then 'sent' else 'failed' end,
+    activation_finished_at=now(),activation_error_category=case when p_resolution='confirmed_sent' then null else 'transport' end,updated_at=now()
+  where idempotency_key=p_idempotency_key and activation_status in ('sending','ambiguous') returning * into v;
+  if not found then raise exception 'Activation delivery is not awaiting reconciliation' using errcode='55000'; end if;
+  perform public.write_platform_audit('owner.activation_reconciled',v.school_id,v.owner_user_id::text,
+    jsonb_build_object('provisioning_request',p_idempotency_key,'resolution',p_resolution,'evidence',left(btrim(p_evidence),500)));
+end $$;
+
 create or replace function public.platform_report_owner_activation(p_idempotency_key uuid,p_success boolean,p_category text default null)
 returns void language plpgsql security definer set search_path='' as $$
 declare v public.platform_school_provisioning_requests%rowtype;v_category text;
@@ -161,8 +178,8 @@ begin
 end $$;
 
 revoke all on function public.platform_provision_school_owner(uuid,text,text,text,text,text,text,text,text,text,text,text,integer),
-  public.platform_claim_owner_activation(uuid),public.platform_claim_school_owner_activation(uuid,text),public.platform_report_owner_activation(uuid,boolean,text)
+  public.platform_claim_owner_activation(uuid),public.platform_claim_school_owner_activation(uuid,text),public.platform_reconcile_owner_activation(uuid,text,text),public.platform_report_owner_activation(uuid,boolean,text)
   from public,anon,service_role,better_auth_runtime;
 grant execute on function public.platform_provision_school_owner(uuid,text,text,text,text,text,text,text,text,text,text,text,integer),
-  public.platform_claim_owner_activation(uuid),public.platform_claim_school_owner_activation(uuid,text),public.platform_report_owner_activation(uuid,boolean,text)
+  public.platform_claim_owner_activation(uuid),public.platform_claim_school_owner_activation(uuid,text),public.platform_reconcile_owner_activation(uuid,text,text),public.platform_report_owner_activation(uuid,boolean,text)
   to authenticated;

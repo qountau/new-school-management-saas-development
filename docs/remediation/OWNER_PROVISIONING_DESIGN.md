@@ -31,7 +31,7 @@ Mail is never attempted before the database transaction commits. The action atom
 - `ambiguous`: transport/timeout outcome could have been accepted; automatic and operator retries are blocked pending reconciliation;
 - `not_needed`: an existing verified credential account was linked unchanged.
 
-A crash before claim leaves `pending`; a crash after claim leaves `sending` for explicit operational reconciliation. This deliberately does not claim transactional atomicity with SMTP.
+A crash before claim leaves `pending`; a crash after claim leaves `sending` for explicit operational reconciliation. `platform_reconcile_owner_activation` requires a platform administrator, a recorded `confirmed_sent` or `confirmed_not_submitted` resolution, and meaningful evidence; it audits the decision before a known-not-submitted outcome becomes retryable. This deliberately does not claim transactional atomicity with SMTP.
 
 ## Test evidence required
 

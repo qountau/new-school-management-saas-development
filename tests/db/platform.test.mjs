@@ -120,6 +120,8 @@ describe("atomic owner and school provisioning", () => {
     await as(U.platform,"select public.platform_report_owner_activation($1,false,'transport')",[row.idempotency_key]);
     assert.equal((await root("select activation_status from public.platform_school_provisioning_requests where idempotency_key=$1",[row.idempotency_key])).rows[0].activation_status,"ambiguous");
     assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,false);
+    await as(U.platform,"select public.platform_reconcile_owner_activation($1,'confirmed_not_submitted','Provider confirmed no message submission')",[row.idempotency_key]);
+    assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,true);
   });
 });
 
