@@ -96,7 +96,7 @@ describe("automatic invoicing by class", () => {
     await role(U.bursar, "accountant");
     await role(U.head, "headmaster");
     year = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,'2026','2026-01-01','2026-12-31',true) returning id", [S])).rows[0].id;
-    term = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'Term',1,current_date-10,current_date+60) returning id", [S, year])).rows[0].id;
+    term = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'Term',1,'2026-10-01','2026-12-20') returning id", [S, year])).rows[0].id;
     cls1 = (await as(U.owner, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Standard 1','primary',1) returning id", [S])).rows[0].id;
     cls2 = (await as(U.owner, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Standard 2','primary',2) returning id", [S])).rows[0].id;
     const cat = (await as(U.bursar, "insert into public.fee_categories (school_id,name) values ($1,'Tuition') returning id", [S])).rows[0].id;
