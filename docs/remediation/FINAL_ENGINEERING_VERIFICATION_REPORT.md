@@ -33,7 +33,7 @@ Pending TENANT-001 through TENANT-004 verification.
 
 ## F. Authentication and database architecture
 
-AUTH-001 root cause boundary is confirmed; implementation verification is in progress. Production target/migration/credential validation remains owner-controlled.
+AUTH-001 through AUTH-003 are code-level `VERIFIED COMPLETE`: target/readiness fails closed, Better Auth 1.7.29 schema metadata is enforced by migration 59, and migration 60/catalog tests isolate the auth login from unrelated privileged routines. Production target/migration/credential validation remains owner-controlled. AUTH-004 is under investigation.
 
 ## G. Financial and worker reliability
 

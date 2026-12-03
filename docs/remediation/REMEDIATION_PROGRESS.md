@@ -4,8 +4,8 @@
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
 **Current phase:** Phase 1 — Better Auth authentication and database readiness
-**Current issue:** AUTH-003 — Authentication database role isolation
-**Current status:** `IMPLEMENTING`
+**Current issue:** AUTH-004 — Registration, verification and password recovery
+**Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -30,9 +30,13 @@ Exact head `ed52438eab2e983749a0588b24d8fcb6125fc7bd` passed workflow `470854847
 
 Migration 59 and the dynamic installed-adapter unique/index/FK contract passed exact-head run `47086304289`, including fresh and upgrade migration paths, Better Auth lifecycle/schema tests, all database/auth/storage regressions, security/RLS, build and 24 Chromium cases. AUTH-002 is `VERIFIED COMPLETE`.
 
-## Current implementation — AUTH-003
+## AUTH-003 completion
 
-The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. After correcting a sequence-catalog query defect, sanitized run `47090592721` exposed the actual role gap: `better_auth_runtime` inherited `PUBLIC` execution on 19 unrelated public SECURITY DEFINER routines. Migration 60 revokes PUBLIC execution from existing public SECURITY DEFINER routines while preserving explicit intended-role grants and non-definer pgcrypto execution. The strict catalog allowlist remains unchanged; exact-head verification is pending.
+The initial catalog runs exposed a sequence-query defect and then the real gap: `better_auth_runtime` inherited PUBLIC execution on 19 unrelated public SECURITY DEFINER routines. Migration 60 removes that path while preserving explicit intended-role grants and non-definer pgcrypto execution. Exact head `da78e50` passed workflow `47091022176`, including fresh/upgrade migrations, the strict catalog allowlist, all database/auth/storage tests, security/RLS, build and 24 Chromium cases. AUTH-003 is `VERIFIED COMPLETE`.
+
+## Current investigation — AUTH-004
+
+Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, mail configuration/transport and existing HTTP/lifecycle tests. Real SMTP delivery remains owner-controlled and cannot be inferred from mocks.
 
 ## Files changed in this program
 
@@ -67,4 +71,4 @@ AUTH-001 through DOC-001 remain governed by the master register. GOV-001 is bloc
 
 ## Exact next action
 
-Run local static/unit checks, then exact-head disposable PostgreSQL to prove the catalog-wide AUTH-003 privilege allowlist and all related auth/database regressions. Do not advance to AUTH-004 unless all pass.
+For AUTH-004, inspect the complete registration/verification/recovery/reset/activation chain and test matrix, reproduce any uncovered failure first, then implement and verify code-level delivery semantics without using a live mailbox.

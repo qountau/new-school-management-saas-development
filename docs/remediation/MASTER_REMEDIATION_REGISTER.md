@@ -30,8 +30,8 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 0 | BASE-001 | P0 | Architecture discovery, current baseline, dependency map and preservation memory | VERIFIED COMPLETE | Repository/ref inventory, architecture map and four permanent memory files established at `f8099de`; substantive work starts with AUTH-001 |
 | 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
 | 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
-| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | IMPLEMENTING | Catalog proof exposed implicit PUBLIC execution of unrelated SECURITY DEFINER routines; migration 60 revokes that path while preserving explicit grants; verification pending |
-| 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | NOT STARTED | HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
+| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | VERIFIED COMPLETE | Migration 60 and catalog-wide relation/sequence/schema/function allowlist passed fresh/upgrade PostgreSQL and full exact-head run `47091022176` |
+| 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | INVESTIGATING | Inspect Better Auth/mail flows and existing HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
 | 5 | AUTH-005 | P0 | Sessions, expiry/revocation, lockout, MFA and TOTP replay prevention | NOT STARTED | Lifecycle/browser/database tests; authenticator acceptance remains owner-controlled |
 | 6 | TENANT-001 | P0 | Effective school identity must derive from authenticated server context | NOT STARTED | Route/action/DAL inventory and forged identifier/cookie negatives |
 | 7 | TENANT-002 | P0 | RLS coverage and ownership/BYPASSRLS posture for every school-owned table | NOT STARTED | Catalog-driven policy/role audit and restricted-role behavior tests |
@@ -116,4 +116,10 @@ The dedicated role is `LOGIN`, `NOINHERIT`, non-admin, non-BYPASSRLS and members
 - Explicit grants to intended roles are preserved; non-definer pgcrypto functions needed by UUID defaults are untouched; trigger and owner-internal execution are unaffected.
 - The catalog test requires zero business relation/sequence privileges, no schema creation, and exactly the explicit `sync_better_auth_identity` and `consume_totp_code` SECURITY DEFINER grants.
 
-Exact-head disposable verification is pending.
+### Verification
+
+Exact head `da78e50` passed workflow `47091022176`: migration 60 passed fresh and upgrade paths; the catalog test proved no business relation/sequence privileges, no schema creation and exactly two authorized SECURITY DEFINER routines; Better Auth lifecycle/schema, all database/auth/storage tests, 218 unit tests, security/RLS, build and 24 Chromium cases passed. AUTH-003 is `VERIFIED COMPLETE`.
+
+## Current issue — AUTH-004
+
+Inspect registration, email-verification, recovery/reset and owner-activation behavior across Better Auth configuration, server routes/actions, mail transport and existing HTTP/lifecycle tests. Configuration and mocked delivery can be code-verified; authorized real-mailbox delivery remains an owner-controlled external gate.
