@@ -2,9 +2,9 @@
 
 **Updated:** 2026-12-02
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
-**Current phase:** Phase 1 — Better Auth authentication and database readiness
-**Current issue:** AUTH-004 — Registration, verification and password recovery
+**Current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (PR #17 merge; 60 migrations)
+**Current phase:** Phase 1 — Better Auth lifecycle
+**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
 **Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -12,7 +12,7 @@
 
 ### Phase 0 — architecture discovery and baseline protection
 
-- Fetched and verified `origin/master` at `f8099de25f3453380251e6ecfd1b8df712521c02`.
+- Fetched and verified `origin/master` at `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
 - Confirmed the user's stated SHA is the current remote master, not merely a historical reference.
 - Confirmed the local working branch was clean, then fast-forwarded it to the merge commit without switching branches or writing to master.
 - Enumerated repository branches, 58 migrations, 43 API/action files, DAL modules, tests, scripts, workflows and active remediation documents.
@@ -34,9 +34,22 @@ Migration 59 and the dynamic installed-adapter unique/index/FK contract passed e
 
 The initial catalog runs exposed a sequence-query defect and then the real gap: `better_auth_runtime` inherited PUBLIC execution on 19 unrelated public SECURITY DEFINER routines. Migration 60 removes that path while preserving explicit intended-role grants and non-definer pgcrypto execution. Exact head `da78e50` passed workflow `47091022176`, including fresh/upgrade migrations, the strict catalog allowlist, all database/auth/storage tests, security/RLS, build and 24 Chromium cases. AUTH-003 is `VERIFIED COMPLETE`.
 
+## Baseline reconciliation after PR #17
+
+- Verified `origin/master` at `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`, with 60 migrations and exact candidate run `47091584638` green.
+- Preserved historical PR #16 baseline `f8099de25f3453380251e6ecfd1b8df712521c02` and its 58-migration state.
+- Confirmed PR #17 was merged by another actor without a submitted review despite its DO NOT MERGE status; rulesets remain `[]` and protection inspection remains HTTP 403.
+- Fast-forwarded only the assigned remediation branch; master remains read-only.
+
+## OWNER-001 / OWNER-002 — VERIFIED COMPLETE
+
+Migration 61 replaces the forbidden Better Auth-pool lookup with a no-direct-grant minimum-data platform boundary and makes owner identity, school, membership, subscription, owner contact, request state, and audit one atomic transaction. It supports new, legacy, and existing verified identities without hash copying or automatic verification. Browser-generated request IDs, advisory locks, immutable payload hashes, and canonical uniqueness make retries/concurrency converge. Activation follows commit with durable claims, explicit ambiguous outcomes, and evidence-based audited reconciliation.
+
+Exact implementation head `04e0615` passed workflow `47098618985`: fresh and historical upgrade migrations; real eight-connection duplicate provisioning; all database, Better Auth, storage and restricted-role suites; Quality; Security; production build; 24 Chromium cases; Vercel; and Required checks.
+
 ## Current investigation — AUTH-004
 
-Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, mail configuration/transport and existing HTTP/lifecycle tests. Real SMTP delivery remains owner-controlled and cannot be inferred from mocks.
+Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, encrypted mail transport and controlled provider mocks. Real SMTP delivery remains owner-controlled and cannot be inferred from source checks.
 
 ## Files changed in this program
 
@@ -49,9 +62,9 @@ Registration, email verification, password recovery/reset and owner activation a
 
 ## Migrations
 
-- Migration 59, `20261203000015_better_auth_schema_contract.sql`: Better Auth 1.7.29 `twoFactor.secret` index.
-- Migration 60, `20261203000016_auth_role_function_isolation.sql`: remove implicit PUBLIC execution of public SECURITY DEFINER routines while preserving explicit grants.
-- Historical migrations 1–58 remain unmodified.
+- Current master migrations 1–60 are immutable.
+- Migration 59 aligns the Better Auth index contract; migration 60 removes implicit PUBLIC SECURITY DEFINER execution.
+- Migration 61 is being added for atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
 
 ## Tests executed in this program
 

@@ -2,7 +2,7 @@
 
 **Authoritative task register**
 **Established:** 2026-12-02
-**Verified baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02` (`origin/master`, PR #16 merge)
+**Verified baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (`origin/master`, PR #17 merge)
 **Working branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -16,19 +16,22 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 ## Baseline facts
 
-- `origin/master` is `f8099de25f3453380251e6ecfd1b8df712521c02`; the user-supplied SHA is therefore current, not stale.
+- `origin/master` is `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`; the user-supplied SHA is therefore current, not stale.
 - The working branch was fast-forwarded to that commit before this program began. No branch switch, force push, deployment, Production operation, or provider setting change occurred.
-- PR #16 was merged by another actor without a submitted GitHub review. Its exact candidate checks passed in run `47072004648`.
+- Historical master `f8099de25f3453380251e6ecfd1b8df712521c02` (PR #16) contained 58 migrations. PR #17 merged migrations 59–60 as current master `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
+- PR #17 was merged by another actor without a submitted GitHub review despite its `DO NOT MERGE` classification. Exact candidate run `47091584638` passed all six mandatory jobs.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
-- Master contains 58 immutable migration files. The remediation branch adds forward-only migrations 59–60 for Better Auth schema alignment and SECURITY DEFINER isolation; no historical migration is modified.
+- Current master contains 60 immutable migration files. Any new database change starts at migration 61; migrations 1–60 must not be edited.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Architecture discovery, current baseline, dependency map and preservation memory | VERIFIED COMPLETE | Repository/ref inventory, architecture map and four permanent memory files established at `f8099de`; substantive work starts with AUTH-001 |
-| 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
+| 0 | BASE-001 | P0 | Current baseline, 60-migration inventory and architecture reconciliation | VERIFIED COMPLETE | Current master `43f50af5`, PR #17/run `47091584638`, unreviewed merge chronology and preserved `f8099de` history reconciled |
+| 1 | OWNER-001 | P0 | Owner provisioning queried `auth.users` through the intentionally restricted Better Auth role | VERIFIED COMPLETE | Migration 61 minimum-data platform boundary; direct restricted-role denial and exact-head run `47098618985` passed |
+| 2 | OWNER-002 | P0 | Identity creation/email preceded school transaction, permitting orphan identity/message and unsafe retries | VERIFIED COMPLETE | Atomic request, parallel PostgreSQL convergence, durable delivery outcomes/reconciliation and exact-head run `47098618985` passed |
+| 3 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
 | 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
 | 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | VERIFIED COMPLETE | Migration 60 and catalog-wide relation/sequence/schema/function allowlist passed fresh/upgrade PostgreSQL and full exact-head run `47091022176` |
 | 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | INVESTIGATING | Inspect Better Auth/mail flows and existing HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
@@ -120,6 +123,20 @@ The dedicated role is `LOGIN`, `NOINHERIT`, non-admin, non-BYPASSRLS and members
 
 Exact head `da78e50` passed workflow `47091022176`: migration 60 passed fresh and upgrade paths; the catalog test proved no business relation/sequence privileges, no schema creation and exactly two authorized SECURITY DEFINER routines; Better Auth lifecycle/schema, all database/auth/storage tests, 218 unit tests, security/RLS, build and 24 Chromium cases passed. AUTH-003 is `VERIFIED COMPLETE`.
 
+## Current issue — OWNER-001 / OWNER-002
+
+### Confirmed root causes
+
+- `provisionOwnerAccount()` uses `authPool` to query `auth.users`, while AUTH-003 intentionally denies that role all business/auth compatibility relations. A platform-admin new-owner path therefore fails exactly where the security boundary is working correctly.
+- `createSchoolAction()` creates the identity and sends activation before `platform_create_school`; school/audit failure can leave an orphan identity or a misleading delivered activation.
+- The action has no durable idempotency key or delivery state, so timeout/retry/concurrent submissions can create inconsistent outcomes or duplicate activation attempts.
+
+### Implemented and verified
+
+Migration 61 provides a platform-admin-only atomic provisioning boundary that resolves only a UUID from legacy identity data, creates/reuses the Better Auth identity, creates the school/membership/subscription, updates owner contact, writes audit and stores an idempotent request in one transaction. Activation delivery occurs only after commit with durable pending/sending/sent/failed/ambiguous state. Ambiguous or interrupted attempts require evidence-based, audited reconciliation before retry. The Better Auth runtime role retains zero direct access to `auth.users`, provisioning records, and unrelated business data.
+
+Tests cover new, legacy, and existing verified owners; no password-hash copy or automatic verification; rollback; exact replay; eight real parallel PostgreSQL requests; single delivery claims; ambiguous blocking; and reconciliation. Exact head `04e0615` passed workflow `47098618985`, including fresh and upgrade migrations, all database/identity/auth/storage suites, Quality, Security, build, 24 browser cases, Vercel, and Required checks. OWNER-001 and OWNER-002 are `VERIFIED COMPLETE`.
+
 ## Current issue — AUTH-004
 
-Inspect registration, email-verification, recovery/reset and owner-activation behavior across Better Auth configuration, server routes/actions, mail transport and existing HTTP/lifecycle tests. Configuration and mocked delivery can be code-verified; authorized real-mailbox delivery remains an owner-controlled external gate.
+Registration, verification, recovery/reset and activation behavior now proceeds to focused inspection and provider-mock verification. Authorized real SMTP delivery remains owner-controlled and will not be inferred from repository checks.

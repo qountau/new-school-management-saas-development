@@ -1,7 +1,7 @@
 # ShuleDesk Architecture and Dependency Map
 
-**Verified repository baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02` (`origin/master`, PR #16 merge)
-**Inventory:** 58 immutable master migrations plus remediation migrations 59–60; Better Auth `1.7.29`; Node `22.x`
+**Verified repository baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (`origin/master`, PR #17 merge)
+**Inventory:** 60 immutable master migrations; Better Auth `1.7.29`; Node `22.x`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 This is the current Phase-0 map. Earlier dated reports remain historical evidence.
@@ -11,7 +11,8 @@ This is the current Phase-0 map. Earlier dated reports remain historical evidenc
 - PR #7 merged baseline: `a19b2b769dafcedbd873537b155366e372a0fef2`.
 - PR #15 merged baseline: `1691ebd494fe693115baa0613a2df9d2c4757861`; tree `d41fc96af20b3d06f19c601a6a567ca241b34052`.
 - PR #15 post-merge workflow evidence: `47065029004`.
-- PR #16 subsequently merged as the current baseline `f8099de25f3453380251e6ecfd1b8df712521c02`; its exact candidate workflow was `47072004648`.
+- PR #16 merged historical baseline `f8099de25f3453380251e6ecfd1b8df712521c02`; its exact candidate workflow was `47072004648`.
+- PR #17 merged migrations 59–60 as current baseline `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`; exact candidate workflow `47091584638` passed, but no formal review was submitted.
 
 These references preserve audit chronology; they do not convert missing independent review or owner-controlled acceptance into completion.
 
@@ -32,6 +33,10 @@ These references preserve audit chronology; they do not convert missing independ
 | Private storage | `src/dal/files.ts`, `src/lib/storage/**`, file routes | School-owned metadata, constrained signed upload/download, tenant-prefixed keys, checksums, quota and durable cleanup. |
 | Workers | `src/app/api/cron/**`, worker libraries, `vercel.json`, reconciliation workflow | Bearer authorization, bounded batches, leases, retries, idempotency and privileged role contracts. Schedule declaration does not prove execution. |
 | Verification | `tests/**`, `scripts/**`, `.github/workflows/ci.yml` | Unit, migration, restricted PostgreSQL, auth, storage, RLS, security, production build and HTTPS Chromium gates. Provider doubles are not real-provider acceptance. |
+
+## Owner provisioning boundary (migration 61)
+
+`createSchoolAction` supplies a browser-generated idempotency UUID to `platform_provision_school_owner`. That platform-admin-only SECURITY DEFINER boundary serializes request/email/slug, performs minimum-data legacy UUID resolution internally, creates or reuses the unverified Better Auth identity, and calls the existing transactional school creator. Identity, school, membership, subscription, owner-contact, request-state, and audit writes therefore commit or roll back together. SMTP follows commit through durable `pending → sending → sent|failed|ambiguous` state; ambiguous transport outcomes cannot be blindly retried. See `docs/remediation/OWNER_PROVISIONING_DESIGN.md`.
 
 ## Identity and tenant flow
 

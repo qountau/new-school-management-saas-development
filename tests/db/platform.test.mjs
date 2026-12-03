@@ -11,6 +11,7 @@ const id = () => randomUUID();
 const tag = id().slice(0, 8);
 const U = {};
 let A, B;
+const provisionTag=id().slice(0,8);
 
 async function as(user, text, params = []) {
   await c.query("savepoint t");
@@ -54,6 +55,74 @@ before(async () => {
 after(async () => {
   await c.query("rollback");
   await c.end();
+});
+
+describe("atomic owner and school provisioning", () => {
+  test("restricted callers cannot use the minimum-data legacy identity lookup", async () => {
+    await denied(as(U.platform, "select public.platform_resolve_legacy_identity('nobody@test.local')"), /permission denied/);
+  });
+
+  test("reuses a legacy identity, creates the school atomically, and replays one request", async () => {
+    const request=id();
+    const email=`legacy-owner.${provisionTag}@test.local`;
+    const legacy=await newUser(`legacy-owner-${provisionTag}`);
+    await root("update auth.users set email=$1,encrypted_password='legacy-hash-must-not-copy' where id=$2",[email,legacy]);
+    const args=[request,"Legacy Owner",email,"+255712345678",`Legacy ${provisionTag}`,`legacy-${provisionTag}`,"primary",null,null,null,null,"trial",30];
+    const first=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) r",args)).rows[0].r;
+    assert.equal(first.owner_user_id,legacy);
+    assert.equal(first.account_kind,"legacy");
+    assert.equal(first.activation_status,"pending");
+    assert.equal(first.replayed,false);
+    const replay=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) r",args)).rows[0].r;
+    assert.equal(replay.school_id,first.school_id);
+    assert.equal(replay.replayed,true);
+    assert.equal((await root("select count(*)::int n from public.schools where slug=$1",[`legacy-${provisionTag}`])).rows[0].n,1);
+    assert.equal((await root("select phone from public.profiles where id=$1",[legacy])).rows[0].phone,"+255712345678");
+    assert.equal((await root("select \"emailVerified\" from better_auth.\"user\" where id=$1",[legacy])).rows[0].emailVerified,false);
+    assert.equal((await root("select count(*)::int n from better_auth.account where \"userId\"=$1",[legacy])).rows[0].n,0);
+  });
+
+  test("creates a new unverified owner without a password or automatic verification", async () => {
+    const email=`new-owner.${provisionTag}@test.local`;
+    const r=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'secondary',null,null,null,null,'trial',30) r",
+      [id(),"New Owner",email,`New ${provisionTag}`,`new-owner-${provisionTag}`])).rows[0].r;
+    assert.equal(r.account_kind,"created");
+    assert.equal(r.credential_active,false);
+    const user=(await root("select \"emailVerified\",\"verificationProvenance\" from better_auth.\"user\" where id=$1",[r.owner_user_id])).rows[0];
+    assert.equal(user.emailVerified,false);
+    assert.equal(user.verificationProvenance,"owner_activation_pending");
+    assert.equal((await root("select count(*)::int n from better_auth.account where \"userId\"=$1",[r.owner_user_id])).rows[0].n,0);
+    assert.equal((await root("select encrypted_password is null as empty from auth.users where id=$1",[r.owner_user_id])).rows[0].empty,true);
+  });
+
+  test("reuses an existing verified Better Auth credential unchanged", async () => {
+    const owner=id();const email=`existing-owner.${provisionTag}@test.local`;const password="reviewed-hash-sentinel";
+    await root("insert into better_auth.\"user\"(id,name,email,\"emailVerified\",\"verificationProvenance\") values($1,'Existing Owner',$2,true,'better_auth')",[owner,email]);
+    await root("insert into better_auth.account(id,\"accountId\",\"providerId\",\"userId\",password) values($1,$2,'credential',$2,$3)",[id(),owner,password]);
+    const r=(await as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'primary',null,null,null,null,'trial',30) r",
+      [id(),"Existing Owner",email,`Existing ${provisionTag}`,`existing-owner-${provisionTag}`])).rows[0].r;
+    assert.equal(r.owner_user_id,owner);assert.equal(r.account_kind,"existing");assert.equal(r.credential_active,true);assert.equal(r.activation_status,"not_needed");
+    assert.equal((await root("select password from better_auth.account where \"userId\"=$1",[owner])).rows[0].password,password);
+  });
+
+  test("rolls identity creation back when school validation fails", async () => {
+    const email=`rollback-owner.${provisionTag}@test.local`;
+    await denied(as(U.platform,"select public.platform_provision_school_owner($1,$2,$3,null,$4,$5,'primary',null,null,null,null,'trial',30)",
+      [id(),"Rollback Owner",email,`Rollback ${provisionTag}`,"invalid slug"]),/slug/);
+    assert.equal((await root("select count(*)::int n from better_auth.\"user\" where email=$1",[email])).rows[0].n,0);
+    assert.equal((await root("select count(*)::int n from auth.users where email=$1",[email])).rows[0].n,0);
+  });
+
+  test("claims delivery once and records terminal or ambiguous outcomes", async () => {
+    const row=(await root("select idempotency_key from public.platform_school_provisioning_requests where activation_status='pending' limit 1")).rows[0];
+    assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,true);
+    assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,false);
+    await as(U.platform,"select public.platform_report_owner_activation($1,false,'transport')",[row.idempotency_key]);
+    assert.equal((await root("select activation_status from public.platform_school_provisioning_requests where idempotency_key=$1",[row.idempotency_key])).rows[0].activation_status,"ambiguous");
+    assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,false);
+    await as(U.platform,"select public.platform_reconcile_owner_activation($1,'confirmed_not_submitted','Provider confirmed no message submission')",[row.idempotency_key]);
+    assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,true);
+  });
 });
 
 describe("platform boundary", () => {
