@@ -59,6 +59,8 @@ jobs:
           SQL
           echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
       - run: npm run auth:preflight
+      - name: Read-only runtime membership preflight
+        run: DATABASE_URL="$RUNTIME_DATABASE_URL" npm run runtime:preflight
       - name: Restricted runtime role contract
         run: node --import tsx --test tests/db/runtime-role-contract.test.mjs
       - run: npm run test:migrations

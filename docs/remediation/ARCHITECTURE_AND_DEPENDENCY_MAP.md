@@ -1,7 +1,7 @@
 # ShuleDesk Architecture and Dependency Map
 
-**Verified repository baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (`origin/master`)
-**Inventory:** 61 immutable baseline migrations plus branch migrations 62–64; Better Auth `1.7.29`; Node `22.x`
+**Verified repository baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (`origin/master`, merged PR #20)
+**Inventory:** 64 immutable baseline migrations plus branch migration 65; Better Auth `1.7.29`; Node `22.x`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 This is the current Phase-0 map. Earlier dated reports remain historical evidence.
@@ -15,6 +15,7 @@ This is the current Phase-0 map. Earlier dated reports remain historical evidenc
 - PR #17 merged migrations 59–60 as historical baseline `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`; exact candidate workflow `47091584638` passed, but no formal review was submitted.
 - PR #18 merged migration 61 at `0d000ec125c097ae09a98ca414f443f57667a754`. Runs `47098618985` and `47099105835` passed; PR #18 nevertheless had no submitted review.
 - PR #19 merged externally as `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03` despite its incomplete warning and failed checks. Direct master commit `60104d920af52a4359da9424c76d26e19ca6eaad` followed; run `47126931939` failed Quality and Database/identity.
+- PR #20 merged migrations 62–64 as baseline `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` without a submitted review despite its draft warning. Post-merge run `47140478144` passed all mandatory jobs; governance and Production validation remained unresolved.
 
 These references preserve audit chronology; they do not convert missing independent review or owner-controlled acceptance into completion.
 
@@ -29,7 +30,7 @@ These references preserve audit chronology; they do not convert missing independ
 | Application database boundary | `src/db/index.ts`, `src/lib/db.ts` | Pooled PostgreSQL connection; restricted `authenticated` request role and transaction-local identity. Role/identity state must not leak through pool reuse. |
 | DAL | 20 modules under `src/dal` | Parameterized queries and server-only domain reads/writes under trusted context. |
 | PostgreSQL policy/domain layer | `db/migrations/*.sql` | Composite school keys, RLS, constraints, triggers, security-definer functions, audit, locks and idempotency. Migration/admin credentials are not runtime authorization. |
-| Authentication readiness | `src/lib/auth-db-readiness.ts`, `src/lib/database-target.ts`, `scripts/auth-db-preflight.mts` | Read-only target/schema/role/privilege checks; must fail closed without revealing connection data. |
+| Authentication and runtime readiness | `src/lib/auth-db-readiness.ts`, `src/lib/database-target.ts`, `scripts/auth-db-preflight.mts`, `scripts/runtime-db-preflight.mts` | Read-only target/schema/auth checks plus exact runtime NOINHERIT and role-membership checks; fail closed without revealing connection data. |
 | Finance | `src/dal/finance.ts`, `src/dal/payments.ts`, `src/lib/payments/**`, payment routes | Provider evidence → strict runtime parsing → exact identity/amount/currency → domain-bound settlement token → atomic database state. School fees and platform subscriptions remain separate domains. |
 | Messaging | `src/lib/mail*`, `src/lib/sms/**`, communication DAL/actions | SMTP configuration/delivery and Beem transactional/outbox submission. Configured, enabled, submitted and externally delivered are distinct states. |
 | Private storage | `src/dal/files.ts`, `src/lib/storage/**`, file routes | School-owned metadata, constrained signed upload/download, tenant-prefixed keys, checksums, quota and durable cleanup. |

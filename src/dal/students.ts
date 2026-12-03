@@ -1,5 +1,6 @@
 import "server-only";
 import { can, type SchoolCtx } from "@/lib/context";
+import {assertStudentOperation} from "@/lib/student-authorization";
 import { likePattern, one, rows, withUser, type Db } from "@/lib/db";
 import { PAGE_SIZE } from "@/lib/validation";
 import { redirect } from "next/navigation";
@@ -19,11 +20,7 @@ const SORTS: Record<string, string> = {
   status: "s.status",
 };
 
-const linkedPortal=(ctx:SchoolCtx)=>ctx.roles.includes("parent")||ctx.roles.includes("student");
-function requirePermission(ctx:SchoolCtx,permission:string,allowLinked=false){
-  if(!can(ctx,permission)&&!(allowLinked&&linkedPortal(ctx)))throw Object.assign(new Error("Forbidden"),{code:"42501"});
-}
-const requireStudentAccess=(ctx:SchoolCtx)=>requirePermission(ctx,"students.view",true);
+const requireStudentAccess=(ctx:SchoolCtx)=>assertStudentOperation(ctx,"view");
 
 const BASE_FROM = `
   from public.students s
@@ -61,7 +58,7 @@ export async function listStudents(ctx: SchoolCtx, f: { q?: string; status?: str
 }
 
 export async function studentFormOptions(ctx: SchoolCtx) {
-  requirePermission(ctx,"students.create");
+  assertStudentOperation(ctx,"create");
   return withUser(ctx.userId, async (db) => {
     const classes = await rows<{ id: string; name: string }>(db, "select id, name from public.classes where school_id = $1 order by level_order, name", [ctx.schoolId]);
     const streams = await rows<{ id: string; class_id: string; name: string }>(db, "select id, class_id, name from public.streams where school_id = $1 order by name", [ctx.schoolId]);
@@ -78,7 +75,7 @@ export type NewStudent = {
 };
 
 export async function createStudent(ctx: SchoolCtx, d: NewStudent): Promise<string> {
-  requirePermission(ctx,"students.create");
+  assertStudentOperation(ctx,"create");
   return withUser(ctx.userId, async (db) => {
     const s = ctx.schoolId;
     const stu = await one<{ id: string }>(db,
@@ -122,7 +119,7 @@ export async function getStudent(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentGuardians(ctx: SchoolCtx, id: string) {
-  requirePermission(ctx,"guardians.manage",true);
+  assertStudentOperation(ctx,"guardians");
   return withUser(ctx.userId, (db) => rows<{
     id: string; full_name: string; phone: string | null; email: string | null; relationship: string; is_primary: boolean; is_fee_payer: boolean; portal: boolean; active: boolean;
   }>(db,
@@ -132,7 +129,7 @@ export async function studentGuardians(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentAttendance(ctx: SchoolCtx, id: string) {
-  requirePermission(ctx,"attendance.view",true);
+  assertStudentOperation(ctx,"attendance");
   return withUser(ctx.userId, async (db) => {
     const summary = await rows<{ status: string; n: number }>(db,
       `select r.status, count(*)::int as n from public.attendance_records r
@@ -167,7 +164,7 @@ export async function studentHistory(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentDocuments(ctx: SchoolCtx, id: string) {
-  requirePermission(ctx,"documents.view",true);
+  assertStudentOperation(ctx,"documents");
   return withUser(ctx.userId, (db) => rows<{ id: string; doc_type: string; file_name: string; mime_type: string; size_bytes: number; created_at: Date }>(db,
     "select id, doc_type, file_name, mime_type, size_bytes, created_at from public.student_documents where school_id = $1 and student_id = $2 order by created_at desc", [ctx.schoolId, id]));
 }

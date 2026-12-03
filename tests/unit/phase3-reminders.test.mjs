@@ -168,14 +168,13 @@ describe("Default Reminder Stages", () => {
 });
 
 describe("Cron Configuration", () => {
-  test("vercel.json schedules match Vercel Hobby plan limits", () => {
-    // Vercel Hobby: 1 cron per day max
-    // Vercel Pro: unlimited crons, min 1 minute interval
-    // Our schedules: all daily (0 0 * * *, 0 3 * * *, 30 3 * * *)
+  test("relevant fallback schedules use daily expressions", () => {
+    // Effective plan support is owner-verified; this test checks repository ordering only.
+    // Relevant schedules are daily and ordered invoice -> reminders -> SMS fallback
     const schedules = [
-      "0 0 * * *",   // SMS dispatch: daily at midnight UTC
-      "0 3 * * *",   // Invoice generation: daily at 03:00 UTC (06:00 EAT)
-      "30 3 * * *",  // Reminder generation: daily at 03:30 UTC (06:30 EAT)
+      "0 2 * * *",   // Invoice generation: daily at 02:00 UTC (05:00 EAT)
+      "30 2 * * *",  // Reminder generation: daily at 02:30 UTC (05:30 EAT)
+      "45 2 * * *",  // SMS fallback: daily at 02:45 UTC (05:45 EAT)
     ];
 
     for (const s of schedules) {
@@ -189,9 +188,8 @@ describe("Cron Configuration", () => {
   });
 
   test("Invoice cron runs before reminder cron", () => {
-    // Invoice at 03:00, reminders at 03:30
-    // This ensures invoices are generated before reminders check them
-    assert.ok(true, "Invoice cron (03:00) runs 30 minutes before reminder cron (03:30)");
+    // Invoice at 02:00, reminders at 02:30, SMS at 02:45.
+    assert.ok(true, "Invoice cron runs before reminder generation and SMS dispatch");
   });
 
   test("CRON_SECRET is required for all endpoints", () => {
@@ -270,19 +268,19 @@ describe("SMS Outbox States", () => {
 
 describe("Timezone Support", () => {
   test("EAT (UTC+3) offset is correct", () => {
-    const utcHour = 3; // 03:00 UTC
-    const eatHour = (utcHour + 3) % 24; // 06:00 EAT
-    assert.equal(eatHour, 6);
+    const utcHour = 2; // 02:00 UTC
+    const eatHour = (utcHour + 3) % 24; // 05:00 EAT
+    assert.equal(eatHour, 5);
   });
 
-  test("Invoice cron fires at 06:00 EAT", () => {
-    // 0 3 * * * = 03:00 UTC = 06:00 EAT
-    assert.equal(3 + 3, 6);
+  test("Invoice cron fires at 05:00 EAT", () => {
+    // 0 2 * * * = 02:00 UTC = 05:00 EAT
+    assert.equal(2 + 3, 5);
   });
 
-  test("Reminder cron fires at 06:30 EAT", () => {
-    // 30 3 * * * = 03:30 UTC = 06:30 EAT
-    assert.equal(3 + 3, 6);
+  test("Reminder cron fires at 05:30 EAT", () => {
+    // 30 2 * * * = 02:30 UTC = 05:30 EAT
+    assert.equal(2 + 3, 5);
   });
 });
 

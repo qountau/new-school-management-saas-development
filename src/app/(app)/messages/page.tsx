@@ -54,7 +54,7 @@ export default async function MessagesPage({ searchParams }: { searchParams: Pro
                   <td data-label={t("nav.students")}>{m.student ?? "—"}</td>
                   <td data-label={t("stu.guardianName")}>{m.guardian ?? "—"}{m.phone && <span className="num ml-1 text-[12px] text-muted">{formatPhone(m.phone)}</span>}</td>
                   <td data-label={t("msg.channel")}>{t(`msg.channel.${m.channel}` as Key)}</td>
-                  <td data-label={t("common.status")}><StatusBadge status={m.status === "queued" || m.status === "processing" ? "pending" : m.status === "sent" ? "accepted" : "rejected"} t={t} /></td>
+                  <td data-label={t("common.status")}><StatusBadge status={m.status === "queued" || m.status === "processing" || m.status === "ambiguous" ? "pending" : m.status === "sent" || m.status === "accepted" ? "accepted" : "rejected"} t={t} /></td>
                   <td data-label={t("common.date")} className="num text-[13px]">{formatDateTime(m.created_at, ctx.settings.dateFormat, ctx.lang, ctx.settings.timezone)}</td>
                 </tr>
               ))}</tbody>

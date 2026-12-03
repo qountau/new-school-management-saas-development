@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import {logWorkerFailure} from "@/lib/worker-error";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { dispatchSmsOutbox, smsDispatchConfigured } from "@/lib/sms/dispatch";
 
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   try {
     return NextResponse.json(await dispatchSmsOutbox());
   } catch (e) {
-    console.error("[cron] sms dispatch failed", (e as { code?: string }).code ?? "no-code");
+    logWorkerFailure("sms-dispatch",e);
     return NextResponse.json({ error: "SMS dispatch failed" }, { status: 500 });
   }
 }

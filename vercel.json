@@ -2,7 +2,7 @@
   "crons": [
     {
       "path": "/api/cron/sms",
-      "schedule": "0 0 * * *"
+      "schedule": "45 2 * * *"
     },
     {
       "path": "/api/cron/platform-sync",

@@ -2,17 +2,24 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current verified implementation revision:** `fc1a82a6a277418e8c177731eeb128925c9afa44` (workflow `47134256727`)
-**Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed workflow `47126931939`)
-**Current branch inventory:** 64 migrations; migrations 62–64 are forward-only remediation
-**Current phase:** Phase 3 — SMS dispatcher reliability and truthful health
-**Current issue:** SMS-002 — bounded duplicate-safe SMS execution
-**Current status:** `INVESTIGATING`
+**Current verified master revision:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (workflow `47140478144`)
+**Current master baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations; passed workflow `47140478144`)
+**Current branch inventory:** 65 migrations; migrations 1–64 immutable; migration 65 forward-only
+**Current phase:** Post-PR #20 deep-audit remediation
+**Current issue:** DB-001 / SMS-002 / WORK-001 / AUTHZ-001 / DOC-001
+**Current status:** `IMPLEMENTED — NOT VERIFIED`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Current baseline reconciliation
 
-- Verified and fast-forwarded the assigned branch to `origin/master` at `60104d920af52a4359da9424c76d26e19ca6eaad`; baseline has exactly 61 migrations.
+- Verified and fast-forwarded the assigned branch to `origin/master` at `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57`; baseline has exactly 64 immutable migrations.
+- PR #20 was externally merged without a submitted review. Its post-merge workflow `47140478144` passed Quality, Database/identity, browser, security/policy, build, and Required checks; this does not establish Production readiness.
+- Current implementation adds read-only runtime-role membership preflight, post-reminder SMS scheduling, separated provider/report persistence errors, conservative Beem acceptance classification, safe cron logging, behavioral student authorization tests, and migration 65.
+- Local typecheck, lint, 242 unit tests, and diff checks pass. Disposable PostgreSQL, migration, auth, storage, RLS, build, browser, and exact-head CI evidence are pending.
+
+## Historical PR #19 baseline reconciliation
+
+- Verified and fast-forwarded the assigned branch to historical `origin/master` at `60104d920af52a4359da9424c76d26e19ca6eaad`; that baseline had exactly 61 migrations.
 - Preserved PR #18 history and PR #19 merge `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03`. PR #19 was merged externally despite its incomplete warning and failed checks.
 - Preserved failed baseline workflow `47126931939`: build, security and browser passed; Quality and Database/identity failed; Required checks failed.
 - Migration 62 is the first forward-only change after the immutable baseline and defines explicit maintenance, SMS and settlement execution contracts.

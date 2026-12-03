@@ -97,6 +97,15 @@ describe("queued SMS dispatch contract", () => {
     assert.match(dbRow.error_note, /attempt cap reached/);
   });
 
+  test("provider acceptance is recorded distinctly from handset delivery",async()=>{
+    await as(U.owner,"select public.send_message($1,$2,'Acceptance test','Provider acceptance','sms')",[S,st]);
+    const claimed=(await root("select * from public.claim_sms_outbox(1)")).rows[0];
+    assert.equal((await root("select public.begin_sms_delivery($1,$2) ok",[claimed.id,claimed.claim_token])).rows[0].ok,true);
+    await root("select public.report_sms_delivery_owned($1,$2,'accepted',null,'provider-request-1')",[claimed.id,claimed.claim_token]);
+    const row=(await root("select status,provider_message_id,sent_at from public.message_outbox where id=$1",[claimed.id])).rows[0];
+    assert.equal(row.status,"accepted");assert.equal(row.provider_message_id,"provider-request-1");assert.ok(row.sent_at);
+  });
+
   test("a crash after provider delivery begins becomes ambiguous and is never blindly requeued",async()=>{
     await as(U.owner,"select public.send_message($1,$2,'Crash test','Ambiguous message','sms')",[S,st]);
     const claimed=(await root("select * from public.claim_sms_outbox(1)")).rows[0];

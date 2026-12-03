@@ -18,16 +18,18 @@ CRON_SECRET=...
 
 Sender IDs must be 3–11 alphanumeric characters. Health reports credentials, sender validity, dispatch enablement, and configured-but-unverified provider state separately. Configuration does not prove provider acceptance or delivery.
 
-The Vercel fallback invokes `/api/cron/sms` daily with `Authorization: Bearer $CRON_SECRET`. More frequent scheduling requires an owner-approved plan/budget decision; repository configuration does not assume it.
+The Vercel fallback invokes `/api/cron/sms` daily at 02:45 UTC with `Authorization: Bearer $CRON_SECRET`, after invoices at 02:00 and reminder generation at 02:30. Newly generated daily reminders therefore wait at most 15 scheduled minutes. More frequent processing requires owner verification of the effective Vercel plan and an approved plan/budget decision; a repository schedule alone is not evidence that Production execution occurred.
 
 ## Reliability contract
 
 - Claim, provider request, and result reporting are separate operations.
 - A stale or unrelated worker cannot report another worker's claim.
-- A provider HTTP rejection becomes `failed` with a stable sanitized category.
-- A timeout/network failure becomes `ambiguous`, not a confirmed rejection and not an automatic retry.
+- A valid 2xx response with a provider request identifier becomes `accepted`. This means Beem accepted the API request; it does not mean handset delivery.
+- A non-timeout 4xx response becomes `failed` with a stable sanitized rejection category.
+- A 5xx, timeout, network failure, unparseable 2xx, or 2xx without a request identifier becomes `ambiguous`, not a confirmed rejection and not an automatic retry.
 - If a worker disappears after marking delivery started, recovery moves the row to `ambiguous`; it is never blindly requeued.
 - A crash before provider delivery begins may requeue until the attempt cap.
+- Provider submission and database reporting have separate error boundaries. If reporting fails after acceptance, the known acceptance is retained in process evidence and the claim remains recoverable; it is never reclassified as rejection or automatically resent.
 - Every settled task is inspected; database reporting failures contribute to the failed counter and remain recoverable.
 - Recipient details, message bodies, credentials, authorization headers, and raw provider payloads are not logged.
 

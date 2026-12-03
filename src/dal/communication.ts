@@ -43,7 +43,7 @@ export async function outboxOverview(ctx: SchoolCtx, f: { q?: string; status?: s
       params.push(likePattern(f.q));
       where.push(`(m.subject ilike $${params.length} or st.first_name || ' ' || st.last_name ilike $${params.length} or g.full_name ilike $${params.length})`);
     }
-    if (f.status && ["queued", "sent", "failed"].includes(f.status)) {
+    if (f.status && ["queued", "processing", "accepted", "sent", "failed", "ambiguous"].includes(f.status)) {
       params.push(f.status);
       where.push(`m.status = $${params.length}`);
     }

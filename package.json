@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
     "auth:preflight": "tsx scripts/auth-db-preflight.mts",
+    "runtime:preflight": "tsx scripts/runtime-db-preflight.mts",
     "auth:target-fingerprint": "tsx scripts/auth-db-preflight.mts --print-target-fingerprint",
     "test:migrations": "node scripts/verify-migration-upgrade.mjs",
     "test": "tsx --test tests/unit/*.test.mjs",
