@@ -6760,7 +6760,7 @@
       "roles": "{authenticated}",
       "cmd": "INSERT",
       "qual": null,
-      "with_check": "(has_permission(school_id, 'results.enter_marks'::text) AND (entered_by = auth.uid()))"
+      "with_check": "(has_permission(school_id, 'results.enter_marks'::text) AND (entered_by = auth.uid()) AND (EXISTS ( SELECT 1\n   FROM exams x\n  WHERE ((x.school_id = exam_results.school_id) AND (x.id = exam_results.exam_id) AND (x.status = 'draft'::text)))))"
     },
     {
       "schemaname": "public",
@@ -6799,7 +6799,7 @@
       "permissive": "PERMISSIVE",
       "roles": "{authenticated}",
       "cmd": "SELECT",
-      "qual": "(has_permission(school_id, 'results.view'::text) OR (my_role_keys(school_id) && ARRAY['teacher'::text, 'academic_officer'::text, 'headmaster'::text]) OR portal_can_view_published_exam(school_id, id, NULL::uuid))",
+      "qual": "(has_permission(school_id, 'results.view'::text) OR has_permission(school_id, 'results.enter_marks'::text) OR (my_role_keys(school_id) && ARRAY['teacher'::text, 'academic_officer'::text, 'headmaster'::text]) OR portal_can_view_published_exam(school_id, id, NULL::uuid))",
       "with_check": null
     },
     {
@@ -8071,6 +8071,36 @@
     },
     {
       "schema": "public",
+      "name": "_exam_guard_state",
+      "arguments": "p_school uuid, p_exam uuid",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public._exam_guard_state(p_school uuid, p_exam uuid)\n RETURNS TABLE(status text, max_marks numeric, marks_exist boolean)\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nbegin\n  if not public.has_permission(p_school, 'results.enter_marks') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  return query\n    select x.status, x.max_marks,\n           exists (select 1 from public.exam_results r\n                    where r.school_id = x.school_id and r.exam_id = x.id)\n      from public.exams x\n     where x.school_id = p_school and x.id = p_exam;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "_exam_result_supersede",
+      "arguments": "p_school uuid, p_exam uuid, p_student uuid, p_subject uuid",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public._exam_result_supersede(p_school uuid, p_exam uuid, p_student uuid, p_subject uuid)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_status text;\nbegin\n  if not public.has_permission(p_school, 'results.enter_marks') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  select status into v_status from public.exams where school_id = p_school and id = p_exam;\n  if v_status is distinct from 'draft' then\n    raise exception 'Marks for this exam are closed for entry' using errcode = '55006';\n  end if;\n  update public.exam_results r\n     set is_current = false\n   where r.school_id = p_school and r.exam_id = p_exam\n     and r.student_id = p_student and r.subject_id = p_subject and r.is_current;\nend $function$\n"
+    },
+    {
+      "schema": "public",
       "name": "_installment_rows",
       "arguments": "p_total numeric, p_count integer, p_first_due date, p_interval integer",
       "owner": "postgres",
@@ -8892,6 +8922,57 @@
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public.enter_exam_marks(p_school uuid, p_exam uuid, p_student uuid, p_subject uuid, p_marks numeric)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_status text;\n  v_max numeric;\n  v_id uuid;\nbegin\n  if not public.has_permission(p_school, 'results.enter_marks') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  select status, max_marks into v_status, v_max from public.exams\n    where school_id = p_school and id = p_exam for update;\n  if v_status is null then raise exception 'Exam not found' using errcode = 'P0002'; end if;\n  if v_status <> 'draft' then\n    raise exception 'Marks for this exam are closed for entry' using errcode = '55006';\n  end if;\n  if p_marks is null or p_marks < 0 or p_marks > v_max or p_marks <> round(p_marks, 2) then\n    raise exception 'Marks must be between 0 and % with at most 2 decimals', v_max using errcode = '22023';\n  end if;\n  if not exists (\n    select 1\n    from public.students st\n    join public.student_enrollments e on e.school_id = st.school_id and e.student_id = st.id and e.status = 'enrolled'\n    join public.class_subjects cs on cs.school_id = e.school_id and cs.class_id = e.class_id and cs.subject_id = p_subject\n    where st.school_id = p_school and st.id = p_student and st.status = 'active'\n  ) then\n    raise exception 'That subject is not taught in the student''s class' using errcode = '22023';\n  end if;\n\n  update public.exam_results set is_current = false\n   where school_id = p_school and exam_id = p_exam and student_id = p_student and subject_id = p_subject and is_current;\n\n  insert into public.exam_results (school_id, exam_id, student_id, subject_id, marks, entered_by)\n  values (p_school, p_exam, p_student, p_subject, p_marks, auth.uid())\n  returning id into v_id;\n  return v_id;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "exam_results_guard",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": false,
+      "acl": null,
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.exam_results_guard()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO ''\nAS $function$\ndeclare\n  v_state record;\n  v_marks numeric := new.marks;\nbegin\n  -- A SECURITY DEFINER writer (enter_exam_marks) keeps control of its own row.\n  if public.exams_write_is_trusted() then\n    return new;\n  end if;\n\n  select * into v_state from public._exam_guard_state(new.school_id, new.exam_id);\n  if v_state.status is null then\n    raise exception 'Exam not found' using errcode = 'P0002';\n  end if;\n  if v_state.status <> 'draft' then\n    raise exception 'Marks for this exam are closed for entry' using errcode = '55006';\n  end if;\n  if v_marks is null or v_marks < 0 or v_marks > v_state.max_marks or v_marks <> round(v_marks, 2) then\n    raise exception 'Marks must be between 0 and % with at most 2 decimals', v_state.max_marks\n      using errcode = '22023';\n  end if;\n\n  -- The subject must be taught in the class the student is enrolled in now\n  -- (same rule as enter_exam_marks()). Every current enrollment must teach it,\n  -- so a second enrollment cannot be used to smuggle an off-timetable subject in.\n  if exists (\n    select 1\n    from public.student_enrollments e\n    join public.students st on st.school_id = e.school_id and st.id = e.student_id\n    where e.school_id = new.school_id and e.student_id = new.student_id and e.status = 'enrolled'\n      and not exists (\n        select 1 from public.class_subjects cs\n         where cs.school_id = e.school_id and cs.class_id = e.class_id\n           and cs.subject_id = new.subject_id\n      )\n  ) then\n    raise exception 'That subject is not taught in the student''s class' using errcode = '22023';\n  end if;\n\n  -- One current row per (exam, student, subject): supersede, never duplicate.\n  perform public._exam_result_supersede(new.school_id, new.exam_id, new.student_id, new.subject_id);\n  new.is_current := true;\n  new.entered_by := coalesce(auth.uid(), new.entered_by);\n  new.entered_at := now();\n  return new;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "exam_results_write_guard",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": false,
+      "acl": null,
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.exam_results_write_guard()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO ''\nAS $function$\nbegin\n  if public.exams_write_is_trusted() then\n    if tg_op = 'DELETE' then return old; end if;\n    return new;\n  end if;\n\n  if tg_op = 'DELETE' then\n    raise exception 'Marks cannot be deleted; enter a corrected mark instead' using errcode = '42501';\n  end if;\n\n  -- Insert-only history: only the supersede flag may move, and only downwards.\n  if (new.school_id, new.exam_id, new.student_id, new.subject_id, new.marks,\n      new.entered_by, new.entered_at)\n     is distinct from\n     (old.school_id, old.exam_id, old.student_id, old.subject_id, old.marks,\n      old.entered_by, old.entered_at) then\n    raise exception 'A recorded mark cannot be edited' using errcode = '42501';\n  end if;\n  if new.is_current and not old.is_current then\n    raise exception 'A superseded mark cannot be made current again' using errcode = '42501';\n  end if;\n  return new;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "exams_guard",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": false,
+      "acl": null,
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.exams_guard()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO ''\nAS $function$\ndeclare\n  v_state record;\nbegin\n  if public.exams_write_is_trusted() then\n    if tg_op = 'DELETE' then return old; end if;\n    return new;\n  end if;\n\n  if tg_op = 'DELETE' then\n    -- Deleting a draft removes its marks too; a published exam is evidence.\n    if old.status = 'published' then\n      raise exception 'A published exam cannot be deleted' using errcode = '42501';\n    end if;\n    return old;\n  end if;\n\n  if (new.school_id, new.academic_year_id, new.created_by)\n     is distinct from (old.school_id, old.academic_year_id, old.created_by) then\n    raise exception 'An exam cannot be moved to another school, year or author' using errcode = '42501';\n  end if;\n\n  if new.status is distinct from old.status then\n    raise exception 'Use set_exam_status() to change an exam''s status' using errcode = '42501';\n  end if;\n\n  if old.status = 'published' then\n    raise exception 'A published exam cannot be modified' using errcode = '42501';\n  end if;\n\n  if (new.name, new.kind, new.held_on, new.max_marks, new.term_id)\n     is distinct from (old.name, old.kind, old.held_on, old.max_marks, old.term_id) then\n    select * into v_state from public._exam_guard_state(old.school_id, old.id);\n    if coalesce(v_state.marks_exist, true) then\n      raise exception 'The paper of an exam that already has marks cannot be changed' using errcode = '42501';\n    end if;\n  end if;\n\n  return new;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "exams_write_is_trusted",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": false,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.exams_write_is_trusted()\n RETURNS boolean\n LANGUAGE sql\n STABLE\n SET search_path TO ''\nAS $function$\n  select current_user not in ('authenticated', 'anon');\n$function$\n"
     },
     {
       "schema": "public",
@@ -11367,9 +11448,27 @@
     },
     {
       "schema": "public",
+      "relation": "exam_results",
+      "name": "exam_results_guard",
+      "definition": "CREATE TRIGGER exam_results_guard BEFORE INSERT ON exam_results FOR EACH ROW EXECUTE FUNCTION exam_results_guard()"
+    },
+    {
+      "schema": "public",
+      "relation": "exam_results",
+      "name": "exam_results_write_guard",
+      "definition": "CREATE TRIGGER exam_results_write_guard BEFORE DELETE OR UPDATE ON exam_results FOR EACH ROW EXECUTE FUNCTION exam_results_write_guard()"
+    },
+    {
+      "schema": "public",
       "relation": "exams",
       "name": "audit_exams",
       "definition": "CREATE TRIGGER audit_exams AFTER INSERT OR DELETE OR UPDATE ON exams FOR EACH ROW EXECUTE FUNCTION audit_row_change()"
+    },
+    {
+      "schema": "public",
+      "relation": "exams",
+      "name": "exams_guard",
+      "definition": "CREATE TRIGGER exams_guard BEFORE DELETE OR UPDATE ON exams FOR EACH ROW EXECUTE FUNCTION exams_guard()"
     },
     {
       "schema": "public",

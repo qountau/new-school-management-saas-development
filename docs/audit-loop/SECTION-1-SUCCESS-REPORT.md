@@ -49,6 +49,8 @@ File: `tests/db/section1-acceptance.test.mjs`, suite `acceptance: examination is
 | exam RPCs refuse the foreign exam before revealing its existence or status | `set_exam_status(B, examB, …)` → `42501 permission denied`; `enter_exam_marks(B, examB, …)` → `42501`; `set_exam_status(B, examA_id, …)` → `P0002 not found`, i.e. the *same* error for an id that exists in A, so status is not disclosed. |
 | published results of School B are invisible to an unrelated signed-in user | `portal_can_view_published_exam(B, examB, studentB)` → `false` for an unrelated signed-in user, while the linked guardian of B's own student receives `true`. |
 
+Row 2.1 covers **cross-tenant** isolation. Cycle R6 added the complementary control for *within-tenant integrity* of the same artefacts (`S1-020`, `tests/db/section1-cycle-r6.test.mjs`): a marks clerk can no longer forge a published mark by writing `exam_results` directly, approve or publish an exam by direct `UPDATE`, re-open a published exam, or record an out-of-range mark for a subject the class does not teach. Before migration 85 the first four of those succeeded.
+
 Supporting evidence: `tests/db/section1-tenant-boundaries.test.mjs` ("teacher can read own exam but not another school's exam by id or list", "exam status RPC denies cross-school callers before revealing status or existence", "guardians can read only current published results for their linked child"). This closes **S1-001** (migration 68, teacher scoping), **S1-008** (migration 73, `set_exam_status` checked permissions after the fetch) and **S1-009** (migration 74, portal users could read unpublished marks).
 
 ### 2.2 Announcement authorization — **PASS**
@@ -159,9 +161,9 @@ Owner action required to close this row: run the command above against an empty 
 
 | Gate | Result |
 | --- | --- |
-| `npm run test:db` | **265 / 265** pass, 0 skipped |
+| `npm run test:db` | **274 / 274** pass, 0 skipped |
 | `tests/db/section1-acceptance.test.mjs` | **20 / 20** pass (7 suites = the 7 evidence rows) |
-| `npm run test:migrations` | PASS — 39 base + 45 upgrade, canonical contract, idempotent |
+| `npm run test:migrations` | PASS — 39 base + 46 upgrade, canonical contract, idempotent |
 | `npm run test:migrations:populated` | PASS — 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` | PASS |
 | `npm run audit:rls` | PASS |
@@ -171,13 +173,14 @@ Owner action required to close this row: run the command above against an empty 
 | `npm run typecheck` | clean |
 | `npm run lint` | clean |
 | `npm run build` | PASS (production, https `APP_URL`) |
+| `tests/db/section1-cycle-r6.test.mjs` | **9 / 9** (6 failed before migration 85) |
 | `npm run verify:neon-runtime` | fails closed on a non-Neon target (correct behaviour; **row 7 unmet**) |
 
 ## 4. What this report does NOT prove
 
 - It does not prove the deployed (Neon/Vercel) database matches these definitions. Deployed-definition drift for migrations 68–84 is still unverified.
 - It does not prove any browser journey. There is no Chromium in this sandbox and the Playwright download hosts are not allowlisted, so E2E evidence for these changes does not exist.
-- It does not prove complete authorization coverage. The catalog snapshot covers 105 relations / 235 functions; the per-function SECURITY DEFINER sweep, and the object/route/DAL/action matrices, are still partial.
-- It does not establish that no further defects exist. Six new High/Medium findings were reproduced in this cycle; a clean cycle has not yet been demonstrated twice consecutively.
+- It does not prove complete authorization coverage. The catalog snapshot covers 105 relations / 244 functions; the per-function SECURITY DEFINER sweep, and the object/route/DAL/action matrices, are still partial.
+- It does not establish that no further defects exist. Seven findings were reproduced so far (S1-014 … S1-020); cycle R6 alone added a **Critical** one (S1-020, forged published exam results by direct table write). No clean cycle has yet been demonstrated twice consecutively.
 
 **Section 1 remains NOT CLOSED.** The blocking items are the real Neon run and the clean-cycle criteria.
