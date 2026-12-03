@@ -29,8 +29,8 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 |---:|---|---|---|---|---|
 | 0 | BASE-001 | P0 | Architecture discovery, current baseline, dependency map and preservation memory | VERIFIED COMPLETE | Repository/ref inventory, architecture map and four permanent memory files established at `f8099de`; substantive work starts with AUTH-001 |
 | 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
-| 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | IMPLEMENTING | Dynamic contract test now covers every adapter unique/index/reference field; migration 59 adds the missing `twoFactor.secret` index; disposable PostgreSQL verification pending |
-| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | NOT STARTED | Restricted-login positive/negative PostgreSQL tests and readiness probes |
+| 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
+| 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | IMPLEMENTED — NOT VERIFIED | Existing least-privilege role plus new catalog-wide relation/sequence/function allowlist test; exact-head disposable PostgreSQL pending |
 | 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | NOT STARTED | HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
 | 5 | AUTH-005 | P0 | Sessions, expiry/revocation, lockout, MFA and TOTP replay prevention | NOT STARTED | Lifecycle/browser/database tests; authenticator acceptance remains owner-controlled |
 | 6 | TENANT-001 | P0 | Effective school identity must derive from authenticated server context | NOT STARTED | Route/action/DAL inventory and forged identifier/cookie negatives |
@@ -100,4 +100,10 @@ The installed Better Auth 1.7.29 model marks `twoFactor.secret` as indexed. The 
 - Migration 59 adds the missing index without changing or duplicating Better Auth tables.
 - `tests/auth/better-auth-schema.test.mjs` now derives every required unique/index/FK assertion from the installed adapter metadata, checks valid ready non-partial leading-column indexes, checks single-column uniqueness where declared, and checks FK targets/on-delete behavior where declared.
 
-Disposable fresh/upgrade PostgreSQL and adapter lifecycle verification is pending; status remains `IMPLEMENTING`.
+### Verification
+
+Exact head `4d2f5cb` passed workflow `47086304289`: fresh and upgrade migration paths, migration integrity, dynamic schema/index/FK contract, dedicated-role adapter lifecycle, all database/auth/storage suites, 218 unit tests, production build, security/RLS audit and 24 Chromium cases. AUTH-002 is `VERIFIED COMPLETE`.
+
+## Current issue — AUTH-003
+
+The dedicated role is already `LOGIN`, `NOINHERIT`, non-admin, non-BYPASSRLS and membership-free; direct-login tests prove Better Auth CRUD while selected business relations and elevated role changes are denied. The remaining verification gap is catalog-wide proof that no unrelated business relation, sequence or executable function is reachable through an overlooked direct or `PUBLIC` grant. A focused allowlist test is being added before completion.

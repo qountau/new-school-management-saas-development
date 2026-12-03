@@ -4,8 +4,8 @@
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
 **Current phase:** Phase 1 — Better Auth authentication and database readiness
-**Current issue:** AUTH-002 — Better Auth 1.7.29 schema compatibility
-**Current status:** `IMPLEMENTING`
+**Current issue:** AUTH-003 — Authentication database role isolation
+**Current status:** `IMPLEMENTED — NOT VERIFIED`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -26,9 +26,13 @@
 
 Exact head `ed52438eab2e983749a0588b24d8fcb6125fc7bd` passed workflow `47085484737`: Quality, Database and identity, Production browser acceptance, Security and repository policy, Production build and Required checks. The disposable database job performed fresh migration, approved-target fingerprint generation, isolated-login preflight, upgrade checks and Better Auth schema/lifecycle/role-denial tests. AUTH-001 is `VERIFIED COMPLETE` at the code level. The Production target/migration/credential operation remains separately blocked on owner access.
 
-## Current investigation — AUTH-002
+## AUTH-002 completion
 
-The installed model metadata marks `twoFactor.secret` as indexed, while the migrated schema omitted that index. Existing contract coverage did not inspect adapter `index`/`references` metadata. Forward-only migration 59 adds the missing index, and the schema test now dynamically validates every unique/index/FK declaration. No historical migration was changed.
+Migration 59 and the dynamic installed-adapter unique/index/FK contract passed exact-head run `47086304289`, including fresh and upgrade migration paths, Better Auth lifecycle/schema tests, all database/auth/storage regressions, security/RLS, build and 24 Chromium cases. AUTH-002 is `VERIFIED COMPLETE`.
+
+## Current implementation — AUTH-003
+
+The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. A catalog-wide restricted-role test now verifies that `better_auth_runtime` has no direct relation/sequence privileges outside `better_auth`, can execute only the identity bridge and TOTP replay functions, and lacks schema creation authority. Hosted PostgreSQL verification is pending.
 
 ## Files changed in this program
 
@@ -63,4 +67,4 @@ AUTH-001 through DOC-001 remain governed by the master register. GOV-001 is bloc
 
 ## Exact next action
 
-Run typecheck/lint/unit checks, then use exact-head hosted disposable PostgreSQL to verify fresh migration, upgrade safety, all dynamic Better Auth schema constraints, dedicated-role lifecycle behavior and related regression suites. Do not advance to AUTH-003 unless all pass.
+Run local static/unit checks, then exact-head disposable PostgreSQL to prove the catalog-wide AUTH-003 privilege allowlist and all related auth/database regressions. Do not advance to AUTH-004 unless all pass.
