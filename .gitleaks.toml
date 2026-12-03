@@ -1,0 +1,19 @@
+# Gitleaks configuration.
+#
+# The default ruleset is kept unchanged. The single addition below allowlists the
+# generated PostgreSQL catalog snapshot, which reproduces raw ACL strings such as
+# `authenticated=arwd/postgres`. The `generic-api-key` rule's entropy check fires
+# on those grant strings because `role=privileges/owner` looks like `key=value`
+# with high character entropy. They are privilege letters (a/r/w/d/D/x/t), not
+# credentials: the snapshot is produced from a disposable local database that has
+# no secrets, and grants are exactly the thing that document exists to record.
+#
+# Scope is deliberately limited to that one generated file — source, migrations,
+# scripts, tests and docs remain fully scanned.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated catalog snapshot records PostgreSQL ACL grant strings, not credentials"
+paths = ['''docs/audit-loop/SECTION-1-CATALOG\.local\.json$''']

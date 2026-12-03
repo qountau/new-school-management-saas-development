@@ -6,7 +6,7 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
@@ -95,10 +95,16 @@ before(async () => {
   // Parent A is the guardian of s1 only
   const g = (await as(U.ownerA, "insert into public.guardians (school_id,full_name,phone) values ($1,'Parent A','255700000001') returning id", [A])).rows[0].id;
   await as(U.ownerA, "insert into public.student_guardians (school_id,student_id,guardian_id,relationship,is_primary) values ($1,$2,$3,'mother',true)", [A, s1, g]);
-  await as(U.ownerA, "select public.link_portal_account($1,'guardian',$2,$3)", [A, g, `parentA.${tag}@test.local`]);
+  // Consent flow (S1-018): a typed address grants nothing; the account holder
+  // must claim an invitation before the guardian link becomes live.
+  await as(U.ownerA, "select public.create_guardian_invitation($1,$2,$3,14)", [g, s1,
+    createHash("sha256").update(`consent-${tag}-a`).digest("hex")]);
+  await as(U.parentA, "select public.claim_guardian_invitation($1)", [createHash("sha256").update(`consent-${tag}-a`).digest("hex")]);
   const g2 = (await as(U.ownerA, "insert into public.guardians (school_id,full_name) values ($1,'Parent X') returning id", [A])).rows[0].id;
   await as(U.ownerA, "insert into public.student_guardians (school_id,student_id,guardian_id,relationship) values ($1,$2,$3,'father')", [A, s2, g2]);
-  await as(U.ownerA, "select public.link_portal_account($1,'guardian',$2,$3)", [A, g2, `parentX.${tag}@test.local`]);
+  await as(U.ownerA, "select public.create_guardian_invitation($1,$2,$3,14)", [g2, s2,
+    createHash("sha256").update(`consent-${tag}-x`).digest("hex")]);
+  await as(U.parentX, "select public.claim_guardian_invitation($1)", [createHash("sha256").update(`consent-${tag}-x`).digest("hex")]);
 
   // Fees: two items, one invoice per student
   const cat1 = (await as(U.accountantA, "insert into public.fee_categories (school_id,name) values ($1,'Tuition') returning id", [A])).rows[0].id;
@@ -341,11 +347,12 @@ describe("finance integrity", () => {
     await denied(root("update public.invoices set total_amount=1 where id=$1", [inv1]), /only be voided/);
   });
   test("invoices with payments cannot be voided; adjustments respect the balance", async () => {
-    await denied(as(U.accountantA, "select public.void_invoice($1,$2,'Created by mistake')", [A, inv1]), /confirmed payments/);
+    await denied(as(U.accountantA, "select public.void_invoice($1,$2,'Created by mistake')", [A, inv1]), /payment history/);
     await denied(as(U.accountantA, "select public.adjust_invoice($1,$2,'discount','decrease','999999','Too large')", [A, inv2]), /exceeds the outstanding/);
     await denied(as(U.accountantA, "select public.adjust_invoice($1,$2,'waiver','decrease','10','Hardship case')", [A, inv2]), /approval/);
     await as(U.accountantA, "select public.adjust_invoice($1,$2,'discount','decrease','50000.30','Sibling discount')", [A, inv2]);
     assert.equal((await root("select balance::text b from public.invoice_balances where invoice_id=$1", [inv2])).rows[0].b, "100000.00");
+    // Voiding is only legal before any money moved on the invoice (S1-015).
     await as(U.accountantA, "select public.void_invoice($1,$2,'Wrong class billed')", [A, inv2]);
     assert.equal((await root("select payment_status s from public.invoice_balances where invoice_id=$1", [inv2])).rows[0].s, "void");
   });

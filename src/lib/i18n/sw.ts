@@ -88,7 +88,7 @@ export const sw: Record<keyof typeof en, string> = {
   "stu.primaryGuardian": "Mlezi mkuu", "stu.last90": "Siku 90 zilizopita", "stu.resultsLaterTitle": "Matokeo bado hayapatikani",
   "stu.resultsLater": "Matokeo ya masomo yataonekana hapa moduli ya mitihani itakapowashwa kwa shule yako.", "stu.addGuardian": "Ongeza mlezi", "stu.noGuardians": "Hakuna walezi waliorekodiwa",
   "stu.noGuardiansHint": "Ongeza mlezi ili shule iweze kuwasiliana na familia na kutoza ada.", "stu.primary": "Mkuu", "stu.portal": "Ufikiaji wa tovuti", "stu.portalLinked": "Ameunganishwa",
-  "stu.linkPortal": "Unganisha akaunti", "stu.linkPortalHint": "Mtu huyo lazima awe na akaunti tayari. Ataona watoto walioungwa na mlezi huyu pekee.",
+  "stu.linkPortal": "Unganisha akaunti", "stu.linkPortalHint": "Tuma mwaliko: mtu huyo anauganisha kwa kuingia kwake mwenyewe, na ndipo tu ataona watoto walioungwa na mlezi huyu.",
   "stu.docsPrivate": "Nyaraka ni siri kwa wafanyakazi walioidhinishwa.", "stu.noDocs": "Hakuna nyaraka", "stu.docsUploadLater": "Kupakia nyaraka kunahitaji hifadhi salama ya mafaili, ambayo haijawashwa kwenye mazingira haya.",
   "stu.enrolmentHistory": "Historia ya usajili", "stu.noEnrolments": "Hakuna rekodi za usajili", "stu.changeLog": "Kumbukumbu za mabadiliko", "stu.changeLogHint": "Sehemu zipi zilibadilika na lini. Thamani hazihifadhiwi kwenye kumbukumbu.",
 

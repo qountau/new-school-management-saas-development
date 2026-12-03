@@ -86,7 +86,7 @@ export const en = {
   "stu.primaryGuardian": "Primary guardian", "stu.last90": "Last 90 days", "stu.resultsLaterTitle": "Results are not available yet",
   "stu.resultsLater": "Academic results appear here when the examinations module is enabled for your school.", "stu.addGuardian": "Add guardian", "stu.noGuardians": "No guardians recorded",
   "stu.noGuardiansHint": "Add a guardian so the school can reach the family and bill fees.", "stu.primary": "Primary", "stu.portal": "Portal access", "stu.portalLinked": "Linked",
-  "stu.linkPortal": "Link portal account", "stu.linkPortalHint": "The person must already have an account. They will see only this guardian's linked children.",
+  "stu.linkPortal": "Link portal account", "stu.linkPortalHint": "Send an invitation: the person claims it with their own sign-in, and only then see this guardian's linked children.",
   "stu.docsPrivate": "Documents are private to authorised staff.", "stu.noDocs": "No documents on file", "stu.docsUploadLater": "Document upload requires the secure file storage connection, which is not enabled in this environment.",
   "stu.enrolmentHistory": "Enrolment history", "stu.noEnrolments": "No enrolment records", "stu.changeLog": "Change log", "stu.changeLogHint": "Which fields changed and when. Values are not stored in the log.",
 
