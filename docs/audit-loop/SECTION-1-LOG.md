@@ -276,3 +276,20 @@ Six new findings were reproduced across R2–R4 (S1-014 … S1-019 above) and mi
 ### Still open
 
 Real non-production Neon role/ACL run (owner supplies `RUNTIME_DATABASE_URL` + `DATABASE_TARGET_FINGERPRINT` to `npm run verify:neon-runtime`), browser E2E (no Chromium in this sandbox and the download hosts are not allowlisted), complete object/route/DAL/action matrices, full SECURITY DEFINER sweep beyond the functions named in the catalog snapshot, deployed-definition drift for migrations 68–84, and two consecutive clean independent cycles. Section 1 remains **NOT CLOSED**.
+
+## PR #24 opened — 2026-12-03
+
+The user asked for the branch to be opened as a pull request. PR **#24** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), one commit, 33 files, +15 009/−35, is open at https://github.com/qountau/new-school-management-saas-development/pull/24. Section 1 remains **NOT CLOSED**; this is a review artefact, not a closure.
+
+All nine checks on the head commit pass: Quality, Database and identity, Production browser acceptance, Production build, Security and repository policy, Required checks, Vercel, Vercel Preview Comments, CodeRabbit.
+
+Two CI failures were hit and fixed before the branch was green, and both are recorded because neither was a product defect:
+
+1. **Security and repository policy — gitleaks, first run.** The scanner reported leaks in `docs/audit-loop/SECTION-1-CATALOG.local.json`. Those are **false positives**: the generated snapshot reproduces raw PostgreSQL ACL strings such as `authenticated=arwd/postgres`, and the `generic-api-key` entropy heuristic reads `role=privileges/owner` as `key=value`. `.gitleaks.toml` now extends the default ruleset and allowlists only that one generated file, with the reasoning in the file. Source, migrations, scripts, tests and docs remain fully scanned.
+2. **The one genuine match** was a test fixture in `tests/db/section1-cycle-r4.test.mjs` that hardcoded gateway credentials (`whsec-r4-123456`). They are now generated per run; the fixture is reproducible without storing a usable-looking secret. No allowlist entry was used for it.
+
+Because the gitleaks action scans `firstPRCommit^..head`, the first run's blob kept failing even after the fix in a later commit. The branch was therefore squashed to the single commit it was meant to be (`git reset --soft` from `c008c96` + re-commit + `--force-with-lease`), which also removed the branch-created `gitleaksignore` need entirely. Nothing was merged or rewritten on `master`.
+
+The gitleaks binary could not be downloaded in this sandbox (the release host is not reachable), so verification used the action's own command line (`detect --redact -v --log-opts=--no-merges --first-parent <base>^..<head>`, read from `gitleaks-action/src/gitleaks.js`) combined with a re-implementation of the `generic-api-key` rule — regex, entropy threshold, per-rule allowlist and stopwords — fetched from the upstream `config/gitleaks.toml`. That evaluator reports **0** findings on `origin/master` (a tree whose pipeline passes, which calibrates it) and **0** on the branch tip with the new allowlist in force.
+
+Test evidence after the fixture change: `tests/db/section1-cycle-r4.test.mjs` still passes 7/7. No gate was weakened, skipped or removed.
