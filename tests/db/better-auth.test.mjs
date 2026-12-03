@@ -27,9 +27,11 @@ test("Better Auth role has only the catalog privileges required by its adapter a
     order by n.nspname,c.relname`)).rows;
   if(relations.length){privilegeDiagnostic("relations",relations);console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);}
   assert.deepEqual(relations,[],"auth login must not have direct business relation privileges");
-  const sequences=(await privilegeQuery(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
-    where n.nspname in ('public','auth') and c.relkind='S'
-      and has_sequence_privilege('better_auth_runtime',c.oid,'USAGE,SELECT,UPDATE') order by n.nspname,c.relname`)).rows;
+  const sequences=(await privilegeQuery(`with candidate as materialized (
+      select n.nspname,c.relname,c.oid from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname in ('public','auth') and c.relkind='S'
+    ) select nspname,relname from candidate
+      where has_sequence_privilege('better_auth_runtime',oid,'USAGE,SELECT,UPDATE') order by nspname,relname`)).rows;
   if(sequences.length){privilegeDiagnostic("sequences",sequences);console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);}
   assert.deepEqual(sequences,[],"auth login must not have business sequence privileges");
   const functions=(await privilegeQuery(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
