@@ -1,6 +1,6 @@
 # ShuleDesk Engineering Decisions
 
-**Baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02`
+**Baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
 
 ## ED-001 — Preserve the assigned Arena branch
 

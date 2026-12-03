@@ -1,6 +1,6 @@
 # ShuleDesk Feature Preservation Register
 
-**Baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02`
+**Baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
 **Purpose:** prevent security and reliability remediation from removing or silently changing working product behavior.
 
 Every issue review must identify affected rows below, execute the listed protection where relevant, and record intentional behavior changes in `ENGINEERING_DECISIONS.md`.

@@ -1,7 +1,7 @@
 # ShuleDesk Final Engineering Verification Report
 
 **Status:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
-**Historical audit/current master baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02`
+**Historical audit/current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Final remediation SHA:** pending
 **Pull request:** pending new unmerged PR
@@ -14,7 +14,7 @@ Phase 0 is complete. Current source already contains substantial prior hardening
 
 ## B. Baseline
 
-- Remote master verified at `f8099de25f3453380251e6ecfd1b8df712521c02`.
+- Remote master verified at `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
 - Working branch fast-forwarded to the same commit before edits.
 - Master has 58 immutable migrations; remediation migration 59 aligns the Better Auth index contract and migration 60 removes implicit PUBLIC execution of public SECURITY DEFINER routines without modifying history.
 - PR #16 exact candidate run `47072004648` passed but PR #16 was merged by another actor without a submitted review.

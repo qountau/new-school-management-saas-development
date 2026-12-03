@@ -5,7 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import { pool } from "@/db";
 import { one, withUser } from "@/lib/db";
-import { provisionOwnerAccount, requestOwnerActivation } from "@/lib/auth";
+import { requestOwnerActivation } from "@/lib/auth";
 import { normalizeToE164 } from "@/lib/phone";
 import { requirePlatformAdmin } from "@/lib/context";
 import { slugify } from "@/lib/format";
@@ -38,6 +38,7 @@ function dbMessage(e: unknown): PlatformResult {
 
 // ---- create a school together with its owner account -----------------------------------------------
 const createSchema = z.object({
+  provisioning_request_id: z.string().regex(UUID_RE, "Invalid provisioning request."),
   owner_name: z.string().min(2, "Enter the owner's full name").max(120),
   owner_email: z.string().email("Enter a valid owner email"),
   owner_phone: z.string().max(30).optional(),
@@ -62,20 +63,32 @@ export async function createSchoolAction(_prev: PlatformResult, fd: FormData): P
   if (d.owner_phone?.trim() && !ownerPhone) return fail("Enter a valid owner phone number (e.g. 0712 345 678 or +255712345678).");
   const slug = d.slug ? slugify(d.slug) : slugify(d.name);
   try {
-    const activation=await provisionOwnerAccount({email,fullName:d.owner_name});
-    if(activation.delivery==="failed") return fail("The owner account is pending, but activation email delivery failed. Check mail configuration and retry activation.");
-    const owner=activation.userId;
-    if (ownerPhone) await pool.query("update public.profiles set phone = $1, updated_at = now() where id = $2", [ownerPhone, owner]);
+    type Provisioned={school_id:string;owner_user_id:string;account_kind:"created"|"legacy"|"existing";credential_active:boolean;activation_status:string;replayed:boolean};
+    const provisioned=await withUser(ctx.userId,async(db)=>(await one<{r:Provisioned}>(db,
+      "select public.platform_provision_school_owner($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as r",
+      [d.provisioning_request_id,d.owner_name,email,ownerPhone,d.name,slug,d.school_type,d.region??null,d.district??null,d.phone??null,d.email??null,d.plan,d.trial_days]))!.r);
 
-    const schoolId = await withUser(ctx.userId, async (db) =>
-      (await one<{ s: string }>(db, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as s",
-        [owner, d.name, slug, d.school_type, d.region ?? null, d.district ?? null, d.phone ?? null, d.email ?? null, d.plan, d.trial_days]))!.s);
+    let delivery: "not_needed"|"sent"|"failed"|"ambiguous"|"in_progress" = provisioned.credential_active ? "not_needed" :
+      provisioned.activation_status === "sent" ? "sent" : provisioned.activation_status === "ambiguous" ? "ambiguous" :
+      provisioned.activation_status === "sending" ? "in_progress" : "failed";
+    if(provisioned.activation_status==="pending"){
+      const claimed=await withUser(ctx.userId,async(db)=>(await one<{claimed:boolean}>(db,
+        "select public.platform_claim_owner_activation($1) as claimed",[d.provisioning_request_id]))!.claimed);
+      if(claimed){
+        const result=await requestOwnerActivation(email);
+        delivery=result.delivery==="sent"?"sent":result.detail==="transport"?"ambiguous":"failed";
+        await withUser(ctx.userId,db=>one(db,"select public.platform_report_owner_activation($1,$2,$3)",
+          [d.provisioning_request_id,result.delivery==="sent",result.detail??null]));
+      }
+    }
 
-    await withUser(ctx.userId,(db)=>one(db,"select public.write_platform_audit('owner.account_linked', $1, $2)",[schoolId,owner]));
     revalidatePath("/platform","layout");
-    const message=activation.credential==="active"
+    if(delivery==="failed") return ok(`“${d.name}” is ready, but activation could not be sent. Correct the recorded mail failure before a controlled retry.`);
+    if(delivery==="ambiguous") return ok(`“${d.name}” is ready. Activation delivery has an ambiguous provider outcome; reconcile it before retrying to avoid duplicate mail.`);
+    if(delivery==="in_progress") return ok(`“${d.name}” is ready. Activation delivery is already in progress for this provisioning request.`);
+    const message=delivery==="not_needed"
       ? `“${d.name}” is ready. The existing verified owner account was linked without changing its credential.`
-      : `“${d.name}” is ready. Password activation instructions were delivered directly to ${email}.`;
+      : `“${d.name}” is ready. Password activation instructions were accepted for delivery to ${email}.`;
     return ok(message);
   } catch (e) {
     return dbMessage(e);
@@ -128,9 +141,15 @@ export async function issueSetupLinkAction(_prev: PlatformResult, fd: FormData):
   try {
     const school = await platformSchool(ctx, p.data.school_id);
     if (!school || !school.owners.some((o) => o.email?.toLowerCase() === p.data.email.toLowerCase())) return fail("That person is not an owner of this school.");
+    const provisioningRequest=await withUser(ctx.userId,async(db)=>(await one<{request_id:string|null}>(db,
+      "select public.platform_claim_school_owner_activation($1,$2) as request_id",[p.data.school_id,p.data.email]))!.request_id);
     const delivery=await requestOwnerActivation(p.data.email);
-    if(delivery.delivery==="failed") return fail("Activation email delivery failed. Check the mail service and retry.");
-    await withUser(ctx.userId,(db)=>one(db,"select public.write_platform_audit('owner.activation_requested', $1, $2)",[p.data.school_id,p.data.email.toLowerCase()]));
-    return ok("If the owner account requires activation, instructions were delivered to its verified email channel.");
+    if(provisioningRequest) await withUser(ctx.userId,db=>one(db,"select public.platform_report_owner_activation($1,$2,$3)",
+      [provisioningRequest,delivery.delivery==="sent",delivery.detail??null]));
+    if(delivery.delivery==="failed") return fail(delivery.detail==="transport"
+      ? "Activation delivery outcome is ambiguous. Reconcile it before retrying."
+      : "Activation email delivery failed. Check the recorded mail failure before retrying.");
+    if(!provisioningRequest) await withUser(ctx.userId,(db)=>one(db,"select public.write_platform_audit('owner.activation_requested', $1, $2)",[p.data.school_id,p.data.email.toLowerCase()]));
+    return ok("If the owner account requires activation, instructions were accepted by its verified email channel.");
   } catch (e) { return dbMessage(e); }
 }

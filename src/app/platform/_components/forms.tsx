@@ -77,9 +77,11 @@ function SchoolFields({ plans }: { plans: { key: string; name: string; price: st
   const [slug, setSlug] = useState("");
   const [touched, setTouched] = useState(false);
   const [plan, setPlan] = useState(plans[0]?.key ?? "trial");
+  const [requestId] = useState(() => crypto.randomUUID());
   const slugOf = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
   return (
     <>
+      <input type="hidden" name="provisioning_request_id" value={requestId} />
       <fieldset className="panel space-y-4 p-5">
         <legend className="sr-only">School owner</legend>
         <h2 className="section-title">1 · School owner</h2>

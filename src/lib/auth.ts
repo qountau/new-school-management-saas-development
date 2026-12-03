@@ -1,13 +1,11 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { auth } from "@/lib/better-auth";
 import { authPool } from "@/db/auth";
 import { classifyAuthFailure } from "@/lib/auth-errors";
-import {executeOwnerActivationDelivery,executeRegistration,type RegistrationResult} from "@/lib/auth-registration";
+import {executeRegistration,type RegistrationResult} from "@/lib/auth-registration";
 
 export type DeliveryResult={accepted:boolean;delivery:"sent"|"failed";detail?:"configuration"|"transport"|"database"};
-export type OwnerActivationResult={userId:string;account:"created"|"legacy"|"existing";credential:"active"|"activation_pending";delivery:"not_needed"|"sent"|"failed"};
 const normalized=(email:string)=>email.trim().toLowerCase();
 const errorKind=(error:unknown):DeliveryResult["detail"]=>{
   const category=classifyAuthFailure(error);return category==="mail_configuration"||category==="configuration"?"configuration":category==="database_schema"?"database":"transport";
@@ -51,29 +49,6 @@ export async function resetPassword(token:string,newPassword:string):Promise<boo
   try{await auth.api.resetPassword({body:{token:token.trim(),newPassword}});return true;}catch{return false;}
 }
 
-/** Create or inspect an owner identity, then send one non-sensitive activation email when needed. */
-export async function provisionOwnerAccount(input:{email:string;fullName:string}):Promise<OwnerActivationResult>{
-  const email=normalized(input.email);
-  const existing=(await authPool.query<{id:string;verified:boolean;provenance:string|null}>(
-    `select id,"emailVerified" as verified,"verificationProvenance" as provenance from better_auth."user" where email=$1`,[email])).rows[0];
-  let userId=existing?.id; let account:OwnerActivationResult["account"]="existing";
-  if(!userId){
-    const legacy=(await authPool.query<{id:string}>("select id::text from auth.users where lower(email)=$1",[email])).rows[0];
-    userId=legacy?.id??randomUUID(); account=legacy?"legacy":"created";
-    const client=await authPool.connect();
-    try{
-      await client.query("begin");
-      await client.query(`insert into better_auth."user"(id,name,email,"emailVerified","verificationProvenance") values($1,$2,$3,false,'owner_activation_pending')`,[userId,input.fullName.trim(),email]);
-      await client.query("select public.sync_better_auth_identity($1::uuid,$2,$3)",[userId,email,input.fullName.trim()]);
-      await client.query("commit");
-    }catch(error){await client.query("rollback").catch(()=>undefined);throw error;}finally{client.release();}
-  }
-  const credential=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth.account where "userId"=$1 and "providerId"='credential' and password is not null) as ok`,[userId])).rows[0]?.ok??false;
-  if(credential&&existing?.verified)return{userId,account,credential:"active",delivery:"not_needed"};
-  await authPool.query(`update better_auth."user" set "verificationProvenance"='owner_activation_pending' where id=$1 and not "emailVerified"`,[userId]);
-  const delivery=await executeOwnerActivationDelivery(()=>requestPasswordReset(email));
-  return{userId,account,credential:"activation_pending",delivery};
-}
 export async function requestOwnerActivation(email:string):Promise<DeliveryResult>{
   const exists=(await authPool.query<{ok:boolean}>(`select exists(select 1 from better_auth."user" where email=$1) as ok`,[normalized(email)])).rows[0]?.ok;
   if(!exists)return{accepted:true,delivery:"sent"}; // non-enumerating result
