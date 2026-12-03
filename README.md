@@ -43,14 +43,18 @@ npm test
 npm run migrate
 npm run test:migrations
 npm run test:db
+npm run test:auth
 npm run test:storage
 npm run check:rls
 npm run audit:rls
 npm audit --audit-level=moderate
 npm run build
+npm run test:e2e
 ```
 
-CI also scans full Git history for secrets and blocks tracked environment files and obsolete hosted-service application dependencies.
+`npm run test:e2e` uses the production-built HTTPS harness and requires disposable PostgreSQL, Chromium and the local S3 fixture. `npm run ci:with-e2e` combines the repository checks and browser acceptance when those prerequisites are available. The existing `npm run ci` does **not** run Playwright or the full-history GitHub secret scan and must not be represented as the complete hosted gate.
+
+Hosted CI also scans full Git history for secrets and blocks tracked environment files and obsolete hosted-service application dependencies.
 
 ## Operations
 
@@ -60,4 +64,4 @@ CI also scans full Git history for secrets and blocks tracked environment files 
 - Platform administrators must enroll TOTP and use recovery codes; sensitive platform actions require a fresh MFA-authenticated session.
 - R2 cleanup is private-prefix-only, paginated, grace-period protected and lease guarded. Never run destructive cleanup against Production as a test.
 
-See `docs/remediation/AUDIT_BASELINE_2026-12-03.md` for the current PR #11 audit baseline, then `docs/remediation/FINAL_RELEASE_READINESS_REPORT_2026-12-02.md` for the coordinated historical evidence, owner-only actions and release decision. The current classification is **NOT READY**.
+See `docs/remediation/AUDIT_BASELINE_2026-12-03.md` for the current post-PR #13 baseline, `docs/remediation/USER_APPLICATION_ACCEPTANCE_CHECKLIST_POST_PR13.md` for the user-run application cases, and `docs/remediation/OWNER_EVIDENCE_TEMPLATE_POST_PR13.md` for governance/provider evidence. Historical evidence and the release decision remain coordinated in `docs/remediation/FINAL_RELEASE_READINESS_REPORT_2026-12-02.md`. The current classification is **NOT READY FOR PRODUCTION**.

@@ -39,30 +39,34 @@ export async function saveMarksAction(_p: ActionState, fd: FormData): Promise<Ac
     const examId = String(fd.get("exam_id") ?? "");
     const subjectId = String(fd.get("subject_id") ?? "");
     if (!uuid.safeParse(examId).success || !uuid.safeParse(subjectId).success) return failed("err.invalid");
-    let saved = 0;
-    const errs: string[] = [];
+    const marksToSave: { studentId: string; marks: string }[] = [];
     for (const [k, v] of fd.entries()) {
       if (!k.startsWith("marks_") || typeof v !== "string" || v.trim() === "") continue;
       const studentId = k.slice(6);
-      if (!uuid.safeParse(studentId).success) continue;
       const marks = v.trim();
-      if (!/^\d{1,3}(\.\d{1,2})?$/.test(marks)) {
-        errs.push(studentId);
-        continue;
+      if (!uuid.safeParse(studentId).success || !/^\d{1,3}(\.\d{1,2})?$/.test(marks)) {
+        return { ok: false, messageKey: "exam.marksRejected", ts: Date.now() };
       }
-      try {
-        await withUser(ctx.userId, (db) =>
-          db.query("select public.enter_exam_marks($1,$2,$3,$4,$5)", [ctx.schoolId, examId, studentId, subjectId, marks]));
-        saved += 1;
-      } catch (e) {
-        // Row-level failures (closed exam, wrong subject) roll back only that mark.
-        if ((e as { code?: string }).code === "22023" || (e as { code?: string }).code === "55006") errs.push(studentId);
-        else throw e;
+      marksToSave.push({ studentId, marks });
+    }
+    if (marksToSave.length === 0) return failed("exam.noMarks");
+    try {
+      // The register is one logical submission: one invalid/unauthorized mark must
+      // roll back every mark rather than leave a partially saved class register.
+      await withUser(ctx.userId, async (db) => {
+        for (const mark of marksToSave) {
+          await db.query("select public.enter_exam_marks($1,$2,$3,$4,$5)",
+            [ctx.schoolId, examId, mark.studentId, subjectId, mark.marks]);
+        }
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === "22023" || (e as { code?: string }).code === "55006") {
+        return { ok: false, messageKey: "exam.marksRejected", ts: Date.now() };
       }
+      throw e;
     }
     revalidatePath("/exams");
-    if (errs.length > 0) return { ok: false, messageKey: "exam.marksRejected", ts: Date.now() };
-    return saved > 0 ? done("exam.marksSaved") : failed("exam.noMarks");
+    return done("exam.marksSaved");
   });
 }
 

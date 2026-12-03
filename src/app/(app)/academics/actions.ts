@@ -22,7 +22,10 @@ export async function createYearAction(_p: ActionState, fd: FormData): Promise<A
     if (!p.ok) return p.state;
     const d = p.data;
     await mutate(ctx, "academics.manage", async (db) => {
-      if (d.is_current) await db.query("update public.academic_years set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
+      if (d.is_current) {
+        await db.query("update public.terms set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
+        await db.query("update public.academic_years set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
+      }
       await db.query("insert into public.academic_years (school_id, name, starts_on, ends_on, is_current) values ($1,$2,$3,$4,$5)", [ctx.schoolId, d.name, d.starts_on, d.ends_on, d.is_current]);
     });
     return ok();
@@ -35,9 +38,11 @@ export async function setCurrentYearAction(_p: ActionState, fd: FormData): Promi
     const p = parseForm(z.object({ id: uuid }), fd);
     if (!p.ok) return p.state;
     await mutate(ctx, "academics.manage", async (db) => {
-      await db.query("update public.academic_years set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
+      const target = await one<{ id: string }>(db, "select id from public.academic_years where school_id = $1 and id = $2 for update", [ctx.schoolId, p.data.id]);
+      if (!target) throw Object.assign(new Error("Academic year not found."), { code: "22023" });
       await db.query("update public.terms set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
-      await db.query("update public.academic_years set is_current = true where school_id = $1 and id = $2", [ctx.schoolId, p.data.id]);
+      await db.query("update public.academic_years set is_current = false where school_id = $1 and is_current and id <> $2", [ctx.schoolId, target.id]);
+      await db.query("update public.academic_years set is_current = true where school_id = $1 and id = $2", [ctx.schoolId, target.id]);
     });
     return ok();
   });
@@ -51,9 +56,32 @@ export async function createTermAction(_p: ActionState, fd: FormData): Promise<A
     if (!p.ok) return p.state;
     const d = p.data;
     await mutate(ctx, "academics.manage", async (db) => {
+      const year = await one<{ starts_on: string; ends_on: string; is_current: boolean }>(db,
+        "select starts_on::text, ends_on::text, is_current from public.academic_years where school_id = $1 and id = $2 for update", [ctx.schoolId, d.academic_year_id]);
+      if (!year || d.starts_on < year.starts_on || d.ends_on > year.ends_on || (d.is_current && !year.is_current)) {
+        throw Object.assign(new Error("Term must be within its academic year; only a term in the current year can be current."), { code: "22023" });
+      }
       if (d.is_current) await db.query("update public.terms set is_current = false where school_id = $1 and is_current", [ctx.schoolId]);
       await db.query("insert into public.terms (school_id, academic_year_id, name, term_number, starts_on, ends_on, is_current) values ($1,$2,$3,$4,$5,$6,$7)",
         [ctx.schoolId, d.academic_year_id, d.name, d.term_number, d.starts_on, d.ends_on, d.is_current]);
+    });
+    return ok();
+  });
+}
+
+export async function setCurrentTermAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool("academics.manage");
+    const p = parseForm(z.object({ id: uuid }), fd);
+    if (!p.ok) return p.state;
+    await mutate(ctx, "academics.manage", async (db) => {
+      const target = await one<{ id: string }>(db,
+        `select t.id from public.terms t join public.academic_years y
+           on y.school_id = t.school_id and y.id = t.academic_year_id and y.is_current
+         where t.school_id = $1 and t.id = $2 for update of t`, [ctx.schoolId, p.data.id]);
+      if (!target) throw Object.assign(new Error("Term is not in the current academic year."), { code: "22023" });
+      await db.query("update public.terms set is_current = false where school_id = $1 and is_current and id <> $2", [ctx.schoolId, target.id]);
+      await db.query("update public.terms set is_current = true where school_id = $1 and id = $2", [ctx.schoolId, target.id]);
     });
     return ok();
   });

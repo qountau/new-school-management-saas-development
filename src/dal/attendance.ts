@@ -72,7 +72,7 @@ export async function roster(ctx: SchoolCtx, classId: string, streamId: string |
   });
 }
 
-export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: string | null, date: string, entries: Record<string, AttStatus>): Promise<number> {
+export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: string | null, date: string, entries: Record<string, AttStatus>, notes: Record<string, string> = {}): Promise<number> {
   need(ctx, "attendance.record");
   return withUser(ctx.userId, async (db) => {
     const s = ctx.schoolId;
@@ -87,7 +87,8 @@ export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: 
     const sess = await one<{ id: string }>(db,
       "insert into public.attendance_sessions (school_id, class_id, stream_id, attendance_date) values ($1,$2,$3,$4) returning id", [s, classId, streamId, date]);
     for (const id of ids) {
-      await db.query("insert into public.attendance_records (school_id, session_id, student_id, status) values ($1,$2,$3,$4)", [s, sess!.id, id, entries[id]]);
+      const note = notes[id]?.trim() || null;
+      await db.query("insert into public.attendance_records (school_id, session_id, student_id, status, note) values ($1,$2,$3,$4,$5)", [s, sess!.id, id, entries[id], note]);
     }
     return ids.length;
   });

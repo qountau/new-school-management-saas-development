@@ -1,5 +1,5 @@
 {
-  "name": "nextjs-postgresql-template",
+  "name": "shuledesk",
   "private": true,
   "engines": {
     "node": "22.x"
@@ -25,7 +25,8 @@
     "test:storage": "tsx --import ./tests/storage/register.mjs --test tests/storage/*.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:dev": "PLAYWRIGHT_SERVER_MODE=development playwright test",
-    "r2:selftest": "tsx scripts/r2-selftest.mts"
+    "r2:selftest": "tsx scripts/r2-selftest.mts",
+    "ci:with-e2e": "npm run ci && npm run test:e2e"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",

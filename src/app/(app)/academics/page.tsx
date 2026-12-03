@@ -6,7 +6,7 @@ import { EmptyState, PageHeader, Section, Tabs } from "@/components/ui/Blocks";
 import { academicOverview } from "@/dal/academics";
 import { can, getT, requireSchool } from "@/lib/context";
 import { formatDate } from "@/lib/format";
-import { assignTeacherAction, attachSubjectAction, createClassAction, createStreamAction, createSubjectAction, createTermAction, createYearAction, setCurrentYearAction } from "./actions";
+import { assignTeacherAction, attachSubjectAction, createClassAction, createStreamAction, createSubjectAction, createTermAction, createYearAction, setCurrentTermAction, setCurrentYearAction } from "./actions";
 
 const TABS = ["years", "classes", "subjects", "teachers"] as const;
 
@@ -53,7 +53,9 @@ export default async function AcademicsPage({ searchParams }: { searchParams: Pr
                 <div className="overflow-x-auto"><table className="data-table stack"><thead><tr><th>{t("acad.term")}</th><th>{t("common.from")}</th><th>{t("common.to")}</th><th>{t("common.status")}</th></tr></thead>
                   <tbody>{d.terms.filter((x) => x.academic_year_id === y.id).map((x) => (
                     <tr key={x.id}><td data-label={t("acad.term")} className="font-medium">{x.name}</td><td data-label={t("common.from")} className="num text-[13px]">{formatDate(x.starts_on, df, ctx.lang)}</td><td data-label={t("common.to")} className="num text-[13px]">{formatDate(x.ends_on, df, ctx.lang)}</td>
-                      <td data-label={t("common.status")}>{x.is_current ? <StatusBadge status="active" t={t} /> : <span className="text-muted">—</span>}</td></tr>))}
+                      <td data-label={t("common.status")}>{x.is_current ? <StatusBadge status="active" t={t} /> : manage && y.is_current ? (
+                        <ActionForm action={setCurrentTermAction}><input type="hidden" name="id" value={x.id} /><SubmitButton variant="secondary">{t("acad.makeCurrent")}</SubmitButton></ActionForm>
+                      ) : <span className="text-muted">—</span>}</td></tr>))}
                   </tbody></table></div>)}
             </Section>
           ))}

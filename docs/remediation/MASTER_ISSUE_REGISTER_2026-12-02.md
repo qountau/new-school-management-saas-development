@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. Remediation implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` adds deterministic action completion and a forward-only support-reply identity policy and passed every mandatory job in runs `47053198579` and `47053201389`. This documentation reconciliation follows without application/test/config changes. QA-002, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+> Current audited `master` is `36ec84275c562713d709c5767a5b66a639bf4913` (tree `3f9b581310b57f437327f9641425a48efdd0cc03`), the merge commit for PR #13. Candidate `d7d8c8683e200fda60d4413142dd6926d0c80302` passed exact-head runs `47053659647` and `47053663942`; post-merge master run `47054564734` passed all six mandatory jobs. PR #13 nevertheless merged without a recorded formal review and despite its NOT READY warning, extending the PR #11/#12 governance chronology. DOC-005 recurred when active reports and README continued to identify PR #11/#12 as current; post-PR13 reconciliation is in progress. QA-002, GOV-001/GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # ShuleDesk master issue register — 2026-12-02
 
@@ -50,7 +50,7 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 40 | E2E-FILE-001 | P2 | File upload browser locator ambiguously matched two controls | RESOLVED | Stable `#up-file` selector passed PR #12 exact-head runs; E2E-FILE-002 tracks the later action race |
 | 41 | E2E-FILE-002 | P1 | File deletion test reloaded before the server-action response completed | RESOLVED | Deterministic completion passed two exact-head hosted runs |
 | 42 | SUP-002 | P1 | Support-reply insert policy did not bind author identity or platform provenance | RESOLVED | Forward migration and restricted-role tests passed two exact-head hosted runs |
-| 43 | DOC-005 | P1 | Active reports and README described superseded PR #11/PR #12 state | RESOLVED | Current baseline, run evidence and permanent statuses reconciled |
+| 43 | DOC-005 | P1 | Active reports and README described superseded PR #11/PR #12 state; recurrence found after PR #13 merged | OPEN | Post-PR13 baseline/run chronology is being reconciled; historical evidence must remain intact |
 
 ## Current-prompt ID crosswalk
 
