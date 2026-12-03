@@ -4,8 +4,8 @@
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Current verified implementation revision:** `e3fec632a7feee9d28631748aedcd116f03083d3` (workflow `47105086207`)
 **Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
-**Current phase:** Phase 1 — Better Auth lifecycle
-**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
+**Current phase:** Phase 2 — database roles, worker permissions and connection security
+**Current issue:** DB-001 — database login and role contract
 **Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -61,9 +61,13 @@ Head `e3fec63` passed workflow `47105086207`, including fresh/upgrade migrations
 
 The same run re-executed OWNER-001/OWNER-002 new/legacy/existing identity, rollback, restricted-role, parallel convergence, activation claim/ambiguity and audited recovery coverage on the 61-migration baseline.
 
-## Current investigation — AUTH-004
+## AUTH-004 — VERIFIED COMPLETE
 
-Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, encrypted mail transport and controlled provider mocks. Real SMTP delivery remains owner-controlled and cannot be inferred from source checks.
+Workflow `47105785377` at head `e5163a6` passed all mandatory jobs. The HTTP lifecycle now proves mailed verification-token completion rather than directly mutating verification state, unverified sign-in denial, expired and single-use reset-token rejection, old-password invalidation, revocation of pre-reset sessions, MFA/TOTP/recovery-code regression, and protected MFA disable. Existing registration orchestration tests retain duplicate non-enumeration and explicit delivery/configuration failure states. Real SMTP acceptance remains an owner-controlled MAIL-001/MAIL-002 gate and is not inferred from the controlled test server.
+
+## Current investigation — DB-001
+
+Inventory every pool, direct transaction, role switch and SECURITY DEFINER call; map the effective login/role and reproduce runtime membership gaps with non-superuser PostgreSQL connections before changing grants.
 
 ## Files changed in this program
 

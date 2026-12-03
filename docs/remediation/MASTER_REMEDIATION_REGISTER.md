@@ -36,11 +36,11 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 4 | AUTH-002 | P0 | Better Auth 1.7.29 schema contract | VERIFIED COMPLETE | Migration 59 and adapter-derived schema contract preserved |
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
 | 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
-| 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | INVESTIGATING | Trace full lifecycle and controlled delivery/failure tests; real mailbox remains external |
-| 8 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
-| 9 | DB-001 | P0 | Database login and role contract | NOT STARTED | Inventory every connection and prove exact least privilege |
-| 10 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | NOT STARTED | Catalog and behavior verification |
-| 11 | DB-003 | P0 | Restricted worker database execution | NOT STARTED | Non-superuser worker contracts, recovery and tests |
+| 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
+| 8 | DB-001 | P0 | Database login and role contract | INVESTIGATING | Inventory every connection and prove exact least privilege |
+| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | NOT STARTED | Catalog and behavior verification |
+| 10 | DB-003 | P0 | Restricted worker database execution | NOT STARTED | Non-superuser worker contracts, recovery and tests |
+| 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
 | 12 | TENANT-001 | P0 | Trusted school context | NOT STARTED | Forged school/entity selector negatives |
 | 13 | TENANT-002 | P0 | RLS coverage and policy correctness | NOT STARTED | Catalog plus restricted-role behavior |
 | 14 | TENANT-003 | P0 | Adversarial cross-school operations | NOT STARTED | CRUD/API/export/file/finance and pooled concurrency |
