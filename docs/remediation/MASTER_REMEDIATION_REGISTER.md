@@ -2,7 +2,7 @@
 
 **Authoritative task register**
 **Established:** 2026-12-02
-**Verified baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (`origin/master`, PR #18 merge)
+**Verified baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (`origin/master`, post-PR #19 direct update)
 **Working branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
@@ -16,20 +16,20 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 ## Baseline facts
 
-- `origin/master` is `0d000ec125c097ae09a98ca414f443f57667a754`, the PR #18 merge commit supplied by the user.
-- The assigned working branch was fast-forwarded to that commit before new edits. No branch switch, master write, force push, deployment, Production operation, or provider setting change occurred.
+- `origin/master` is `60104d920af52a4359da9424c76d26e19ca6eaad`; the assigned branch was fast-forwarded to it before this cycle. No branch switch, master write, force push, deployment, Production operation, or provider setting change occurred.
+- PR #19 was externally merged as `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03` despite its incomplete/draft warning and failing exact-head checks. Commit `60104d9` was then pushed to master; workflow `47126931939` failed Quality and Database/identity. This chronology is release-control evidence, not acceptance.
 - Historical master `f8099de25f3453380251e6ecfd1b8df712521c02` (PR #16) contained 58 migrations. PR #17 merged migrations 59–60 as current master `43f50af5a8704c9d8730f86dcdf3180bb40b9f47`.
 - PR #17 was merged by another actor without a submitted GitHub review despite its `DO NOT MERGE` classification. Exact candidate run `47091584638` passed all six mandatory jobs.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
 - PR #18 merged migration 61 and OWNER-001/OWNER-002 as current master `0d000ec125c097ae09a98ca414f443f57667a754`; candidate runs `47098618985` and `47099105835` passed, but no formal review was submitted.
-- Current master contains 61 immutable migrations. Any new database change starts at migration 62; migrations 1–61 must not be edited.
+- Baseline `60104d9` contains 61 immutable migrations. This branch adds forward-only migration 62 for worker execution grants; migrations 1–61 remain unmodified.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
 
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
-| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | VERIFIED COMPLETE | Baseline `0d000ec`, 61 immutable migrations, PR #18 chronology and active traceability reconciled; run `47105086207` passed |
+| 0 | BASE-001 | P0 | Current master, architecture, migration inventory and active records | IMPLEMENTING | Reconcile baseline `60104d9`, failed run `47126931939`, externally merged PR #19, and migration 62 evidence |
 | 1 | OWNER-001 | P0 | Minimum-data owner identity boundary | VERIFIED COMPLETE | Preserve migration 61 and rerun restricted-login, rollback and identity-path evidence |
 | 2 | OWNER-002 | P0 | Atomic, idempotent and recoverable school provisioning | VERIFIED COMPLETE | Preserve migration 61; rerun parallel convergence and activation recovery evidence |
 | 3 | AUTH-001 | P0 | Authentication target/readiness contract (historical predecessor to AUTH-004A) | VERIFIED COMPLETE | Prior code evidence retained; Production state remains owner-controlled |
@@ -37,9 +37,9 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
 | 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
 | 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
-| 8 | DB-001 | P0 | Database login and role contract | INVESTIGATING | Inventory every connection and prove exact least privilege |
-| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | NOT STARTED | Catalog and behavior verification |
-| 10 | DB-003 | P0 | Restricted worker database execution | NOT STARTED | Non-superuser worker contracts, recovery and tests |
+| 8 | DB-001 | P0 | Database login and role contract | IMPLEMENTING | Exact NOINHERIT membership parsing fixed; migration 62 and non-superuser RPC invocation require full verification |
+| 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | IMPLEMENTING | Explicit maintenance/SMS/settlement allowlists added in migration 62; full catalog review pending |
+| 10 | DB-003 | P0 | Restricted worker database execution | IMPLEMENTING | Fake UUID removed, worker transactions isolated, cross-role denial and real RPC tests added; verification pending |
 | 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
 | 12 | TENANT-001 | P0 | Trusted school context | NOT STARTED | Forged school/entity selector negatives |
 | 13 | TENANT-002 | P0 | RLS coverage and policy correctness | NOT STARTED | Catalog plus restricted-role behavior |

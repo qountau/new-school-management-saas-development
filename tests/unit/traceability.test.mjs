@@ -27,9 +27,9 @@ test("historical evidence remains available after baseline advances",()=>{
  for(const path of ["docs/remediation/ENGINEERING_BASELINE_2026-12-02.md","docs/remediation/ARCHITECTURE_AND_DEPENDENCY_MAP.md"]){assert.equal(existsSync(path),true,path);const content=readFileSync(path,"utf8");assert.match(content,/a19b2b769dafcedbd873537b155366e372a0fef2/,`${path}: historical merged baseline`);assert.match(content,/58/,`${path}: historical migration count`);assert.match(content,/1691ebd494fe693115baa0613a2df9d2c4757861/,`${path}: historical master baseline`);assert.match(content,/d41fc96af20b3d06f19c601a6a567ca241b34052/,`${path}: historical master tree`);assert.match(content,/47065029004/,`${path}: post-merge historical evidence`);assert.doesNotMatch(content,/PR #7[^\n]*(?:unmerged|intentionally left)/i,`${path}: stale PR status`);}
 });
 
-test("all active remediation records identify PR18 baseline and 61 migrations",()=>{
+test("all active remediation records identify the post-PR19 baseline and migration 62",()=>{
  const active=["MASTER_REMEDIATION_REGISTER.md","REMEDIATION_PROGRESS.md","FEATURE_PRESERVATION_REGISTER.md","ENGINEERING_DECISIONS.md","ARCHITECTURE_AND_DEPENDENCY_MAP.md","FINAL_ENGINEERING_VERIFICATION_REPORT.md"];
- for(const name of active){const content=readFileSync(`docs/remediation/${name}`,"utf8");assert.match(content,/0d000ec125c097ae09a98ca414f443f57667a754/,`${name}: current baseline`);assert.match(content,/61 (?:immutable )?(?:master )?migrations|61 migrations|migrations 1[–-]61/i,`${name}: current migration inventory`);}
+ for(const name of active){const content=readFileSync(`docs/remediation/${name}`,"utf8");assert.match(content,/60104d920af52a4359da9424c76d26e19ca6eaad/,`${name}: current baseline`);assert.match(content,/migration 62|62 migrations/i,`${name}: forward migration inventory`);assert.match(content,/migrations 1[–-]61|61 immutable/i,`${name}: immutable baseline`);}
 });
 
 test("current master register has unique sequence numbers, IDs and allowed statuses",()=>{

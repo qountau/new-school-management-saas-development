@@ -54,7 +54,7 @@ jobs:
           PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
           alter role better_auth_runtime login password 'ci-auth-only';
           create role shuledesk_app_test login password 'ci-app-only' noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
-          grant authenticated, maintenance_service, settlement_service to shuledesk_app_test;
+          grant authenticated, maintenance_service, settlement_service, sms_service to shuledesk_app_test;
           SQL
           echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
       - run: npm run auth:preflight
