@@ -724,6 +724,6 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** Documentation drift recurred after PR #13 merged: active reports and README still described PR #11/PR #12 as current and omitted the successful PR #13 candidate/master chronology.
 - **Implementation:** Reconcile active report banners, baseline, issue register, traceability matrix, QA-002 status and README pointer to post-PR13 truth while retaining the PR #11/#12 evidence as explicit history.
 - **Test files/cases:** `tests/unit/traceability.test.mjs` verifies register/matrix equality, permanent evidence fields, current master SHA, post-merge run and migration count; documentation review against PR #13 metadata.
-- **Actual result:** Top matter now identifies master `36ec84275c562713d709c5767a5b66a639bf4913`, candidate runs `47053659647`/`47053663942`, master run `47054564734`, absent formal review, and 56 baseline/57 branch migrations. Broader candidate evidence is not yet available.
+- **Actual result:** Top matter now identifies master `36ec84275c562713d709c5767a5b66a639bf4913`, candidate runs `47053659647`/`47053663942`, master run `47054564734`, absent formal review, and 56 baseline/57 branch migrations. Remediation candidate `0c386c2305a8a42452454df4a5f0be5a53ba86dc` passed all six hosted jobs in run `47058292311`.
 - **Security/independent review:** Documentation continues to separate repository doubles from owner-controlled provider/Production acceptance and does not expose secret values. Independent review remains absent.
-- **Status:** OPEN
+- **Status:** RESOLVED
