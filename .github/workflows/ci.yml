@@ -39,6 +39,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/shuledesk_test
       AUTH_DATABASE_URL: postgres://better_auth_runtime:ci-auth-only@localhost:5432/shuledesk_test
       DATABASE_URL_UNPOOLED: postgres://postgres:postgres@localhost:5432/shuledesk_test
+      RUNTIME_DATABASE_URL: postgres://shuledesk_app_test:ci-app-only@localhost:5432/shuledesk_test
       DB_APP_ROLE: authenticated
       BETTER_AUTH_SECRET: ci-only-better-auth-secret-ci-only-better-auth-secret
       APP_URL: https://example.invalid
@@ -59,8 +60,6 @@ jobs:
           echo "DATABASE_TARGET_FINGERPRINT=$(npm run --silent auth:target-fingerprint)" >> "$GITHUB_ENV"
       - run: npm run auth:preflight
       - name: Restricted runtime role contract
-        env:
-          RUNTIME_DATABASE_URL: postgres://shuledesk_app_test:ci-app-only@localhost:5432/shuledesk_test
         run: node --import tsx --test tests/db/runtime-role-contract.test.mjs
       - run: npm run test:migrations
       - name: Run database integration tests
