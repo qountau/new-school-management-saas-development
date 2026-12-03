@@ -176,6 +176,8 @@ Owner action required to close this row: run the command above against an empty 
 | `tests/db/section1-cycle-r6.test.mjs` | **9 / 9** (6 failed before migration 85) |
 | `npm run verify:neon-runtime` | fails closed on a non-Neon target (correct behaviour; **row 7 unmet**) |
 
+Cycle R6 (`S1-020`) ships in **PR #25** — 9/9 checks green, `MERGEABLE`/`CLEAN`, awaiting review. PR #24 was merged as `3cc35d8` before the R6 commit existed.
+
 ## 4. What this report does NOT prove
 
 - It does not prove the deployed (Neon/Vercel) database matches these definitions. Deployed-definition drift for migrations 68–84 is still unverified.

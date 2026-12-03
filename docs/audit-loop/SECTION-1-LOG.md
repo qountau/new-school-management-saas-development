@@ -277,6 +277,10 @@ Six new findings were reproduced across R2–R4 (S1-014 … S1-019 above) and mi
 
 Real non-production Neon role/ACL run (owner supplies `RUNTIME_DATABASE_URL` + `DATABASE_TARGET_FINGERPRINT` to `npm run verify:neon-runtime`), browser E2E (no Chromium in this sandbox and the download hosts are not allowlisted), complete object/route/DAL/action matrices, full SECURITY DEFINER sweep beyond the functions named in the catalog snapshot, deployed-definition drift for migrations 68–84, and two consecutive clean independent cycles. Section 1 remains **NOT CLOSED**.
 
+## PR #24 merged, R6 delivered as PR #25 — 2026-12-03
+
+PR #24 was merged to `master` (`3cc35d8`) while cycle R6 was being verified, so the R6 commit (`7d0b04a`) landed after that merge and carries its own review: **PR #25** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), 5 files, +702/−6, `MERGEABLE`/`CLEAN`, **9 of 9 checks green** (Quality, Database and identity, Production browser acceptance, Production build, Security and repository policy, Required checks, Vercel, Vercel Preview Comments, CodeRabbit). Migration numbering was re-listed against the new `master` first: it ends at `…040`, so `…041` does not collide. PR #25 is **not** merged by this session; it is left for review.
+
 ## PR #24 opened — 2026-12-03
 
 The user asked for the branch to be opened as a pull request. PR **#24** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), one commit, 33 files, +15 009/−35, is open at https://github.com/qountau/new-school-management-saas-development/pull/24. Section 1 remains **NOT CLOSED**; this is a review artefact, not a closure.
