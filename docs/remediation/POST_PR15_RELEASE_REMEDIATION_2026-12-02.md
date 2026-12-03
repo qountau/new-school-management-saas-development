@@ -2,7 +2,8 @@
 
 **Authoritative repository report for the remediation branch after master `1691ebd494fe693115baa0613a2df9d2c4757861` (PR #15).**
 
-**Implementation revision:** `156526b` plus this report's final candidate revision.  
+**Verified implementation revision:** `1bfe0c6` (PR #16 candidate).
+
 **Master tree:** `d41fc96af20b3d06f19c601a6a567ca241b34052`  
 **Migration inventory:** 58 immutable forward-only migrations. No migration was added or edited by this remediation.  
 **Decision:** **READY FOR INDEPENDENT REVIEW — NOT READY FOR PRODUCTION**.
@@ -52,7 +53,7 @@ The implementation revision passed on 2026-12-02:
 - `npm test`: 218 passed, 0 failed, 0 skipped; and
 - `git diff --check`.
 
-The multiple-invoice browser scenario and this report were added afterward and require exact-head hosted validation. The hosted quality workflow must provide the final disposable PostgreSQL and Chromium result before this candidate can be represented as automation-complete.
+Hosted workflow run `47071491552` passed all required jobs for implementation revision `1bfe0c6`, including Quality, Production build, Security and repository policy, Database and identity, and Production browser acceptance (24 Playwright cases). The database job exercised the existing academic concurrency suite against disposable PostgreSQL; the browser job exercised the expanded finance and guardian lifecycles against disposable PostgreSQL and Chromium. The report-only revision that records this result must also retain green required checks before review.
 
 ## Open gates
 
