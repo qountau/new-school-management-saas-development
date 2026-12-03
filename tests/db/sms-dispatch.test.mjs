@@ -118,7 +118,7 @@ describe("queued SMS dispatch contract", () => {
 
   test("usage_counts counts queued and sent SMS toward the plan quota", async () => {
     await as(U.owner, "select public.send_message($1,$2,'Reminder','Second message','sms')", [S, st]);
-    const json = (await root("select public.usage_counts($1) j", [S])).rows[0].j;
+    const json = (await as(U.owner,"select public.usage_counts($1) j", [S])).rows[0].j;
     assert.ok(json.sms >= 1, "queued second message counts");
   });
 });
