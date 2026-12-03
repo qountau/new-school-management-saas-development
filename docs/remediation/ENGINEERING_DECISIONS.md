@@ -1,6 +1,6 @@
 # ShuleDesk Engineering Decisions
 
-**Current baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migration 62
+**Current baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migrations 62–64
 
 ## ED-001 — Preserve the assigned Arena branch
 

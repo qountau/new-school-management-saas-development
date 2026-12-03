@@ -1,7 +1,7 @@
 # ShuleDesk Architecture and Dependency Map
 
 **Verified repository baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (`origin/master`)
-**Inventory:** 61 immutable baseline migrations plus branch migration 62; Better Auth `1.7.29`; Node `22.x`
+**Inventory:** 61 immutable baseline migrations plus branch migrations 62–64; Better Auth `1.7.29`; Node `22.x`
 **Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 This is the current Phase-0 map. Earlier dated reports remain historical evidence.

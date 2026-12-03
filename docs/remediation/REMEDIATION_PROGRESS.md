@@ -4,7 +4,7 @@
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Current verified implementation revision:** `fc1a82a6a277418e8c177731eeb128925c9afa44` (workflow `47134256727`)
 **Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed workflow `47126931939`)
-**Current branch inventory:** 62 migrations; migration 62 is forward-only worker-role remediation
+**Current branch inventory:** 64 migrations; migrations 62–64 are forward-only remediation
 **Current phase:** Phase 3 — SMS dispatcher reliability and truthful health
 **Current issue:** SMS-002 — bounded duplicate-safe SMS execution
 **Current status:** `INVESTIGATING`

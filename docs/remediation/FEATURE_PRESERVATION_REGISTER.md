@@ -1,6 +1,6 @@
 # ShuleDesk Feature Preservation Register
 
-**Baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migration 62
+**Baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migrations 62–64
 **Purpose:** prevent security and reliability remediation from removing or silently changing working product behavior.
 
 Every issue review must identify affected rows below, execute the listed protection where relevant, and record intentional behavior changes in `ENGINEERING_DECISIONS.md`.

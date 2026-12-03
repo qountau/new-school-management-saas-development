@@ -3,7 +3,7 @@
 **Status:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 **Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed run `47126931939`)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current branch inventory:** 62 migrations (new forward-only worker execution contract)
+**Current branch inventory:** 64 migrations (forward-only migrations 62–64)
 **Final remediation SHA:** pending
 **Pull request:** pending new unmerged PR after all code-level gates
 
@@ -16,7 +16,7 @@ The branch is reconciled to baseline `60104d9`. PR #19 was externally merged des
 ## B. Baseline
 
 - Remote master verified at `60104d920af52a4359da9424c76d26e19ca6eaad`; the assigned branch was fast-forwarded to it without writing master.
-- Baseline migrations 1–61 remain immutable; branch migration 62 is forward-only. Historical 58/60/61 inventories remain documented.
+- Baseline migrations 1–61 remain immutable; branch migrations 62–64 are forward-only. Historical 58/60/61 inventories remain documented.
 - PR #19 merged externally as `6e35e24` despite its incomplete warning and failed checks; baseline run `47126931939` also failed. Earlier green runs remain evidence only for their exact SHAs.
 
 ## C. Issue-by-issue resolution

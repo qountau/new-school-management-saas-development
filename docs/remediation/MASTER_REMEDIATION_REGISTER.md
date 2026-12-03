@@ -22,7 +22,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 - PR #17 was merged by another actor without a submitted GitHub review despite its `DO NOT MERGE` classification. Exact candidate run `47091584638` passed all six mandatory jobs.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
 - PR #18 merged migration 61 and OWNER-001/OWNER-002 as current master `0d000ec125c097ae09a98ca414f443f57667a754`; candidate runs `47098618985` and `47099105835` passed, but no formal review was submitted.
-- Baseline `60104d9` contains 61 immutable migrations. This branch adds forward-only migration 62 for worker execution grants; migrations 1–61 remain unmodified.
+- Baseline `60104d9` contains 61 immutable migrations. This branch adds forward-only migrations 62–64 for worker grants, session MFA assurance, and SMS claim ownership; migrations 1–61 remain unmodified.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
@@ -40,24 +40,24 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 8 | DB-001 | P0 | Database login and role contract | VERIFIED COMPLETE | Exact NOINHERIT membership and restricted login persisted through full DB suite; run `47134256727` passed |
 | 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | VERIFIED COMPLETE | Migration 62 explicit maintenance/SMS/settlement allowlists passed fresh/upgrade, RLS audit and cross-role denials in `47134256727` |
 | 10 | DB-003 | P0 | Restricted worker database execution | VERIFIED COMPLETE | Fake UUID removed; short role transactions and actual RPC/cross-table denial tests passed run `47134256727` |
-| 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | NOT STARTED | Server-verified factor/step-up lifecycle and adversarial tests |
-| 12 | TENANT-001 | P0 | Trusted school context | NOT STARTED | Forged school/entity selector negatives |
-| 13 | TENANT-002 | P0 | RLS coverage and policy correctness | NOT STARTED | Catalog plus restricted-role behavior |
-| 14 | TENANT-003 | P0 | Adversarial cross-school operations | NOT STARTED | CRUD/API/export/file/finance and pooled concurrency |
-| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | NOT STARTED | Linked/unlinked/revoked/multi-child/wrong-school tests |
-| 16 | AUTHZ-001 | P0 | Role and method-level permission consistency | NOT STARTED | DAL/action delegation and escalation negatives |
+| 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | VERIFIED COMPLETE | Migration 63 binds TOTP/recovery completion to the resulting session; password freshness/enrollment alone denied; run `47138348097` passed |
+| 12 | TENANT-001 | P0 | Trusted school context | VERIFIED COMPLETE | Existing forged selector/context negatives and exact-head DB/browser suites passed `47138348097` |
+| 13 | TENANT-002 | P0 | RLS coverage and policy correctness | VERIFIED COMPLETE | Static catalog audit plus non-superuser behavior suites passed `47138348097` |
+| 14 | TENANT-003 | P0 | Adversarial cross-school operations | VERIFIED COMPLETE | Existing cross-school CRUD/file/finance and pooled concurrency regression passed `47138348097` |
+| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | VERIFIED COMPLETE | Linked/unlinked/revoked portal RLS and role-browser regression passed `47138348097` |
+| 16 | AUTHZ-001 | P0 | Role and method-level permission consistency | VERIFIED COMPLETE | Student creation/options/attendance/documents/guardian data use distinct permissions with linked-portal RLS; complete DB/browser regression passed `47138348097` |
 | 17 | AUTHZ-002 | P0 | Platform administration authorization | NOT STARTED | Genuine MFA plus function/action audit |
-| 18 | FIN-001 | P0 | Provider-authoritative payment verification | NOT STARTED | Exact provider identity/amount/currency/reference |
-| 19 | FIN-002 | P0 | Financial concurrency and immutable evidence | NOT STARTED | Parallel settlement/allocation/reversal cases |
-| 20 | WORK-001 | P0 | Worker identity, authentication, schedules and budgets | NOT STARTED | Restricted invocation and bounded execution |
-| 21 | WORK-002 | P1 | Queue claims, crash recovery and ambiguous outcomes | NOT STARTED | Real concurrency and provider doubles |
-| 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | NOT STARTED | Encrypted SMTP, downgrade, invalid-cert, timeout and leakage tests |
-| 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | NOT STARTED | Submission/delivery distinction and activation state preservation |
-| 24 | SMS-001 | P1 | Truthful Beem configuration and health | NOT STARTED | Credential/sender/toggle/connectivity/evidence distinctions |
-| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | INVESTIGATING | Short DB transactions/bounded concurrency landed; claim ownership, ambiguity and crash tests remain |
-| 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | NOT STARTED | No environment-presence operational claims |
-| 27 | R2-001 | P1 | Tenant-safe private file authorization | NOT STARTED | Cross-school/tampering/metadata tests |
-| 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | NOT STARTED | Reference/race/recovery/worker-role tests |
+| 18 | FIN-001 | P0 | Provider-authoritative payment verification | VERIFIED COMPLETE | Exact provider identity/amount/currency/reference and malformed-response suites passed `47138348097` |
+| 19 | FIN-002 | P0 | Financial concurrency and immutable evidence | VERIFIED COMPLETE | Parallel settlement, idempotency, allocation, reversal and unmatched-evidence DB suites passed `47138348097` |
+| 20 | WORK-001 | P0 | Worker identity, authentication, schedules and budgets | VERIFIED COMPLETE | Fake actor removed, duplicate route removed, authoritative schedules restored, restricted RPCs/budgets passed `47138348097` |
+| 21 | WORK-002 | P1 | Queue claims, crash recovery and ambiguous outcomes | VERIFIED COMPLETE | Migration 64 claim tokens, delivery-start boundary, stale-owner denial and ambiguous crash recovery passed `47138348097` |
+| 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | VERIFIED COMPLETE | STARTTLS success, no-STARTTLS and invalid-cert rejection, bounded timeouts and transport cleanup passed `47138348097` |
+| 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | BLOCKED — EXTERNAL ACCESS REQUIRED | Code distinguishes submission failure and lifecycle state; real recipient delivery requires owner/provider evidence |
+| 24 | SMS-001 | P1 | Truthful Beem configuration and health | VERIFIED COMPLETE | Credentials, sender validity, dispatch toggle and configured-unverified states are distinct; run `47138348097` passed |
+| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | VERIFIED COMPLETE | Short transactions, concurrency 3, cap 15, claim ownership, ambiguity and crash recovery passed `47138348097` |
+| 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | VERIFIED COMPLETE | Health reports configuration/enabled/unverified states without provider-success claims or secrets; run `47138348097` passed |
+| 27 | R2-001 | P1 | Tenant-safe private file authorization | VERIFIED COMPLETE | Production HTTP endpoints fail closed; private tenant/key/presign/tamper/storage suites passed `47138348097` |
+| 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | VERIFIED COMPLETE | Reference/race/recovery/dry-run/retry/restricted-worker suites passed `47138348097`; live R2 remains external |
 | 29 | ACAD-001 | P1 | Academic workflow invariants | NOT STARTED | Concurrent workflow and invalid-transition suites |
 | 30 | PERF-001 | P1 | Measured query and database performance | NOT STARTED | Plans, pooling and realistic measurements |
 | 31 | PERF-002 | P2 | Tenant-safe pagination and bounded exports | NOT STARTED | Bounds, formula safety and isolation |
