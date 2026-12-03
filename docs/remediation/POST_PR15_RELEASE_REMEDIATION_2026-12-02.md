@@ -36,7 +36,7 @@ Token, checkout, and transaction-status responses are parsed as untrusted runtim
 The finance and authorization Playwright suites now exercise:
 
 - a partial payment and balance reduction;
-- authorized reversal and balance/allocation restoration;
+- authorized reversal, balance restoration, and retained allocation audit history;
 - one browser-recorded payment allocated across multiple invoices;
 - rejection of visible fee-item mutation after issuance, with database history unchanged; and
 - guardian child visibility immediately revoked and restored through the application flow.
