@@ -1,5 +1,9 @@
 # QA-002 production-browser workflow coverage plan
 
+> **Current audit status — 3 December 2026**
+>
+> This remains a plan, not a pass report. Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`. PR #11 and post-merge runs `47040334009` and `47040708580` failed required production-browser acceptance. The 20 discovered tests reached 17/20 on merged master; remediation runs are historical evidence only until an unchanged exact-final head passes twice. The existing tests do not yet close all operation/negative rows below, especially academic entity relationships, attendance correction/audit, exam approval/publication/role visibility, complete fee/invoice/installment/reversal flows, controlled provider/unmatched-payment states, communications retry/deduplication, recovery-code/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY**.
+
 Baseline inspected: merged `master` `3cc2b603f563c08860da488737433cd6e3dcae48` (3 December 2026 audit baseline). Migration inventory: 55 immutable files; aggregate content SHA-256 `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`. Inventory at baseline: 79 App Router pages/handlers, 26 server-action modules, 20 DAL files, two workflows.
 
 This is an execution plan and evidence matrix, not a claim that route loading equals workflow acceptance. Every mutation case below uses normal Better Auth browser login over the production-built HTTPS harness, operates through visible UI, checks PostgreSQL persistence, reloads, and checks visible state. Direct database fixture insertion is limited to deterministic prerequisites and never establishes a browser session or bypasses an application mutation under test.

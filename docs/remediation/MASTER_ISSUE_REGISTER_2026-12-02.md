@@ -1,3 +1,7 @@
+> **Current audit status — 3 December 2026**
+>
+> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+
 # ShuleDesk master issue register — 2026-12-02
 
 Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `OPEN`. The table keeps repository and external evidence separate: repository work may be RESOLVED while the overall release issue remains blocked on an owner-controlled environment.
@@ -40,6 +44,10 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 34 | STAFF-E2E-001 | P0 | Pre-hydration Approve click could be lost before the client `onClick` listener attached | RESOLVED | RESOLVED in production-built hosted browser evidence pending exact final run |
 | 35 | DOC-004 | P1 | Reports predated the PR #8/#9 merge failures and current remediation | RESOLVED | RESOLVED at remediation snapshot; final run links must be appended after execution |
 | 36 | GOV-001 | P1 | PR #8 and PR #9 merged without the required successful exact-head/review evidence | OPEN | BLOCKED — OWNER ACTION REQUIRED: branch protection and independent-review evidence |
+| 37 | GOV-002 | P0 | PR #11 merged after failed Required checks and without recorded independent review | OPEN | BLOCKED — OWNER ACTION REQUIRED: verified enforced ruleset/protection, bypass inventory and merge-negative evidence |
+| 38 | SUP-001 | P1 | Support reply INSERT supplied fewer values than target columns | OPEN | Repository fix and focused DB evidence implemented; exact-final hosted support workflow pending |
+| 39 | E2E-PAY-001 | P1 | Stale-payment browser assertion queried `payments.gateway_reference` instead of canonical gateway state | OPEN | Corrected assertion passed once at `0260d9a`; exact-final hosted evidence pending |
+| 40 | E2E-FILE-001 | P2 | File upload browser locator ambiguously matched two controls | OPEN | Stable `#up-file` fix implemented; full lifecycle exact-final hosted evidence pending |
 
 ## Current-prompt ID crosswalk
 
