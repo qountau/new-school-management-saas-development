@@ -722,11 +722,11 @@ Each issue section contains every mandatory field. `External verification` is in
 ## DOC-005
 - **Priority:** P1
 - **Finding:** Documentation drift recurred after PR #15 merged: active reports and README still identified PR #14 master and its 57/58 migration state as current.
-- **Implementation:** Reconcile active banners, baseline, issue register, traceability matrix, QA-002 plan, owner/user templates and README to PR #15 master while retaining PR #11–#14 evidence as history.
+- **Implementation:** Reconcile active banners, baseline, issue register, traceability matrix, QA-002 plan, owner/user templates and README to PR #15 master; add `POST_PR15_RELEASE_REMEDIATION_2026-12-02.md` as the new authoritative candidate report while retaining PR #11–#15 evidence as history.
 - **Test files/cases:** `tests/unit/traceability.test.mjs` verifies register/matrix equality, current master SHA/tree, post-merge run and 58-migration inventory.
-- **Actual result:** Top matter now identifies master `1691ebd494fe693115baa0613a2df9d2c4757861`, tree `d41fc96af20b3d06f19c601a6a567ca241b34052`, candidate runs `47063561435`/`47064001648`, master run `47065029004`, absent formal review and 58 immutable migrations. Exact remediation evidence is pending.
+- **Actual result:** Active material identifies master `1691ebd494fe693115baa0613a2df9d2c4757861`, tree `d41fc96af20b3d06f19c601a6a567ca241b34052`, candidate runs `47063561435`/`47064001648`, master run `47065029004`, absent formal review and 58 immutable migrations. The new report separates final-candidate hosted validation from completed documentation reconciliation.
 - **Security/independent review:** Documentation separates repository doubles from owner-controlled provider/Production acceptance and retains the unreviewed NOT READY merge chronology. Independent review remains absent.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## TT-001
 - **Priority:** P1
