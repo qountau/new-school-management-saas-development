@@ -2,7 +2,7 @@
 
 > **Current audit status — 3 December 2026**
 >
-> This remains a plan, not a pass report. Live audited `master` is `36ec84275c562713d709c5767a5b66a639bf4913` (tree `3f9b581310b57f437327f9641425a48efdd0cc03`). PR #13 candidate `d7d8c8683e200fda60d4413142dd6926d0c80302` passed all mandatory jobs in exact-head runs `47053659647` and `47053663942`; post-merge master run `47054564734` also passed all six jobs. PR #13 had no recorded formal review. Those runs resolve the historical file-delete race but do not close all operation/negative rows below, especially academic entity relationships, attendance correction/audit, exam approval/publication/role visibility, complete fee/invoice/installment/reversal flows, controlled provider/unmatched-payment states, communications retry/deduplication, recovery-code/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY FOR PRODUCTION**.
+> This remains a plan, not a pass report. Live audited `master` is PR #14 merge `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`) with 57 migrations. Candidate run `47058650864` and post-merge run `47059681104` passed all six mandatory jobs, but PR #14 merged without a formal review despite its NOT READY warning. This remediation branch adds migration 58 and PostgreSQL behavior/concurrency coverage for TT-001, TERM-001 and DB-TEST-001. The wider operation/negative rows below remain incomplete, including attendance correction/audit, exam approval/publication/role visibility, complete finance/provider states, communications retry/deduplication, recovery/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY FOR PRODUCTION**.
 
 Baseline inspected: merged `master` `3cc2b603f563c08860da488737433cd6e3dcae48` (3 December 2026 audit baseline). Migration inventory: 55 immutable files; aggregate content SHA-256 `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`. Inventory at baseline: 79 App Router pages/handlers, 26 server-action modules, 20 DAL files, two workflows.
 
@@ -10,7 +10,7 @@ This is an execution plan and evidence matrix, not a claim that route loading eq
 
 ## Fixture and isolation strategy
 
-- One disposable PostgreSQL service per hosted browser job, freshly migrated with all 56 migrations on this remediation branch (55 at the audited master baseline plus the forward-only SUP-002 policy migration).
+- One disposable PostgreSQL service per hosted browser job, freshly migrated with all 58 migrations on this remediation branch (57 at the audited PR #14 master baseline plus forward-only migration 58).
 - Deterministic identities: owner, school administrator, headmaster, academic officer, teacher, accountant, receptionist, guardian, linked student, platform administrator, staff joiner and rejected applicant.
 - Two schools provide tenant-tampering targets. Canonical roles and permissions come from `register_school`; fixture code does not grant invented permissions.
 - Shared prerequisite records use stable `E2E-*` names: current year/term, class/stream/subject, teacher assignment, enrolled students, guardian relationship, invoice, expense category, provider-order evidence, and support baseline.
