@@ -49,8 +49,21 @@ export default async function setup(){
   await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[parentId,E2E_PARENT_EMAIL,{full_name:"Browser Parent"}]);
   const studentUser=(await db.query('select id from better_auth."user" where email=$1',[E2E_ROLE_USERS.student])).rows[0].id;
   const student=(await db.query("insert into public.students(school_id,user_id,first_name,last_name,gender,date_of_birth) values($1,$2,'Claim','Child','female','2018-01-01') returning id",[school,studentUser])).rows[0].id;
-  const guardian=(await db.query("insert into public.guardians(school_id,full_name,email) values($1,'Browser Parent',$2) returning id",[school,E2E_PARENT_EMAIL])).rows[0].id;
+  const guardian=(await db.query("insert into public.guardians(school_id,full_name,email,phone) values($1,'Browser Parent',$2,'+255700123456') returning id",[school,E2E_PARENT_EMAIL])).rows[0].id;
   await db.query("insert into public.student_guardians(school_id,student_id,guardian_id,relationship) values($1,$2,$3,'guardian')",[school,student,guardian]);
+  const year=(await db.query("insert into public.academic_years(school_id,name,starts_on,ends_on,is_current) values($1,'E2E 2026','2026-01-01','2026-12-31',true) returning id",[school])).rows[0].id;
+  const term=(await db.query("insert into public.terms(school_id,academic_year_id,name,term_number,starts_on,ends_on,is_current) values($1,$2,'E2E Term 1',1,'2026-01-01','2026-06-30',true) returning id",[school,year])).rows[0].id;
+  const klass=(await db.query("insert into public.classes(school_id,name,level_group,level_order) values($1,'E2E Standard 1','primary',1) returning id",[school])).rows[0].id;
+  const stream=(await db.query("insert into public.streams(school_id,class_id,name,capacity) values($1,$2,'A',40) returning id",[school,klass])).rows[0].id;
+  const subject=(await db.query("insert into public.subjects(school_id,name,code) values($1,'E2E Mathematics','E2EM') returning id",[school])).rows[0].id;
+  await db.query("insert into public.class_subjects(school_id,class_id,subject_id) values($1,$2,$3)",[school,klass,subject]);
+  await db.query("insert into public.student_enrollments(school_id,student_id,academic_year_id,class_id,stream_id) values($1,$2,$3,$4,$5)",[school,student,year,klass,stream]);
+  const feeCategory=(await db.query("insert into public.fee_categories(school_id,name,code) values($1,'E2E Tuition','E2ET') returning id",[school])).rows[0].id;
+  const feeStructure=(await db.query("insert into public.fee_structures(school_id,academic_year_id,class_id,name,currency) values($1,$2,$3,'E2E Standard Fees','TZS') returning id",[school,year,klass])).rows[0].id;
+  await db.query("insert into public.fee_items(school_id,fee_structure_id,fee_category_id,term_id,amount) values($1,$2,$3,$4,100000.00)",[school,feeStructure,feeCategory,term]);
+  await db.query("select public.generate_invoices_core($1,$2,$3,$4,current_date+14)",[school,feeStructure,term,student]);
+  const teacherMembership=(await db.query("select m.id from public.school_memberships m join auth.users u on u.id=m.user_id where m.school_id=$1 and u.email=$2",[school,E2E_ROLE_USERS.teacher])).rows[0].id;
+  await db.query("insert into public.teacher_assignments(school_id,academic_year_id,membership_id,class_id,stream_id,subject_id,is_class_teacher) values($1,$2,$3,$4,$5,$6,true)",[school,year,teacherMembership,klass,stream,subject]);
   await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);await db.query("select public.create_guardian_invitation($1,$2,$3,14)",[guardian,student,createHash("sha256").update(E2E_GUARDIAN_TOKEN).digest("hex")]);await db.query("commit");
  }finally{await db.end();}
 }

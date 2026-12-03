@@ -22,8 +22,8 @@ export async function createAnnouncementAction(_p: ActionState, fd: FormData): P
     if (!p.ok) return p.state;
     const row = await withUser(ctx.userId, (db) => one<{ id: string }>(db,
       `insert into public.announcements (school_id, title, body, audience, status, publish_on, created_by)
-       values ($1,$2,$3,$4,$5,coalesce($6, current_date)) returning id`,
-      [ctx.schoolId, p.data.title, p.data.body, p.data.audience, p.data.draft === "on" ? "draft" : "published", p.data.publish_on ?? null]));
+       values ($1,$2,$3,$4,$5,coalesce($6, current_date),$7) returning id`,
+      [ctx.schoolId, p.data.title, p.data.body, p.data.audience, p.data.draft === "on" ? "draft" : "published", p.data.publish_on ?? null, ctx.userId]));
     if (!row) return failed("err.generic");
     if (p.data.draft !== "on") {
       await withUser(ctx.userId, (db) => db.query("select public.notify_announcement($1,$2)", [ctx.schoolId, row.id]));

@@ -49,9 +49,9 @@ export async function marksSheet(ctx: SchoolCtx, examId: string, subjectId: stri
        from public.students st
        join public.student_enrollments e on e.school_id = st.school_id and e.student_id = st.id and e.status = 'enrolled'
        join public.academic_years y on y.school_id = e.school_id and y.id = e.academic_year_id and y.is_current
-       join public.class_subjects cs on cs.school_id = e.school_id and cs.class_id = e.class_id and cs.subject_id = $3
-       left join public.exam_results r on r.school_id = st.school_id and r.student_id = st.id and r.subject_id = $3
-            and r.exam_id = $4 and r.is_current
+       join public.class_subjects cs on cs.school_id = e.school_id and cs.class_id = e.class_id and cs.subject_id = $2
+       left join public.exam_results r on r.school_id = st.school_id and r.student_id = st.id and r.subject_id = $2
+            and r.exam_id = $3 and r.is_current
        where st.school_id = $1 and st.status = 'active'
        order by lower(st.last_name), lower(st.first_name)`,
       [s, subjectId, examId]);
