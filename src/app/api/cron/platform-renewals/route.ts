@@ -11,8 +11,11 @@ export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured" }, { status: 503 });
   if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  
   try {
-    const r = await asPlatformAdmin((c) => c.query<{ r: unknown }>("select public.run_subscription_renewals() as r"));
+    const r = await asPlatformAdmin((c) => 
+      c.query<{ r: unknown }>("select public.run_subscription_renewals() as r")
+    );
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
     console.error("[cron] renewals failed", (e as Error).message);

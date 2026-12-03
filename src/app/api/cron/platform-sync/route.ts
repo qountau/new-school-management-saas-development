@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { bearerMatches } from "@/lib/payments/bearer";
 import {
-  reconcilePlatformOrder, platformProviderConfig, withSettlementRole, type PlatformOrderRef,
+  reconcilePlatformOrder,
+  platformProviderConfig,
+  withSettlementRole,
+  type PlatformOrderRef,
 } from "@/lib/payments/platform-settlement";
-import { createRunLimiter, DEFAULT_RUN_BUDGET,reconciliationErrorCategory } from "@/lib/payments/platform-reconcile-core";
-import { pool } from "@/db";
+import {
+  createRunLimiter,
+  DEFAULT_RUN_BUDGET,
+  reconciliationErrorCategory,
+} from "@/lib/payments/platform-reconcile-core";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,7 +22,7 @@ const int = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
  * Platform payment RECONCILIATION WORKER.
  *
  * The provider's MNO checkout has no callback URL, so correctness must never
- * depend on the customer's browser staying open.  This worker runs every
+ * depend on the customer's browser staying open. This worker runs every
  * five minutes through GitHub Actions, with a daily Vercel fallback, and:
  *
  *  - CLAIMS due orders with FOR UPDATE SKIP LOCKED + a lease, so overlapping
@@ -40,7 +46,16 @@ export async function GET(req: NextRequest) {
   const perSchool = int(process.env.RECONCILE_PER_SCHOOL, 3);
   const limiter = createRunLimiter({ ...DEFAULT_RUN_BUDGET, maxCalls: maxOrders });
 
-  await pool.query("select public.cleanup_settlement_tokens()").catch(() => undefined);
+  try {
+    // 🟢 PERMANENT FIX: Using withSettlementRole instead of raw pool.query
+    // 🟢 PERMANENT FIX: Removed .catch(() => undefined) to prevent silent failures
+    await withSettlementRole((c) =>
+      c.query("select public.cleanup_settlement_tokens()")
+    );
+  } catch (cleanupError) {
+    console.error("[platform-sync] cleanup settlement tokens failed", (cleanupError as Error).message);
+    return NextResponse.json({ error: "Platform sync cleanup failed" }, { status: 500 });
+  }
 
   const claimed = await withSettlementRole((c) =>
     c.query<PlatformOrderRef & { status: string; check_attempts: number }>(
@@ -49,6 +64,7 @@ export async function GET(req: NextRequest) {
   ).then((r) => r.rows);
 
   const tally = { claimed: claimed.length, settled: 0, already_paid: 0, needs_review: 0, failed: 0, pending: 0, errors: 0, deferred: 0 };
+
   for (const order of claimed) {
     if (!(await limiter.acquire())) { tally.deferred++; continue; }   // lease expires; picked up next run
     try {
@@ -61,8 +77,9 @@ export async function GET(req: NextRequest) {
       else tally.errors++;
     } catch (e) {
       tally.errors++;
-      console.error("[platform-reconcile] order failed",{category:reconciliationErrorCategory(e)});
+      console.error("[platform-reconcile] order failed", { category: reconciliationErrorCategory(e) });
     }
   }
+
   return NextResponse.json(tally);
 }

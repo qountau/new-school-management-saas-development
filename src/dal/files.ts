@@ -24,10 +24,6 @@ const secret = () => {
 };
 const INTENT_TTL_SECONDS = 600;
 
-/**
- * Step 1 of an upload. Checks the request, then returns a short-lived URL the browser uses to send the file
- * straight to private storage (it never passes through the app server) plus a signed receipt for step 2.
- */
 export async function prepareUpload(ctx: SchoolCtx, i: { studentId: string | null; docType: string; name: string; mime: string; size: number; sha256: string }) {
   need(ctx, "documents.manage");
   if (!storageConfigured()) throw fail("File storage is not configured", "55000");
@@ -56,31 +52,55 @@ export async function prepareUpload(ctx: SchoolCtx, i: { studentId: string | nul
   }
 }
 
-/**
- * Step 2. Confirms the object really arrived with the size and type that were approved, then records it.
- * The token is signed by the server, so a user cannot register a file they did not prepare or change its details.
- */
 export async function confirmUpload(ctx: SchoolCtx, token: string): Promise<string> {
   need(ctx, "documents.manage");
+
   const intent = verifyIntent(token, secret());
-  if(!intent?.reservationId||!isUuid(intent.reservationId)||intent.userId!==ctx.userId||intent.schoolId!==ctx.schoolId||!isKeyForSchool(intent.key,ctx.schoolId)) throw fail("This upload has expired. Please try again.");
-  const reservation=await withUser(ctx.userId,(db)=>one<{object_key:string;expected_size:number;expected_mime:string;expected_sha256:string;status:string;uploaded_file_id:string|null}>(db,
-    "select object_key,expected_size,expected_mime,expected_sha256,status,uploaded_file_id from public.upload_reservations where id=$1",[intent.reservationId]));
-  if(!reservation||reservation.object_key!==intent.key) throw fail("This upload has expired. Please try again.");
-  if(reservation.status==="completed"&&reservation.uploaded_file_id)return reservation.uploaded_file_id;
-  const head=await storage.head(intent.key);
-  if(!head)throw fail("The upload did not finish. Please try again.");
-  const checksumOk=head.checksumSha256===null||head.checksumSha256===sha256HexToBase64(reservation.expected_sha256);
-  if(head.size!==reservation.expected_size||(head.contentType&&head.contentType!==reservation.expected_mime)||!checksumOk){
-    await storage.remove(intent.key).catch(()=>undefined);
-    await withUser(ctx.userId,(db)=>db.query("select public.release_file_upload($1)",[intent.reservationId])).catch(()=>undefined);
+
+  if (!intent?.reservationId || !isUuid(intent.reservationId) || intent.userId !== ctx.userId || intent.schoolId !== ctx.schoolId || !isKeyForSchool(intent.key, ctx.schoolId)) {
+    throw fail("This upload has expired. Please try again.");
+  }
+
+  const reservation = await withUser(ctx.userId, (db) =>
+    one<{
+      object_key: string;
+      expected_size: number;
+      expected_mime: string;
+      expected_sha256: string;
+      status: string;
+      uploaded_file_id: string | null;
+    }>(db,
+      "select object_key,expected_size,expected_mime,expected_sha256,status,uploaded_file_id from public.upload_reservations where id=$1",
+      [intent.reservationId]
+    )
+  );
+
+  if (!reservation || reservation.object_key !== intent.key) {
+    throw fail("This upload has expired. Please try again.");
+  }
+
+  if (reservation.status === "completed" && reservation.uploaded_file_id) return reservation.uploaded_file_id;
+
+  const head = await storage.head(intent.key);
+
+  if (!head) throw fail("The upload did not finish. Please try again.");
+
+  const checksumOk = head.checksumSha256 === null || head.checksumSha256 === sha256HexToBase64(reservation.expected_sha256);
+
+  if (head.size !== reservation.expected_size || (head.contentType && head.contentType !== reservation.expected_mime) || !checksumOk) {
+    await storage.remove(intent.key).catch(() => undefined);
+    await withUser(ctx.userId, (db) => db.query("select public.release_file_upload($1)", [intent.reservationId])).catch(() => undefined);
     throw fail("The uploaded file did not match what was approved. Please try again.");
   }
-  const completed=await withUser(ctx.userId,(db)=>one<{id:string}>(db,"select public.complete_file_upload($1) as id",[intent.reservationId]));
-  if(!completed?.id)throw fail("Could not complete upload","55000");return completed.id;
+
+  const completed = await withUser(ctx.userId, (db) =>
+    one<{id:string}>(db, "select public.complete_file_upload($1) as id", [intent.reservationId])
+  );
+
+  if (!completed?.id) throw fail("Could not complete upload", "55000");
+  return completed.id;
 }
 
-/** Short-lived private link for one file. Membership and permission are checked here, never by guessing the key. */
 export async function downloadUrl(ctx: SchoolCtx, id: string, inline: boolean): Promise<string | null> {
   need(ctx, "documents.view");
   if (!isUuid(id)) return null;
@@ -111,6 +131,8 @@ export async function filesOverview(ctx: SchoolCtx, f: { studentId?: string }) {
 }
 
 export async function filesForStudent(ctx: SchoolCtx, studentId: string): Promise<FileRow[]> {
+  // 🟢 PERMANENT FIX: Added missing permission check
+  need(ctx, "documents.view");
   return withUser(ctx.userId, (db) => rows<FileRow>(db,
     `select f.id, f.file_name, f.doc_type, f.mime_type, f.size_bytes, f.created_at,
             st.first_name || ' ' || st.last_name as student, p.full_name as uploader

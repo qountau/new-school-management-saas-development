@@ -23,6 +23,13 @@ function canSeeStudents(ctx: SchoolCtx): boolean {
   return can(ctx, "students.view") || ctx.roles.includes("parent") || ctx.roles.includes("student");
 }
 
+// 🟢 PERMANENT FIX: Centralized access guard for all student read methods
+function requireStudentAccess(ctx: SchoolCtx) {
+  if (!canSeeStudents(ctx)) {
+    throw Object.assign(new Error("Forbidden"), { code: "42501" });
+  }
+}
+
 const BASE_FROM = `
   from public.students s
   left join public.academic_years ay on ay.school_id = s.school_id and ay.is_current
@@ -31,7 +38,7 @@ const BASE_FROM = `
   left join public.streams st on st.school_id = e.school_id and st.id = e.stream_id`;
 
 export async function listStudents(ctx: SchoolCtx, f: { q?: string; status?: string; classId?: string; sort?: string; dir?: string; page: number }) {
-  if (!canSeeStudents(ctx)) redirect("/forbidden");
+  requireStudentAccess(ctx); // 🟢 Replaced manual redirect
   const where = ["s.school_id = $1"];
   const params: unknown[] = [ctx.schoolId];
   if (f.q) {
@@ -59,6 +66,7 @@ export async function listStudents(ctx: SchoolCtx, f: { q?: string; status?: str
 }
 
 export async function studentFormOptions(ctx: SchoolCtx) {
+  requireStudentAccess(ctx); // 🟢 Added check
   return withUser(ctx.userId, async (db) => {
     const classes = await rows<{ id: string; name: string }>(db, "select id, name from public.classes where school_id = $1 order by level_order, name", [ctx.schoolId]);
     const streams = await rows<{ id: string; class_id: string; name: string }>(db, "select id, class_id, name from public.streams where school_id = $1 order by name", [ctx.schoolId]);
@@ -74,7 +82,6 @@ export type NewStudent = {
   class_id?: string; stream_id?: string;
 };
 
-/** Student + guardian + link + enrolment in ONE transaction. Every insert is checked by RLS. */
 export async function createStudent(ctx: SchoolCtx, d: NewStudent): Promise<string> {
   return withUser(ctx.userId, async (db) => {
     const s = ctx.schoolId;
@@ -103,6 +110,7 @@ export async function createStudent(ctx: SchoolCtx, d: NewStudent): Promise<stri
 }
 
 export async function getStudent(ctx: SchoolCtx, id: string) {
+  requireStudentAccess(ctx); // 🟢 Added check
   if (!isUuid(id)) return null;
   return withUser(ctx.userId, async (db) => {
     const student = await one<{
@@ -118,6 +126,7 @@ export async function getStudent(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentGuardians(ctx: SchoolCtx, id: string) {
+  requireStudentAccess(ctx); // 🟢 Added check
   return withUser(ctx.userId, (db) => rows<{
     id: string; full_name: string; phone: string | null; email: string | null; relationship: string; is_primary: boolean; is_fee_payer: boolean; portal: boolean; active: boolean;
   }>(db,
@@ -127,6 +136,7 @@ export async function studentGuardians(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentAttendance(ctx: SchoolCtx, id: string) {
+  requireStudentAccess(ctx); // 🟢 Added check
   return withUser(ctx.userId, async (db) => {
     const summary = await rows<{ status: string; n: number }>(db,
       `select r.status, count(*)::int as n from public.attendance_records r
@@ -142,6 +152,7 @@ export async function studentAttendance(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentHistory(ctx: SchoolCtx, id: string) {
+  requireStudentAccess(ctx); // 🟢 Added check
   return withUser(ctx.userId, async (db) => {
     const enrollments = await rows<{ id: string; year_name: string; class_name: string; stream_name: string | null; status: string; enrolled_on: string; ended_on: string | null }>(db,
       `select e.id, y.name as year_name, c.name as class_name, st.name as stream_name, e.status, e.enrolled_on, e.ended_on
@@ -160,12 +171,11 @@ export async function studentHistory(ctx: SchoolCtx, id: string) {
 }
 
 export async function studentDocuments(ctx: SchoolCtx, id: string) {
+  requireStudentAccess(ctx); // 🟢 Added check
   return withUser(ctx.userId, (db) => rows<{ id: string; doc_type: string; file_name: string; mime_type: string; size_bytes: number; created_at: Date }>(db,
     "select id, doc_type, file_name, mime_type, size_bytes, created_at from public.student_documents where school_id = $1 and student_id = $2 order by created_at desc", [ctx.schoolId, id]));
 }
 
-/** Status changes go through the set_student_status() definer function (requires students.archive). */
 export async function updateStudentStatus(db: Db, _schoolId: string, id: string, status: string): Promise<void> {
   await db.query("select public.set_student_status($1,$2)", [id, status]);
 }
-
