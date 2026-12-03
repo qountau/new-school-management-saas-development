@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const privilegeDiagnostic=(category,value)=>{mkdirSync("test-results",{recursive:true});writeFileSync("test-results/auth-role-privileges.json",JSON.stringify({category,value},null,2));};
+const privilegeQuery=async(text)=>{try{return await c.query(text);}catch(error){privilegeDiagnostic("query_error",{message:error instanceof Error?error.message:"unknown query error"});throw error;}};
 before(() => c.connect());
 after(() => c.end());
 
@@ -20,18 +21,18 @@ test("every migrated Better Auth identity retains its business UUID", async () =
 test("Better Auth login is non-admin, non-inheriting and has no role memberships",async()=>{const role=(await c.query(`select rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolinherit,rolreplication,rolbypassrls from pg_roles where rolname='better_auth_runtime'`)).rows[0];assert.deepEqual(role,{rolcanlogin:true,rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolinherit:false,rolreplication:false,rolbypassrls:false});assert.equal((await c.query(`select count(*)::int n from pg_auth_members m join pg_roles r on r.oid=m.member where r.rolname='better_auth_runtime'`)).rows[0].n,0);});
 
 test("Better Auth role has only the catalog privileges required by its adapter and identity bridge",async()=>{
-  const relations=(await c.query(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+  const relations=(await privilegeQuery(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ('public','auth') and c.relkind in ('r','p','v','m','f')
       and has_table_privilege('better_auth_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
     order by n.nspname,c.relname`)).rows;
   if(relations.length){privilegeDiagnostic("relations",relations);console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);}
   assert.deepEqual(relations,[],"auth login must not have direct business relation privileges");
-  const sequences=(await c.query(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+  const sequences=(await privilegeQuery(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ('public','auth') and c.relkind='S'
       and has_sequence_privilege('better_auth_runtime',c.oid,'USAGE,SELECT,UPDATE') order by n.nspname,c.relname`)).rows;
   if(sequences.length){privilegeDiagnostic("sequences",sequences);console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);}
   assert.deepEqual(sequences,[],"auth login must not have business sequence privileges");
-  const functions=(await c.query(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
+  const functions=(await privilegeQuery(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ('public','auth','better_auth') and p.prosecdef and has_function_privilege('better_auth_runtime',p.oid,'EXECUTE')
     order by n.nspname,p.proname,pg_get_function_identity_arguments(p.oid)`)).rows;
@@ -41,7 +42,7 @@ test("Better Auth role has only the catalog privileges required by its adapter a
   ];
   if(JSON.stringify(functions)!==JSON.stringify(allowedFunctions)){privilegeDiagnostic("security_definer_functions",functions);console.log(`::error title=AUTH-003 unexpected SECURITY DEFINER privileges::${JSON.stringify(functions)}`);}
   assert.deepEqual(functions,allowedFunctions);
-  const schemas=(await c.query(`select has_schema_privilege('better_auth_runtime','better_auth','USAGE') better_auth_usage,
+  const schemas=(await privilegeQuery(`select has_schema_privilege('better_auth_runtime','better_auth','USAGE') better_auth_usage,
     has_schema_privilege('better_auth_runtime','better_auth','CREATE') better_auth_create,
     has_schema_privilege('better_auth_runtime','public','CREATE') public_create,
     has_schema_privilege('better_auth_runtime','auth','CREATE') auth_create`)).rows[0];
