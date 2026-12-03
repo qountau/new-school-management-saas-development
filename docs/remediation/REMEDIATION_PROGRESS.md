@@ -2,12 +2,12 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current verified master revision:** `34efb1d524fc95f8566df4118aba4279206d9072` (workflow `47164520179`)
+**Current verified implementation revision:** `8266cb8695af74f4f3e7023b301e8766e478f027` (workflow `47173545992`)
 **Current master baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations; passed workflow `47164520179`)
 **Current branch inventory:** 67 migrations; migrations 1–65 immutable; migrations 66–67 forward-only
 **Current phase:** Post-PR #21 tenant privacy and quota-integrity remediation
 **Current issue:** TENANT-004 / SMS-002 / DB-001 / DOC-001
-**Current status:** `IMPLEMENTED — NOT VERIFIED`
+**Current status:** `VERIFIED COMPLETE`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Current baseline reconciliation
@@ -15,7 +15,7 @@
 - Verified and fast-forwarded the assigned branch to `origin/master` at `34efb1d524fc95f8566df4118aba4279206d9072`; baseline has exactly 65 immutable migrations.
 - PR #21 was externally merged without a submitted review. Post-merge workflow `47164520179` passed all mandatory jobs; this does not establish Production readiness.
 - Current implementation adds migration 66 for active-link communication RLS and migration 67 for tenant-authorized usage plus atomic student/staff/SMS reservations. Runtime preflight now validates PostgreSQL membership options.
-- Local typecheck, lint, 243 unit tests, and diff checks pass. Disposable migration/database/auth/storage/RLS/build/browser and exact-head CI evidence remain pending.
+- Exact-head workflow `47173545992` passed all mandatory gates: 243 unit tests, fresh/upgrade migrations, membership-option preflight, restricted role RPCs, full database/auth/storage suites, RLS/security/dependency audit, production build, browser acceptance, and Required checks.
 
 ## Historical PR #19 baseline reconciliation
 

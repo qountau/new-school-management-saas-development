@@ -4,8 +4,8 @@
 **Current master baseline:** `34efb1d524fc95f8566df4118aba4279206d9072` (65 immutable migrations; post-merge run `47164520179` passed)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Current branch inventory:** 67 migrations (migrations 1–65 immutable; forward-only migrations 66–67)
-**Current remediation SHA:** pending exact-head verification
-**Pull request:** PR #21 merged without review; replacement draft PR pending
+**Verified implementation SHA:** `8266cb8695af74f4f3e7023b301e8766e478f027` (workflow `47173545992`)
+**Pull request:** draft PR #22 open and unmerged; independent review pending
 
 This file is intentionally an evidence scaffold. It must not claim completion until `MASTER_REMEDIATION_REGISTER.md` and the final exact-head verification support that conclusion.
 
@@ -52,7 +52,7 @@ Pending measured PERF-001/PERF-002 work. No capacity claim is made.
 
 ## I. Automated verification
 
-Current local verification: typecheck, lint, 242/242 unit tests, and `git diff --check` passed. Exact-head workflow `47162540085` at `df43bc1` passed Quality, fresh/upgrade migrations, read-only runtime preflight, restricted worker RPCs, complete database/auth/storage suites, security/RLS and dependency audit, Production build, browser acceptance, and Required checks. Post-merge baseline workflow `47140478144` remains historical evidence for `a2a2ae5`.
+Current local verification: typecheck, lint, 243/243 unit tests, and `git diff --check` passed. Exact-head workflow `47173545992` at `8266cb8` passed Quality, fresh/upgrade migrations, membership-option preflight, restricted worker RPCs, complete database/auth/storage suites, security/RLS and dependency audit, Production build, browser acceptance, and Required checks. Post-merge baseline workflow `47164520179` remains historical evidence for `34efb1d`.
 
 ## J. Outstanding owner actions
 
@@ -60,7 +60,7 @@ At minimum: enforced GitHub governance and independent review; Production Neon t
 
 ## K. Pull request
 
-PR #21 was merged without independent review. A replacement draft PR will remain open and unmerged; no merge is authorized.
+Draft PR #22 is open and unmerged. Exact-head implementation checks pass; independent review is still required and no merge is authorized.
 
 ## L. Final release decision
 

@@ -38,14 +38,14 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 5 | AUTH-003 | P0 | Dedicated Better Auth role isolation | VERIFIED COMPLETE | Migration 60 and exact privileged-function allowlist preserved |
 | 6 | AUTH-004A | P0 | Production Better Auth target/schema/login mismatch diagnosis | BLOCKED — EXTERNAL ACCESS REQUIRED | Code diagnostics and owner preflight passed run `47105086207`; actual Production target, migrations and login require owner evidence |
 | 7 | AUTH-004 | P0 | Registration, verification, recovery and activation lifecycle | VERIFIED COMPLETE | Mailed verification, unverified denial, token expiry/single-use, session revocation, MFA regression and full run `47105785377` passed |
-| 8 | DB-001 | P0 | Database login and role contract | IMPLEMENTED — NOT VERIFIED | Preflight now checks PostgreSQL 16 SET/INHERIT/ADMIN membership options; exact-head CI and Neon Production evidence pending |
+| 8 | DB-001 | P0 | Database login and role contract | VERIFIED COMPLETE | PostgreSQL 16 SET/INHERIT/ADMIN option checks and actual restricted role switches passed `47173545992`; Production Neon remains external |
 | 9 | DB-002 | P0 | SECURITY DEFINER ownership, grants and safe search paths | VERIFIED COMPLETE | Migration 62 explicit maintenance/SMS/settlement allowlists passed fresh/upgrade, RLS audit and cross-role denials in `47134256727` |
 | 10 | DB-003 | P0 | Restricted worker database execution | VERIFIED COMPLETE | Fake UUID removed; short role transactions and actual RPC/cross-table denial tests passed run `47134256727` |
 | 11 | AUTH-005 | P0 | Authoritative recent MFA/session assurance | VERIFIED COMPLETE | Migration 63 binds TOTP/recovery completion to the resulting session; password freshness/enrollment alone denied; run `47138348097` passed |
 | 12 | TENANT-001 | P0 | Trusted school context | VERIFIED COMPLETE | Existing forged selector/context negatives and exact-head DB/browser suites passed `47138348097` |
 | 13 | TENANT-002 | P0 | RLS coverage and policy correctness | VERIFIED COMPLETE | Static catalog audit plus non-superuser behavior suites passed `47138348097` |
 | 14 | TENANT-003 | P0 | Adversarial cross-school operations | VERIFIED COMPLETE | Existing cross-school CRUD/file/finance and pooled concurrency regression passed `47138348097` |
-| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | IMPLEMENTED — NOT VERIFIED | Migration 66 binds outbox/notifications to active links and preserves sibling access/history; focused DB and exact-head CI pending |
+| 15 | TENANT-004 | P0 | Guardian/student access and immediate revocation | VERIFIED COMPLETE | Migration 66 outbox/notification RLS, sibling preservation, revocation/restoration and audit tests passed `47173545992` |
 | 16 | AUTHZ-001 | P0 | Role and method-level permission consistency | VERIFIED COMPLETE | Behavioral exact-permission/pre-DB denial tests plus linked/revoked/cross-school DB/browser regressions passed `47162540085` |
 | 17 | AUTHZ-002 | P0 | Platform administration authorization | NOT STARTED | Genuine MFA plus function/action audit |
 | 18 | FIN-001 | P0 | Provider-authoritative payment verification | VERIFIED COMPLETE | Exact provider identity/amount/currency/reference and malformed-response suites passed `47138348097` |
@@ -55,7 +55,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | 22 | MAIL-001 | P1 | Mandatory SMTP encryption and certificate verification | VERIFIED COMPLETE | STARTTLS success, no-STARTTLS and invalid-cert rejection, bounded timeouts and transport cleanup passed `47138348097` |
 | 23 | MAIL-002 | P1 | Truthful email lifecycle and recovery | BLOCKED — EXTERNAL ACCESS REQUIRED | Code distinguishes submission failure and lifecycle state; real recipient delivery requires owner/provider evidence |
 | 24 | SMS-001 | P1 | Truthful Beem configuration and health | VERIFIED COMPLETE | Credentials, sender validity, dispatch toggle and configured-unverified states are distinct; run `47138348097` passed |
-| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | IMPLEMENTED — NOT VERIFIED | Migration 67 atomically reserves student/staff/SMS capacity, counts ambiguous outcomes, and tenant-authorizes usage; multi-connection tests/CI pending |
+| 25 | SMS-002 | P1 | Bounded duplicate-safe SMS execution | VERIFIED COMPLETE | Migration 67 atomic counters, ambiguous accounting, tenant denial and multi-connection final-slot competition passed `47173545992` |
 | 26 | HEALTH-001 | P1 | Accurate sanitized service readiness | VERIFIED COMPLETE | Health reports configuration/enabled/unverified states without provider-success claims or secrets; run `47138348097` passed |
 | 27 | R2-001 | P1 | Tenant-safe private file authorization | VERIFIED COMPLETE | Production HTTP endpoints fail closed; private tenant/key/presign/tamper/storage suites passed `47138348097` |
 | 28 | R2-002 | P1 | Storage retry, deletion and cleanup lifecycle | VERIFIED COMPLETE | Reference/race/recovery/dry-run/retry/restricted-worker suites passed `47138348097`; live R2 remains external |
