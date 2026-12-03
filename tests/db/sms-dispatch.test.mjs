@@ -80,7 +80,7 @@ describe("queued SMS dispatch contract", () => {
     await root("select public.report_sms_delivery_owned($1,$2,'rejected','provider-rejected')", [row.id,claimToken]);
     let dbRow = (await root("select status, error_note, sent_at from public.message_outbox where id=$1", [row.id])).rows[0];
     assert.equal(dbRow.status, "failed");
-    assert.match(dbRow.error_note, /Beem 429/);
+    assert.equal(dbRow.error_note,"provider-rejected");
     assert.equal(dbRow.sent_at, null);
     // recovery only touches processing rows
     assert.equal((await root("select public.recover_stale_sms(30, 3) n")).rows[0].n, 0);
