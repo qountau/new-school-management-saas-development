@@ -8,9 +8,10 @@
 - Post-merge master run `47050860663`: Quality, Database/identity, Security/policy and Production build passed; Production browser acceptance failed 1/20 and `Required checks` failed.
 - Retained trace diagnosis: the file-delete server-action POST was aborted by the test's immediate reload. The correction must await dialog success and durable `deleted` state before navigation.
 - Baseline migration inventory: 55 immutable SQL files; aggregate content checksum `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`.
-- Planned forward-only migration: support-reply insert policy binding `author_user_id` to `auth.uid()` and reserving `from_platform=true` for platform administrators. Historical migration `20260101000014_supporting_systems.sql` remains unchanged.
+- Remediation migration: `20261203000012_support_reply_identity_policy.sql` binds `author_user_id` to `auth.uid()` and reserves `from_platform=true` for platform administrators. Historical migration `20260101000014_supporting_systems.sql` remains unchanged. Branch inventory is 56; aggregate sorted content checksum is `2c89ad0eeac9c6514f12c9af9250bc7dd5387f1e0cb540626132de507a5acc4d`.
 - Governance evidence remains inconclusive: rulesets API returned `[]`; classic protection returned HTTP 403. PR #12 merged despite its NOT READY warning and without a formal independent review. GOV-002 is `BLOCKED — OWNER ACTION REQUIRED`.
-- Release decision: **NOT READY FOR PRODUCTION**. QA-002, DOC-005, governance and all owner-controlled provider/Production gates remain open.
+- Remediation implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` passed every mandatory hosted job, including 20/20 production-built HTTPS Chromium tests and `Required checks`, in runs `47053198579` and `47053201389`.
+- Release decision: **NOT READY FOR PRODUCTION**. QA-002, governance, independent review and all owner-controlled provider/Production gates remain open.
 
 ## Initial changed-file plan
 

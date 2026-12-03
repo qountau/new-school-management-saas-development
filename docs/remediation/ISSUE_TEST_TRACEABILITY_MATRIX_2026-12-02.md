@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. The current remediation adds deterministic action completion and a forward-only support-reply identity policy; exact-final hosted evidence is pending. QA-002, DOC-005, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. Remediation implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` adds deterministic action completion and a forward-only support-reply identity policy and passed every mandatory job in runs `47053198579` and `47053201389`. This documentation reconciliation follows without application/test/config changes. QA-002, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Issue-to-test traceability matrix — 2026-12-02
 
@@ -706,24 +706,24 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** The browser test reloaded immediately after delete confirmation, aborting its own Next server-action POST before durable deletion completed.
 - **Implementation:** Await the delete dialog's successful close, then boundedly poll the exact file row for `deletion_status='deleted'` and one attempt before reloading and asserting UI/API/DB state.
 - **Test files/cases:** `tests/e2e/payments-storage.spec.ts` private upload/download/delete lifecycle; `tests/storage/files-storage.test.mjs` durable deletion/retry contract.
-- **Actual result:** Master run `47050860663` failed 1/20 with the delete POST recorded as status -1. The deterministic completion correction is implemented; exact-final hosted evidence is pending.
+- **Actual result:** Master run `47050860663` failed 1/20 with the delete POST recorded as status -1. The deterministic completion correction passed all 20 Chromium tests on exact implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` in runs `47053198579` and `47053201389`.
 - **Security/independent review:** No sleep, retry, reduced assertion or production component change was introduced. Private storage, signed URLs, authorization and durable deletion semantics remain unchanged.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## SUP-002
 - **Priority:** P1
 - **Finding:** The historical `ticket_replies_insert` RLS policy checked membership/platform administration but did not bind `author_user_id` to `auth.uid()` or reserve `from_platform=true` for platform administrators.
 - **Implementation:** New forward-only migration `20261203000012_support_reply_identity_policy.sql` replaces only the insert policy: every author must equal `auth.uid()`; school members may write ordinary replies; platform-origin replies require platform administration.
 - **Test files/cases:** `tests/db/support-replies.test.mjs` covers member success, spoofed author denial, forged platform flag denial, correctly attributed platform success, spoofed platform author denial, foreign school denial and composite school/ticket mismatch.
-- **Actual result:** Fresh disposable migration applied 56/56 and focused restricted-role support tests passed 4/4. Full migration/DB/hosted evidence is pending.
+- **Actual result:** Fresh disposable migration applied 56/56; focused restricted-role support tests passed 4/4; full DB passed 186/186. Exact implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` passed all mandatory hosted jobs in runs `47053198579` and `47053201389`.
 - **Security/independent review:** Historical migrations are untouched. The application action continues to use `requireSchool()`, `withUser(ctx.userId, ...)` and explicit `ctx.userId`; the policy adds defense in depth without owner-role bypass.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## DOC-005
 - **Priority:** P1
 - **Finding:** Active remediation reports and README identified the PR #11 merge as current, described PR #12 as unmerged and omitted the post-merge master failure.
 - **Implementation:** Reconcile all active report banners, current baseline, issue register, traceability matrix, QA-002 status and README pointer while retaining historical run evidence below clearly current top matter.
 - **Test files/cases:** `tests/unit/traceability.test.mjs` register/matrix equality and evidence-field checks; documentation review against GitHub PR/run metadata.
-- **Actual result:** Current top matter now identifies master `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, PR #12 exact-head successes and failed master run `47050860663`. Exact-final document/test evidence is pending.
+- **Actual result:** Current top matter identifies master `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, PR #12 exact-head successes, failed master run `47050860663`, and remediation runs `47053198579` and `47053201389`; historical evidence remains below the current banner.
 - **Security/independent review:** Documentation continues to separate repository doubles from owner-controlled provider/Production acceptance and does not expose secret values.
-- **Status:** OPEN
+- **Status:** RESOLVED
