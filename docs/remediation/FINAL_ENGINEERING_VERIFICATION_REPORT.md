@@ -1,9 +1,9 @@
 # ShuleDesk Final Engineering Verification Report
 
 **Status:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
-**Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
+**Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed run `47126931939`)
 **Remediation branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current remediation SHA:** `0d000ec125c097ae09a98ca414f443f57667a754` before new edits
+**Current branch inventory:** 64 migrations (forward-only migrations 62–64)
 **Final remediation SHA:** pending
 **Pull request:** pending new unmerged PR after all code-level gates
 
@@ -11,13 +11,13 @@ This file is intentionally an evidence scaffold. It must not claim completion un
 
 ## A. Executive summary
 
-Phase 0 baseline reconciliation is in progress against merged PR #18. OWNER-001 and OWNER-002 have prior exact-head evidence and are being preserved/reverified rather than rewritten. AUTH-004A is the first unresolved implementation issue. Production/provider/governance actions remain external.
+The branch is reconciled to baseline `60104d9`. PR #19 was externally merged despite failed checks, and the subsequent master workflow `47126931939` failed Quality and Database/identity. Worker role/grant repair is in progress through forward-only migration 62. Production/provider/governance actions remain external.
 
 ## B. Baseline
 
-- Remote master verified at `0d000ec125c097ae09a98ca414f443f57667a754`; the assigned branch was fast-forwarded to it without writing master.
-- Master has 61 immutable migrations. Migrations 59–61 preserve Better Auth schema/isolation and atomic owner provisioning; the historical 58/60 counts remain documented.
-- PR #18 candidate runs `47098618985` and `47099105835` passed, but PR #18 was merged by another actor without a submitted review despite its DO NOT MERGE status.
+- Remote master verified at `60104d920af52a4359da9424c76d26e19ca6eaad`; the assigned branch was fast-forwarded to it without writing master.
+- Baseline migrations 1–61 remain immutable; branch migrations 62–64 are forward-only. Historical 58/60/61 inventories remain documented.
+- PR #19 merged externally as `6e35e24` despite its incomplete warning and failed checks; baseline run `47126931939` also failed. Earlier green runs remain evidence only for their exact SHAs.
 
 ## C. Issue-by-issue resolution
 

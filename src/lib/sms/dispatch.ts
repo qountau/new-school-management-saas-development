@@ -1,96 +1,82 @@
 import "server-only";
-import { withUser } from "@/lib/db"; // 🟢 Use secure role wrapper
-import { toInternationalDigits } from "@/lib/phone";
-import { beemSendSms, beemSmsConfig, smsDispatchEnabled } from "./beem";
+import type {PoolClient} from "pg";
+import {withWorkerRole} from "@/lib/worker-db";
+import {toInternationalDigits} from "@/lib/phone";
+import {BeemSmsError,beemSendSms,beemSmsConfig,smsDispatchEnabled} from "./beem";
 
-export type SmsDispatchSummary = {
-  enabled: boolean;
-  scanned: number;
-  sent: number;
-  failed: number;
-  skipped: number;
-  recovered: number;
-  missingPhone: number;
-  invalidPhone: number;
-};
+export type SmsDispatchSummary={enabled:boolean;scanned:number;sent:number;failed:number;ambiguous:number;skipped:number;recovered:number;missingPhone:number;invalidPhone:number};
+type Claimed={id:string;school_id:string;guardian_id:string|null;student_id:string|null;body:string;phone:string;recipient_name:string;claim_token:string};
+type Outcome="sent"|"failed"|"ambiguous"|"missing"|"invalid";
+const MAX_BATCH_SIZE=15,CONCURRENCY=3;
 
-export function smsDispatchConfigured(): boolean {
-  return smsDispatchEnabled() && beemSmsConfig() !== null;
+export function smsDispatchConfigured():boolean{return smsDispatchEnabled()&&beemSmsConfig()!==null;}
+const smsDb=<T>(fn:(client:PoolClient)=>Promise<T>)=>withWorkerRole("sms_service",fn);
+
+async function report(id:string,claim:string,outcome:"sent"|"rejected"|"ambiguous",note:string|null,providerId:string|null=null){
+  await smsDb(db=>db.query("select public.report_sms_delivery_owned($1,$2,$3,$4,$5)",[id,claim,outcome,note,providerId]));
 }
 
-// 🟢 PERMANENT FIX: Use a system user ID to trigger the secure `authenticated` role
-const SYSTEM_USER_ID = "00000000-0000-0000-0000-000000000000";
-const MAX_BATCH_SIZE = 15; // Limits execution time to safely fit within Vercel's 60s limit
-
-export async function dispatchSmsOutbox(max = Number(process.env.SMS_DISPATCH_LIMIT ?? 15)): Promise<SmsDispatchSummary> {
-  const cfg = beemSmsConfig();
-  if (!smsDispatchEnabled()) return { enabled: false, scanned: 0, sent: 0, failed: 0, skipped: 0, recovered: 0, missingPhone: 0, invalidPhone: 0 };
-  if (!cfg) throw new Error("Beem SMS credentials are not configured (BEEM_API_KEY, BEEM_SECRET_KEY, BEEM_SENDER_ID)");
-
-  const cap = Math.min(Math.max(Math.floor(Number.isFinite(max) ? max : 15), 1), MAX_BATCH_SIZE);
-
-  return withUser(SYSTEM_USER_ID, async (db) => {
-    const recovered = (await db.query<{ recover_stale_sms: number }>("select public.recover_stale_sms(30, 3) as recover_stale_sms")).rows[0]?.recover_stale_sms ?? 0;
-    
-    const claimed = (await db.query<{
-      id: string; school_id: string; guardian_id: string | null; student_id: string | null;
-      body: string; phone: string; recipient_name: string;
-    }>("select id, school_id, guardian_id, student_id, body, phone, recipient_name from public.claim_sms_outbox($1)", [cap])).rows;
-
-    let sent = 0, failed = 0, skipped = 0, missingPhone = 0, invalidPhone = 0;
-
-    // 🟢 PERMANENT FIX: Process in parallel with Promise.allSettled to prevent sequential timeout
-    await Promise.allSettled(claimed.map(async (m) => {
-      const digits = toInternationalDigits(m.phone);
-      if (!m.phone?.trim()) {
-        missingPhone += 1;
-        await db.query("select public.report_sms_delivery($1, false, $2)", [m.id, "No phone number recorded for this guardian"]);
-        failed += 1;
-        return;
-      }
-      if (!digits) {
-        invalidPhone += 1;
-        await db.query("select public.report_sms_delivery($1, false, $2)", [m.id, "Invalid phone number format"]);
-        failed += 1;
-        return;
-      }
-      try {
-        const result = await beemSendSms(cfg, { to: digits, message: m.body, clientId: m.id });
-        await db.query("select public.report_sms_delivery($1, true, null, $2)", [m.id, result.requestId]);
-        sent += 1;
-      } catch (e) {
-        // 🟢 PERMANENT FIX: Sanitize error messages before storing them
-        const rawErr = (e as Error).message;
-        const safeErr = rawErr.length > 150 ? rawErr.slice(0, 147) + "..." : rawErr;
-        console.error("[sms] send failed", { messageId: m.id, error: safeErr });
-        await db.query("select public.report_sms_delivery($1, false, $2)", [m.id, `Gateway rejected: ${safeErr.replace(/[^\w\s\-.,]/g, '')}`]);
-        failed += 1;
-      }
-    }));
-
-    return { enabled: true, scanned: claimed.length, sent, failed, skipped, recovered, missingPhone, invalidPhone };
-  });
-}
-
-export async function sendTransactionalSms(to: string, message: string, clientId: string): Promise<{ ok: boolean; detail?: string }> {
-  const cfg = beemSmsConfig();
-  if (!cfg) return { ok: false, detail: "Beem SMS is not configured" };
-  const digits = toInternationalDigits(to);
-  if (!digits) return { ok: false, detail: "Invalid phone number" };
-  try {
-    await beemSendSms(cfg, { to: digits, message, clientId });
-    return { ok: true };
-  } catch (e) {
-    console.error("[sms] transactional send failed", (e as Error).message);
-    return { ok: false, detail: "SMS send failed" };
+async function processMessage(cfg:NonNullable<ReturnType<typeof beemSmsConfig>>,m:Claimed):Promise<Outcome>{
+  if(!m.phone?.trim()){
+    await report(m.id,m.claim_token,"rejected","Recipient phone is unavailable");
+    return"missing";
+  }
+  const digits=toInternationalDigits(m.phone);
+  if(!digits){
+    await report(m.id,m.claim_token,"rejected","Recipient phone format is invalid");
+    return"invalid";
+  }
+  const began=(await smsDb(db=>db.query<{ok:boolean}>("select public.begin_sms_delivery($1,$2) ok",[m.id,m.claim_token]))).rows[0]?.ok;
+  if(!began)throw new Error("SMS claim ownership was lost before delivery");
+  try{
+    const result=await beemSendSms(cfg,{to:digits,message:m.body,clientId:m.id});
+    await report(m.id,m.claim_token,"sent",null,result.requestId);
+    return"sent";
+  }catch(error){
+    const ambiguous=error instanceof BeemSmsError&&error.outcome==="ambiguous";
+    const category=ambiguous?"provider-outcome-unknown":"provider-rejected";
+    console.error("[sms] dispatch failed",{messageId:m.id,category});
+    await report(m.id,m.claim_token,ambiguous?"ambiguous":"rejected",category);
+    return ambiguous?"ambiguous":"failed";
   }
 }
 
-export async function sendSetupLinkSms(userId: string, link: string): Promise<{ ok: boolean; detail?: string }> {
-  return withUser(SYSTEM_USER_ID, async (db) => { // 🟢 Use secure role wrapper
-    const row = (await db.query<{ phone: string | null; full_name: string | null }>(
-      "select p.phone, p.full_name from public.profiles p where p.id = $1", [userId])).rows[0];
-    if (!row?.phone) return { ok: false, detail: "No owner phone number saved; send the link manually." };
-    return sendTransactionalSms(row.phone, `Karibu ShuleDesk${row.full_name ? ` ${row.full_name.split(" ")[0]}` : ""}. Set your password here (one-time link, valid 72 hours): ${link}`, `setup-${userId}`);
-  });
+async function bounded<T,R>(items:T[],limit:number,fn:(item:T)=>Promise<R>):Promise<PromiseSettledResult<R>[]>{
+  const results:Array<PromiseSettledResult<R>>=new Array(items.length);let next=0;
+  await Promise.all(Array.from({length:Math.min(limit,items.length)},async()=>{
+    while(true){const index=next++;if(index>=items.length)return;
+      try{results[index]={status:"fulfilled",value:await fn(items[index])};}
+      catch(reason){results[index]={status:"rejected",reason};}
+    }
+  }));
+  return results;
+}
+
+export async function dispatchSmsOutbox(max=Number(process.env.SMS_DISPATCH_LIMIT??15)):Promise<SmsDispatchSummary>{
+  const cfg=beemSmsConfig();
+  if(!smsDispatchEnabled())return{enabled:false,scanned:0,sent:0,failed:0,ambiguous:0,skipped:0,recovered:0,missingPhone:0,invalidPhone:0};
+  if(!cfg)throw new Error("Beem SMS credentials are not configured (BEEM_API_KEY, BEEM_SECRET_KEY, BEEM_SENDER_ID)");
+  const cap=Math.min(Math.max(Math.floor(Number.isFinite(max)?max:15),1),MAX_BATCH_SIZE);
+  const recovered=(await smsDb(db=>db.query<{recover_stale_sms:number}>("select public.recover_stale_sms(30,3) as recover_stale_sms"))).rows[0]?.recover_stale_sms??0;
+  const claimed=(await smsDb(db=>db.query<Claimed>("select id,school_id,guardian_id,student_id,body,phone,recipient_name,claim_token from public.claim_sms_outbox($1)",[cap]))).rows;
+  const settled=await bounded(claimed,CONCURRENCY,m=>processMessage(cfg,m));
+  let sent=0,failed=0,ambiguous=0,missingPhone=0,invalidPhone=0;
+  for(const result of settled){
+    if(result.status==="rejected"){failed++;console.error("[sms] result reporting failed",{category:"database-report-failed"});continue;}
+    if(result.value==="sent")sent++;else if(result.value==="ambiguous")ambiguous++;else{failed++;if(result.value==="missing")missingPhone++;if(result.value==="invalid")invalidPhone++;}
+  }
+  return{enabled:true,scanned:claimed.length,sent,failed,ambiguous,skipped:0,recovered,missingPhone,invalidPhone};
+}
+
+export async function sendTransactionalSms(to:string,message:string,clientId:string):Promise<{ok:boolean;detail?:string}>{
+  const cfg=beemSmsConfig();if(!cfg)return{ok:false,detail:"Beem SMS is not configured"};
+  const digits=toInternationalDigits(to);if(!digits)return{ok:false,detail:"Invalid phone number"};
+  try{await beemSendSms(cfg,{to:digits,message,clientId});return{ok:true};}
+  catch{console.error("[sms] transactional send failed",{category:"provider-send-failed"});return{ok:false,detail:"SMS send failed"};}
+}
+
+export async function sendSetupLinkSms(userId:string,link:string):Promise<{ok:boolean;detail?:string}>{
+  const row=(await smsDb(db=>db.query<{phone:string|null;full_name:string|null}>("select * from public.sms_setup_recipient($1)",[userId]))).rows[0];
+  if(!row?.phone)return{ok:false,detail:"No owner phone number saved; send the link manually."};
+  return sendTransactionalSms(row.phone,`Karibu ShuleDesk${row.full_name?` ${row.full_name.split(" ")[0]}`:""}. Set your password here (one-time link, valid 72 hours): ${link}`,`setup-${userId}`);
 }

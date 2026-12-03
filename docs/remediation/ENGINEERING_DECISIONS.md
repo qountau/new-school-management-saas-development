@@ -1,6 +1,6 @@
 # ShuleDesk Engineering Decisions
 
-**Current baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 immutable migrations)
+**Current baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migrations 62–64
 
 ## ED-001 — Preserve the assigned Arena branch
 
@@ -22,7 +22,7 @@
 
 ## ED-004 — Immutable migrations and owner-controlled Production
 
-- **Decision:** Never edit migrations 1–61. Add migration 62 or later, forward-only, only after proving a genuine database change is necessary. The earlier 58- and 60-migration inventories remain historical.
+- **Decision:** Never edit migrations 1–61. Migration 62 is the forward-only worker execution contract; any later database change uses the next unique migration. Earlier inventories remain historical.
 - **Reason:** Historical migrations may already be applied and are part of audit evidence.
 - **Consequence:** All migration verification uses disposable PostgreSQL. Production migration, data, credential and provider operations are owner-controlled.
 

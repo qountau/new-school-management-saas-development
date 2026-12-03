@@ -73,10 +73,14 @@ describe("queued SMS dispatch contract", () => {
   test("failed delivery is recorded; operator recovery re-queues then caps attempts", async () => {
     const claimed = (await root("select * from public.claim_sms_outbox(10)")).rows; // nothing queued: previous row is processing
     const row = (await root("select id from public.message_outbox where school_id=$1 and status='processing' limit 1", [S])).rows[0];
-    await root("select public.report_sms_delivery($1, false, 'Beem 429: rate limited')", [row.id]);
+    const claimToken=(await root("select claim_token from public.message_outbox where id=$1",[row.id])).rows[0].claim_token;
+    await root("savepoint stale_claim");
+    await assert.rejects(root("select public.report_sms_delivery_owned($1,$2,'sent',null)",[row.id,id()]),/stale|already reported/i);
+    await root("rollback to savepoint stale_claim");
+    await root("select public.report_sms_delivery_owned($1,$2,'rejected','provider-rejected')", [row.id,claimToken]);
     let dbRow = (await root("select status, error_note, sent_at from public.message_outbox where id=$1", [row.id])).rows[0];
     assert.equal(dbRow.status, "failed");
-    assert.match(dbRow.error_note, /Beem 429/);
+    assert.equal(dbRow.error_note,"provider-rejected");
     assert.equal(dbRow.sent_at, null);
     // recovery only touches processing rows
     assert.equal((await root("select public.recover_stale_sms(30, 3) n")).rows[0].n, 0);
@@ -91,6 +95,16 @@ describe("queued SMS dispatch contract", () => {
     dbRow = (await root("select status, error_note from public.message_outbox where id=$1", [row.id])).rows[0];
     assert.equal(dbRow.status, "failed");
     assert.match(dbRow.error_note, /attempt cap reached/);
+  });
+
+  test("a crash after provider delivery begins becomes ambiguous and is never blindly requeued",async()=>{
+    await as(U.owner,"select public.send_message($1,$2,'Crash test','Ambiguous message','sms')",[S,st]);
+    const claimed=(await root("select * from public.claim_sms_outbox(1)")).rows[0];
+    assert.equal((await root("select public.begin_sms_delivery($1,$2) ok",[claimed.id,claimed.claim_token])).rows[0].ok,true);
+    await root("update public.message_outbox set claimed_at=now()-interval '40 minutes' where id=$1",[claimed.id]);
+    assert.equal((await root("select public.recover_stale_sms(30,3) n")).rows[0].n,1);
+    const row=(await root("select status,error_note from public.message_outbox where id=$1",[claimed.id])).rows[0];
+    assert.equal(row.status,"ambiguous");assert.match(row.error_note,/provider attempt began/);
   });
 
   test("usage_counts counts queued and sent SMS toward the plan quota", async () => {

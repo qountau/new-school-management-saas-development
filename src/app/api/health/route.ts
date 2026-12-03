@@ -6,6 +6,7 @@ import {checkDatabaseTargets} from "@/lib/database-target";
 import {mailConfigurationReadiness} from "@/lib/mail-config";
 import {schoolAzamPayEnvironment} from "@/lib/payments/azampay/environment";
 import {storageConfigurationReadiness} from "@/lib/storage/config";
+import {smsConfigurationReadiness,smsDispatchEnabled} from "@/lib/sms/config";
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string};
@@ -33,7 +34,8 @@ export async function GET(){
   checks.platform_payment_provider=configured(["PLATFORM_AZAMPAY_APP_NAME","PLATFORM_AZAMPAY_CLIENT_ID","PLATFORM_AZAMPAY_CLIENT_SECRET","PLATFORM_AZAMPAY_API_KEY","PLATFORM_AZAMPAY_ENVIRONMENT"])?{status:"warning",code:"configured_unverified"}:{status:"warning",code:"not_configured"};
   const storage=storageConfigurationReadiness();
   checks.storage=storage.ok?{status:"warning",code:"configured_unverified"}:storage.code==="not_configured"?{status:"warning",code:storage.code}:{status:"error",code:storage.code};
-  checks.sms_provider=configured(["BEEM_API_KEY","BEEM_SECRET_KEY"])?{status:"ok"}:{status:"warning",code:"not_configured"};
+  const sms=smsConfigurationReadiness();
+  checks.sms_provider=!sms.ok?{status:"warning",code:sms.code}:!smsDispatchEnabled()?{status:"warning",code:"dispatch_disabled"}:{status:"warning",code:"configured_unverified"};
 
   const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration,checks.mail,checks.payment_provider,checks.storage].some((c)=>c.status==="error");
   const warning=Object.values(checks).some((c)=>c.status==="warning");

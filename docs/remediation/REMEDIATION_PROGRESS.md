@@ -2,19 +2,20 @@
 
 **Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current verified implementation revision:** `e3fec632a7feee9d28631748aedcd116f03083d3` (workflow `47105086207`)
-**Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
-**Current phase:** Phase 2 — database roles, worker permissions and connection security
-**Current issue:** DB-001 — database login and role contract
+**Current verified implementation revision:** `fc1a82a6a277418e8c177731eeb128925c9afa44` (workflow `47134256727`)
+**Current master baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations; failed workflow `47126931939`)
+**Current branch inventory:** 64 migrations; migrations 62–64 are forward-only remediation
+**Current phase:** Phase 3 — SMS dispatcher reliability and truthful health
+**Current issue:** SMS-002 — bounded duplicate-safe SMS execution
 **Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
-## Current PR #18 baseline reconciliation
+## Current baseline reconciliation
 
-- Verified `origin/master` at `0d000ec125c097ae09a98ca414f443f57667a754`, merge commit for PR #18, with exactly 61 migrations.
-- Fast-forwarded and pushed only the assigned remediation branch to that merge commit; local/master was not changed.
-- Confirmed PR #18 merged at 2026-12-03T11:53:59Z with no submitted reviews or review decision.
-- Preserved PR #18 owner-provisioning implementation and runs `47098618985` / `47099105835`; they are evidence for their exact revisions, not Production acceptance.
+- Verified and fast-forwarded the assigned branch to `origin/master` at `60104d920af52a4359da9424c76d26e19ca6eaad`; baseline has exactly 61 migrations.
+- Preserved PR #18 history and PR #19 merge `6e35e243f4daf0be7b0a05b70ab89d245a5a6e03`. PR #19 was merged externally despite its incomplete warning and failed checks.
+- Preserved failed baseline workflow `47126931939`: build, security and browser passed; Quality and Database/identity failed; Required checks failed.
+- Migration 62 is the first forward-only change after the immutable baseline and defines explicit maintenance, SMS and settlement execution contracts.
 
 ## Completed
 
@@ -65,9 +66,9 @@ The same run re-executed OWNER-001/OWNER-002 new/legacy/existing identity, rollb
 
 Workflow `47105785377` at head `e5163a6` passed all mandatory jobs. The HTTP lifecycle now proves mailed verification-token completion rather than directly mutating verification state, unverified sign-in denial, expired and single-use reset-token rejection, old-password invalidation, revocation of pre-reset sessions, MFA/TOTP/recovery-code regression, and protected MFA disable. Existing registration orchestration tests retain duplicate non-enumeration and explicit delivery/configuration failure states. Real SMTP acceptance remains an owner-controlled MAIL-001/MAIL-002 gate and is not inferred from the controlled test server.
 
-## Current investigation — DB-001
+## DB-001 / DB-002 / DB-003 — VERIFIED COMPLETE
 
-Inventory every pool, direct transaction, role switch and SECURITY DEFINER call; map the effective login/role and reproduce runtime membership gaps with non-superuser PostgreSQL connections before changing grants.
+Root cause is confirmed: global PUBLIC execution removal was correct, but worker entry points lacked explicit role grants; three workers also substituted an unprovisioned all-zero UUID. Migration 62 adds narrow maintenance, settlement and dedicated SMS role grants. Cron routes now use explicit worker-role transactions, SMS provider calls occur outside database transactions, the duplicate reconciliation route is removed, and non-superuser tests invoke each RPC plus cross-role/table denials. Run `47130604698` proved the restricted contract and migration upgrade pass, then exposed duplicate execution of the contract without its restricted URL; the URL is now retained across the database suite. Run `47131276778` passed database tests but was canceled after the plaintext SMTP fixture hung under mandatory STARTTLS. The fixture now performs a real TLS upgrade and includes a no-STARTTLS rejection test. Exact-head run `47134256727` passed Quality, fresh/upgrade migration verification, restricted-role RPC and denial checks, all database/auth/storage suites, security/RLS, build, 24 Chromium tests and Required checks. DB-001–003 are code-level `VERIFIED COMPLETE`; MAIL-001 and SMS reliability remain open for their broader acceptance criteria.
 
 ## Files changed in this program
 
@@ -80,10 +81,9 @@ Inventory every pool, direct transaction, role switch and SECURITY DEFINER call;
 
 ## Migrations
 
-- Current master migrations 1–61 are immutable.
-- Migration 59 aligns the Better Auth index contract; migration 60 removes implicit PUBLIC SECURITY DEFINER execution.
-- Migration 61 implements verified atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
-- Any proven database correction must begin with a unique forward-only migration 62.
+- Baseline migrations 1–61 are immutable and remain unmodified.
+- Migration 59 aligns Better Auth indexes; migration 60 removes implicit PUBLIC SECURITY DEFINER execution; migration 61 implements atomic owner provisioning.
+- New migration 62 establishes explicit maintenance, SMS and settlement worker execution allowlists.
 
 ## Tests executed in this program
 

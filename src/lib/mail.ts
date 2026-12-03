@@ -22,8 +22,9 @@ export async function sendAuthEmail(input: { to: string; subject: string; text: 
     secure: port === 465, 
     requireTLS: port !== 465, // 🟢 PERMANENT FIX: Forces STARTTLS on port 587
     auth: { user, pass },
-    disableFileAccess: true, 
-    disableUrlAccess: true,
+    disableFileAccess:true,disableUrlAccess:true,
+    connectionTimeout:10_000,greetingTimeout:10_000,socketTimeout:20_000,
   });
-  await transport.sendMail({ from, to: input.to, subject: input.subject, text: input.text, html: input.html });
+  try{await transport.sendMail({from,to:input.to,subject:input.subject,text:input.text,html:input.html});}
+  finally{transport.close();}
 }
