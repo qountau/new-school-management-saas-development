@@ -17,17 +17,15 @@ with last-owner and permission checks; bank references and expenses go through t
 created through `create_gateway_order()`; the remaining raw-`UPDATE` paths were replaced. The audit runs in CI and
 fails on any new application write that needs the bypass.
 
-Keep using the owner connection ONLY for: login/session, the payment webhook, the cron jobs and migrations.
+Use the owner connection only for explicit migration/operator work. Runtime web requests, payment processing, and cron workers use the dedicated `DATABASE_URL` login and enter only their allowlisted roles. Better Auth uses its separate direct login.
 
 ## Rollout (do it on a staging copy first)
-1. On Neon make sure the connecting user may assume the role: `GRANT authenticated TO <your_app_db_user>;`
-   (a missing grant is the most likely cause of the original "permission denied"; I could not test this on Neon).
-2. Convert the rows above, one PR each, with a DB test per function (see `tests/db/billing.test.mjs` for the pattern).
+1. After migrations, an authorized Neon owner configures the reviewed runtime login as `LOGIN NOINHERIT` and grants exactly `authenticated`, `maintenance_service`, `settlement_service`, and `sms_service`. Never grant owner, superuser, `BYPASSRLS`, create-role, create-database, or replication privileges.
+2. Run `DATABASE_URL='…' npm run runtime:preflight` against the confirmed Preview target. It is read-only and fails separately for missing roles, memberships, login attributes, inheritance, elevation, or unexpected memberships.
 3. `DB_APP_ROLE=authenticated npm run audit:rls` must print "No application write depends on bypassing RLS".
-4. Click through every screen on staging with `DB_APP_ROLE=authenticated`.
-5. Enable in production. CI already runs `DB_APP_ROLE=authenticated npm run check:rls`, which fails if the role could
-   bypass RLS or if a tenant table lacks RLS.
-6. Keep using the owner connection ONLY for: login/session, the payment webhook, the cron job and migrations.
+4. Exercise web, payment, SMS, invoice, reminder, settlement, and cleanup RPCs on Preview under the runtime login.
+5. Repeat the read-only preflight against the independently confirmed Production target before deployment; record sanitized output and deployment SHA. CI's disposable login is not Production evidence.
+6. Keep the owner URL out of deployed runtime variables and routes; retain it only for explicit operator migration procedures.
 
 ## Not part of this change
 Per-school databases (the Neon provisioner) were never wired into the app and have been removed. Shared database plus

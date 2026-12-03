@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import {logWorkerFailure} from "@/lib/worker-error";
 import {withWorkerRole} from "@/lib/worker-db";
 import { bearerMatches } from "@/lib/payments/bearer";
 
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
     );
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
-    console.error("[cron] reminder generation failed", (e as { code?: string; message?: string }));
+    logWorkerFailure("reminders",e);
     return NextResponse.json({ error: "Reminder generation failed" }, { status: 500 });
   }
 }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { bearerMatches } from "@/lib/payments/bearer";
+import {logWorkerFailure} from "@/lib/worker-error";
 import {
   reconcilePlatformOrder,
   platformProviderConfig,
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
       c.query("select public.cleanup_settlement_tokens()")
     );
   } catch (cleanupError) {
-    console.error("[platform-sync] cleanup settlement tokens failed", (cleanupError as Error).message);
+    logWorkerFailure("platform-sync-cleanup",cleanupError);
     return NextResponse.json({ error: "Platform sync cleanup failed" }, { status: 500 });
   }
 

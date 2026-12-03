@@ -2,6 +2,7 @@ import { NextRequest,NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { pool } from "@/db";
 import { bearerMatches } from "@/lib/payments/bearer";
+import {logWorkerFailure} from "@/lib/worker-error";
 import { executeCleanup,type CleanupCounts,type CleanupDependencies } from "@/lib/storage/cleanup-runner";
 import { parseGraceHours,MIN_CLEANUP_GRACE_HOURS,MAX_CLEANUP_GRACE_HOURS } from "@/lib/storage/cleanup-core";
 import { storage } from "@/lib/storage/r2";
@@ -28,5 +29,5 @@ function dependencies(client:PoolClient,grace:number):CleanupDependencies{return
 async function handle(req:NextRequest){const secret=process.env.CRON_SECRET;if(!secret)return NextResponse.json({error:"Cron unavailable"},{status:503});if(!bearerMatches(req.headers.get("authorization"),secret))return NextResponse.json({error:"Unauthorized"},{status:401});
  const dryRun=req.nextUrl.searchParams.get("dry_run")==="true";const grace=parseGraceHours(req.nextUrl.searchParams.get("grace_hours"));if(grace===null)return NextResponse.json({error:`grace_hours must be between ${MIN_CLEANUP_GRACE_HOURS} and ${MAX_CLEANUP_GRACE_HOURS}`},{status:400});
  const client=await pool.connect();try{const result=await executeCleanup(dependencies(client,grace),dryRun,grace);if(result.skipped)return NextResponse.json({success:true,skipped:true,reason:"cleanup-already-running"});const c=result.counts;return NextResponse.json({success:c.failures===0,dry_run:dryRun,objects_scanned:c.scanned,references_found:c.references,orphans_found:c.orphans,[dryRun?"objects_would_delete":"objects_deleted"]:dryRun?c.orphans:c.deleted,failures:c.failures,deletion_retries:dryRun?0:c.deletionRetries,retryable_deletions_found:dryRun?c.deletionRetries:undefined,grace_period_hours:grace,has_more:result.hasMore,run_id:result.runId},{status:c.failures?207:200});}
- catch(e){console.error("[r2-cleanup] job failed",(e as {name?:string}).name??"error");return NextResponse.json({error:"Cleanup failed"},{status:500});}finally{client.release();}}
+ catch(e){logWorkerFailure("r2-cleanup",e);return NextResponse.json({error:"Cleanup failed"},{status:500});}finally{client.release();}}
 export async function GET(req:NextRequest){return handle(req);}export async function POST(req:NextRequest){return handle(req);}

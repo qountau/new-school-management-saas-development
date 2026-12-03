@@ -1,6 +1,6 @@
 # ShuleDesk Engineering Decisions
 
-**Current baseline:** `60104d920af52a4359da9424c76d26e19ca6eaad` (61 immutable migrations); branch adds forward-only migrations 62–64
+**Current baseline:** `a2a2ae56a73c5c64cd525eaa0c6bd7550dd37e57` (64 immutable migrations); branch adds forward-only migration 65
 
 ## ED-001 — Preserve the assigned Arena branch
 
@@ -22,7 +22,7 @@
 
 ## ED-004 — Immutable migrations and owner-controlled Production
 
-- **Decision:** Never edit migrations 1–61. Migration 62 is the forward-only worker execution contract; any later database change uses the next unique migration. Earlier inventories remain historical.
+- **Decision:** Never edit migrations 1–64. Migration 65 records provider acceptance separately from handset delivery; any later database change uses the next unique migration. Earlier inventories remain historical.
 - **Reason:** Historical migrations may already be applied and are part of audit evidence.
 - **Consequence:** All migration verification uses disposable PostgreSQL. Production migration, data, credential and provider operations are owner-controlled.
 
@@ -57,6 +57,24 @@
 - **Reason:** Catalog verification proved the isolated Better Auth login could otherwise execute 19 unrelated privileged routines through PostgreSQL's implicit PUBLIC grant.
 - **Alternatives rejected:** relying only on each routine's internal checks, revoking all public functions (which would break required non-definer pgcrypto calls), or granting Better Auth broad business access.
 - **Consequence:** Role tests enforce an exact two-function Better Auth SECURITY DEFINER allowlist; later privileged-function work must use explicit grants.
+
+## ED-010 — Runtime membership is an explicit owner contract
+
+- **Decision:** Keep the deployed runtime login `LOGIN NOINHERIT`, grant exactly the four roles it assumes, and verify those attributes with a read-only preflight.
+- **Alternatives rejected:** assuming migration-owner grants reach a different runtime login; granting owner, superuser or `BYPASSRLS`; automatically modifying Production roles.
+- **Consequence:** CI models separate owner/runtime/auth logins; Preview and Production still require owner-executed preflight evidence.
+
+## ED-011 — SMS provider acceptance is not delivery
+
+- **Decision:** A valid 2xx with provider request ID is `accepted`; 5xx, timeout, transport error, malformed 2xx, or missing ID is `ambiguous`; handset delivery is never inferred.
+- **Alternatives rejected:** treating every 2xx as delivered, every non-2xx as rejected, or retrying after uncertain provider I/O.
+- **Consequence:** Migration 65 adds explicit acceptance state, provider/reporting failures have separate boundaries, and real delivery evidence remains owner-controlled.
+
+## ED-012 — Daily fallback follows queue generation
+
+- **Decision:** Keep a plan-compatible daily Vercel fallback at 02:45 UTC, after invoice and reminder generation, pending owner verification of more frequent scheduler support.
+- **Reason:** The old midnight run preceded 02:30 reminder enqueueing and could delay messages by about 21.5 hours.
+- **Consequence:** Scheduled reminder delay is at most 15 minutes; repository configuration still does not prove Production execution.
 
 ## Decision log protocol
 

@@ -2,7 +2,16 @@
 
 ## Connections and roles
 
-Use Neon's pooled connection string as `DATABASE_URL` for the Next.js runtime. Use the direct connection string as `DATABASE_URL_UNPOOLED` only in migration/admin jobs. The migration command refuses the pooled-only configuration.
+Use Neon's pooled connection string as `DATABASE_URL` for the Next.js runtime. Use the direct connection string as `DATABASE_URL_UNPOOLED` only in migration/admin jobs. The migration command refuses the pooled-only configuration. These URLs may and should use different PostgreSQL logins; a grant made to the migration owner does not grant anything to the runtime login.
+
+The `DATABASE_URL` login is a dedicated `LOGIN NOINHERIT` identity and must be a direct member of exactly `authenticated`, `maintenance_service`, `settlement_service`, and `sms_service`. It must not be superuser, owner, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, or replication-capable. The service roles remain `NOLOGIN`. An authorized Neon owner configures the named runtime identity after migrations, substituting the reviewed identifier (never interpolating untrusted input):
+
+```sql
+alter role shuledesk_app_runtime login noinherit nosuperuser nocreatedb nocreaterole noreplication nobypassrls;
+grant authenticated, maintenance_service, settlement_service, sms_service to shuledesk_app_runtime;
+```
+
+Do not run that example automatically or against an unconfirmed project/branch. From an approved operator environment, run `DATABASE_URL='…' npm run runtime:preflight`. This read-only check reports stable categories for missing roles, missing memberships, unexpected memberships, inheritance, login state, or elevated attributes without printing the URL or provider error. Run it separately against Preview and Production and retain sanitized output with the deployment SHA. CI creates separate migration-owner, runtime, and Better Auth logins and runs the same preflight, but disposable CI evidence does not establish Neon Production grants.
 
 Create separate secret values for Preview and Production. `AUTH_DATABASE_URL` must connect directly as `AUTH_DB_ROLE` (default `better_auth_runtime`), not through `SET ROLE`, and not as the application or owner login. Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates this privilege role as `NOLOGIN`; an authorized Neon/operator procedure must configure that exact role as `LOGIN NOINHERIT` without exposing its password. It must not be superuser, create-role, create-database, replication or bypass-RLS, and must have no role memberships. Preflight enforces these attributes. Business DAL queries explicitly enter the RLS application role with `SET LOCAL` inside a transaction. Never place an owner/direct URL in browser-visible variables.
 

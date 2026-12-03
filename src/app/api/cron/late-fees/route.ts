@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import {logWorkerFailure} from "@/lib/worker-error";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { asPlatformAdmin } from "@/lib/cron/platform-admin";
 
@@ -24,8 +25,7 @@ export async function GET(req: NextRequest) {
     const r = await asPlatformAdmin((c) => c.query<{ r: unknown }>("select public.run_late_fees_all() as r"));
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
-    // 🟢 Logs the exact error for debugging
-    console.error("[cron] late fees failed", (e as Error).message);
+    logWorkerFailure("late-fees",e);
     return NextResponse.json({ error: "Late-fee run failed" }, { status: 500 });
   }
 }

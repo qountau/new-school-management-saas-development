@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import {logWorkerFailure} from "@/lib/worker-error";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { asPlatformAdmin } from "@/lib/cron/platform-admin";
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
     );
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
-    console.error("[cron] renewals failed", (e as Error).message);
+    logWorkerFailure("platform-renewals",e);
     return NextResponse.json({ error: "Renewal run failed" }, { status: 500 });
   }
 }
