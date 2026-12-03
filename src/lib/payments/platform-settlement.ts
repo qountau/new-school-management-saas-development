@@ -43,14 +43,16 @@ export type ReconcileResult =
 const ROLE = /^[a-z_][a-z0-9_]{0,62}$/;
 
 export function platformProviderConfig(): AzamPayConfig | null {
+  const environment = process.env.PLATFORM_AZAMPAY_ENVIRONMENT?.trim().toLowerCase();
+  if (environment !== "sandbox" && environment !== "production") return null;
   const cfg: AzamPayConfig = {
-    environment: (process.env.PLATFORM_AZAMPAY_ENVIRONMENT ?? "sandbox") as "sandbox" | "production",
+    environment,
     appName: process.env.PLATFORM_AZAMPAY_APP_NAME?.trim() ?? "",
     clientId: process.env.PLATFORM_AZAMPAY_CLIENT_ID?.trim() ?? "",
     clientSecret: process.env.PLATFORM_AZAMPAY_CLIENT_SECRET?.trim() ?? "",
     apiKey: process.env.PLATFORM_AZAMPAY_API_KEY?.trim() ?? "",
   };
-  return cfg.clientId && cfg.clientSecret && cfg.apiKey ? cfg : null;
+  return cfg.appName && cfg.clientId && cfg.clientSecret && cfg.apiKey ? cfg : null;
 }
 
 /** Run `fn` inside a transaction as the dedicated settlement_service role. */

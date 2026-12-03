@@ -1,12 +1,12 @@
 # ShuleDesk remediation baseline — 3 December 2026
 
-## Current source of truth — post-PR #14
+## Current source of truth — post-PR #15
 
-- Live audited `master`: `e4aac404049e7caf02ad09ca92431b2324d12f68`; tree `942acc8d40d52430c814203e5b3d847edad6866a`.
-- PR #14 candidate `93b085a1da2e28a13917e358c8f7766f548ee8e3` passed all six mandatory jobs in run `47058650864`, including 20/20 production-built HTTPS Chromium acceptance.
-- PR #14 merged without a recorded formal review despite its explicit NOT READY / DO NOT MERGE warning. Post-merge master run `47059681104` passed all six mandatory jobs.
-- Live-master migration inventory: 57 immutable applied files; aggregate sorted content checksum `b0ccfe2bedac8b347a6e04e5c441757bfeab79486192cf7b9b2e7ffb22582deb`. This remediation leaves all 57 unchanged and adds only migration 58, `20261203000014_academic_concurrency_and_timetable_intervals.sql`; 58-file checksum `e28be920d2bba3dc336d6f7c9278df40760d8bb4917c9c7e9423f2bd274cd14b`.
-- TT-001, TERM-001 and DB-TEST-001 were opened by the post-PR14 audit. Remediation candidate `3da49ce9686a18b35d55395b28b9c577abef50bc` passed all six jobs in run `47063130317`, including fresh/upgrade/idempotent migration checks, restricted-role database/concurrency tests, security, build and 20/20 Chromium.
+- Live audited `master`: `1691ebd494fe693115baa0613a2df9d2c4757861`; tree `d41fc96af20b3d06f19c601a6a567ca241b34052`.
+- PR #15 candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed all six mandatory jobs twice in runs `47063561435` and `47064001648`, including 20/20 production-built HTTPS Chromium acceptance.
+- PR #15 merged without a recorded formal review despite its explicit NOT READY / DO NOT MERGE warning. Post-merge master run `47065029004` passed all six mandatory jobs.
+- Live-master migration inventory: 58 immutable files. This payment validation and E2E remediation adds no schema migration and leaves all 58 unchanged.
+- TT-001, TERM-001 and DB-TEST-001 remain implemented on master. Current work addresses fail-closed AzamPay expiry/environment/schema/reference validation and adds visible payment/fee/guardian lifecycle acceptance.
 - QA-002, governance, independent review and owner-controlled provider/Production evidence remain open.
 - Release decision: **NOT READY FOR PRODUCTION**.
 

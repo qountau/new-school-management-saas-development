@@ -1,6 +1,6 @@
-> **Current audit status — post-PR #14, 3 December 2026**
+> **Current audit status — post-PR #15, 3 December 2026**
 >
-> Current audited `master` is `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`), merge commit for PR #14. Candidate `93b085a1da2e28a13917e358c8f7766f548ee8e3` passed all six mandatory jobs in run `47058650864`; post-merge run `47059681104` passed all six jobs. PR #14 merged without a formal review despite its NOT READY / DO NOT MERGE warning. Historical PR #11–#13 evidence below remains chronology. Live master has 57 immutable migrations; this remediation branch adds forward-only migration 58. QA-002, GOV-001/GOV-002, independent review and owner-controlled provider/Production gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+> Current audited `master` is `1691ebd494fe693115baa0613a2df9d2c4757861` (tree `d41fc96af20b3d06f19c601a6a567ca241b34052`), merge commit for PR #15. Candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed all six mandatory jobs twice in runs `47063561435` and `47064001648`; post-merge master run `47065029004` passed all six jobs. PR #15 merged without a formal review despite its NOT READY / DO NOT MERGE warning. Historical PR #11–#14 evidence below remains chronology. Live master has 58 immutable migrations; this payment/E2E remediation adds no schema migration. QA-002, GOV-001/GOV-002, independent review and owner-controlled provider/Production gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Post-PR #7 release-readiness report — 2026-12-02
 

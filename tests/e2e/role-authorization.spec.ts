@@ -69,6 +69,14 @@ test("platform checkout API rejects unauthorized, malformed and cross-tenant att
  response=await owner.request.post("/api/payments/platform/checkout",{data:{school_id:fixture.school_id,invoice_id:fixture.cross_invoice_id,phone:"0712345678",mno_provider:"Airtel"}});expect([403,404]).toContain(response.status());await owner.close();
 });
 
+test("guardian access revocation immediately removes and restores child visibility",async({browser})=>{
+ const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const fixture=(await db.query(`select st.id student_id,g.id guardian_id,sg.active from public.students st join public.student_guardians sg on sg.school_id=st.school_id and sg.student_id=st.id join public.guardians g on g.school_id=sg.school_id and g.id=sg.guardian_id where st.first_name='Claim' and st.last_name='Child' and g.email=$1`,[E2E_PARENT_EMAIL])).rows[0];await db.end();expect(fixture).toBeTruthy();
+ const parent=await browser.newPage();await login(parent,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD);await parent.goto("/my-children");await expect(parent.getByText("Claim Child",{exact:false}).first()).toBeVisible();
+ const admin=await browser.newPage();await login(admin,E2E_ROLE_USERS.school_admin,E2E_ROLE_PASSWORD);await admin.goto(`/students/${fixture.student_id}?tab=guardians`);const guardianRow=admin.getByRole("row").filter({hasText:"Browser Parent"});await guardianRow.getByRole("button",{name:"Revoke",exact:true}).click();let dialog=admin.getByRole("dialog");await dialog.getByRole("button",{name:"Revoke",exact:true}).click();await expect(dialog).toBeHidden();await admin.reload();await expect(guardianRow.getByText("Access revoked",{exact:true})).toBeVisible();
+ await parent.reload();await expect(parent.getByText("Claim Child",{exact:false})).toHaveCount(0);const revokedDb=new pg.Client({connectionString:process.env.DATABASE_URL});await revokedDb.connect();expect((await revokedDb.query("select active from public.student_guardians where student_id=$1 and guardian_id=$2",[fixture.student_id,fixture.guardian_id])).rows[0].active).toBe(false);await revokedDb.end();
+ await guardianRow.getByRole("button",{name:"Restore",exact:true}).click();dialog=admin.getByRole("dialog");await dialog.getByRole("button",{name:"Restore",exact:true}).click();await expect(dialog).toBeHidden();await parent.reload();await expect(parent.getByText("Claim Child",{exact:false}).first()).toBeVisible();await admin.close();await parent.close();
+});
+
 test("maintained role matrix enforces browser route boundaries",async({browser})=>{
  const expectations=[
   [E2E_EMAIL,E2E_PASSWORD,"/settings",true],

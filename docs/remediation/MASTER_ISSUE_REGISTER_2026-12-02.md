@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Current audited `master` is PR #14 merge `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`) with 57 migrations. PR #14 candidate `93b085a1da2e28a13917e358c8f7766f548ee8e3` passed run `47058650864`; post-merge run `47059681104` passed all six jobs. PR #14 nevertheless merged without a formal review despite its NOT READY / DO NOT MERGE warning, extending the PR #11–#13 governance chronology. DOC-005 recurred again after merge. This remediation adds migration 58 for TT-001/TERM-001 and a restricted-role DB suite for DB-TEST-001. QA-002, GOV-001/GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+> Current audited `master` is PR #15 merge `1691ebd494fe693115baa0613a2df9d2c4757861` (tree `d41fc96af20b3d06f19c601a6a567ca241b34052`) with 58 migrations. PR #15 candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed runs `47063561435` and `47064001648`; post-merge run `47065029004` passed all six jobs. PR #15 nevertheless merged without a formal review despite its NOT READY / DO NOT MERGE warning, extending the governance chronology. DOC-005 recurred after merge. Current work hardens AzamPay expiry/environment/schema/reference validation and expands payment/fee/guardian E2E acceptance without changing the 58 migrations. QA-002, GOV-001/GOV-002, independent review and owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # ShuleDesk master issue register — 2026-12-02
 
@@ -50,10 +50,13 @@ Allowed issue outcomes are `RESOLVED`, `BLOCKED — OWNER ACTION REQUIRED`, or `
 | 40 | E2E-FILE-001 | P2 | File upload browser locator ambiguously matched two controls | RESOLVED | Stable `#up-file` selector passed PR #12 exact-head runs; E2E-FILE-002 tracks the later action race |
 | 41 | E2E-FILE-002 | P1 | File deletion test reloaded before the server-action response completed | RESOLVED | Deterministic completion passed two exact-head hosted runs |
 | 42 | SUP-002 | P1 | Support-reply insert policy did not bind author identity or platform provenance | RESOLVED | Forward migration and restricted-role tests passed two exact-head hosted runs |
-| 43 | DOC-005 | P1 | Active baseline drift recurred after PR #13 and again after PR #14 merged | RESOLVED | Post-PR14 baseline reconciled; candidate `3da49ce` passed run `47063130317`; history retained |
+| 43 | DOC-005 | P1 | Active baseline drift recurred after PR #13, PR #14 and PR #15 merged | OPEN | Post-PR15 baseline reconciled in this candidate; exact-head evidence pending; history retained |
 | 44 | TT-001 | P1 | Timetable resource conflicts compared period IDs instead of overlapping clock intervals | RESOLVED | Forward-only migration 58 uses half-open intervals and school/year/day transaction locks; passed hosted run `47063130317` |
 | 45 | TERM-001 | P1 | Current term/year and parent date invariants were not serialized against concurrent writes | RESOLVED | Migration 58 parent/child row locking plus deterministic two-connection test; passed hosted run `47063130317` |
 | 46 | DB-TEST-001 | P1 | Migration 57 had static source assertions but no focused PostgreSQL behavior/concurrency suite | RESOLVED | `tests/db/academic-workflows.test.mjs` added; hosted database evidence passed in `47063130317` |
+| 47 | PAY-002 | P1 | AzamPay token expiry defaulted to an assumed 55-minute lifetime when missing | RESOLVED | Provider expiry is required, parseable and usable; focused HTTP-contract tests added |
+| 48 | PAY-003 | P1 | Platform AzamPay environment silently defaulted to sandbox | RESOLVED | Explicit `sandbox` or `production` is required together with complete platform credentials |
+| 49 | PAY-004 | P1 | Provider checkout/status bodies were cast without runtime schema validation and status IDs were not bound to the requested transaction | RESOLVED | Runtime schemas reject missing/ambiguous responses and status identifiers require an exact match |
 
 ## Current-prompt ID crosswalk
 

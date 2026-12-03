@@ -30,10 +30,14 @@ import type {
   MnoCheckoutResponse,
   TransactionStatusRequest,
   TransactionStatusResponse,
-  TokenEnvelope,
   OrderOutcome,
 } from "./types";
-import { mapAzamPayStatus, extractAmount, extractReference } from "./types";
+import {
+  AzamPaySchemaError,
+  mapAzamPayStatus, extractAmount, extractReference,
+  parseMnoCheckoutResponse, parseTokenEnvelope, parseTransactionStatusResponse,
+  transactionReferenceMatches,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // Error
@@ -93,22 +97,25 @@ async function fetchToken(cfg: AzamPayConfig): Promise<CachedToken> {
       );
     }
 
-    let json: TokenEnvelope;
+    let json: ReturnType<typeof parseTokenEnvelope>;
     try {
-      json = JSON.parse(text) as TokenEnvelope;
-    } catch {
-      throw new AzamPayError("Invalid token response (not JSON)", "parse-error", res.status);
+      json = parseTokenEnvelope(JSON.parse(text) as unknown);
+    } catch (error) {
+      const message = error instanceof AzamPaySchemaError
+        ? "Invalid token response schema"
+        : "Invalid token response (not JSON)";
+      throw new AzamPayError(message, "parse-error", res.status);
     }
 
-    const accessToken = json.data?.accessToken;
-    if (!accessToken || typeof accessToken !== "string") {
-      throw new AzamPayError("Token response missing accessToken", "no-token", res.status);
+    const accessToken = json.data.accessToken;
+    const providerExpiry = Date.parse(json.data.expire);
+    if (!Number.isFinite(providerExpiry)) {
+      throw new AzamPayError("Token response has invalid expiry", "invalid-expiry", res.status);
     }
-
-    // expire is an ISO 8601 datetime string
-    const expiresAt = json.data?.expire
-      ? new Date(json.data.expire).getTime() - TOKEN_EXPIRY_SKEW_MS
-      : Date.now() + 55 * 60_000; // default 55 minutes if not parseable
+    const expiresAt = providerExpiry - TOKEN_EXPIRY_SKEW_MS;
+    if (expiresAt <= Date.now()) {
+      throw new AzamPayError("Token response expiry is not usable", "invalid-expiry", res.status);
+    }
 
     return { accessToken, expiresAt };
   } catch (e) {
@@ -186,7 +193,9 @@ async function apiCall<T>(
     const text = await res.text();
     let parsed: Record<string, unknown>;
     try {
-      parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      const value = text ? JSON.parse(text) as unknown : {};
+      if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not an object");
+      parsed = value as Record<string, unknown>;
     } catch {
       throw new AzamPayError(`Invalid JSON response (HTTP ${res.status})`, "parse-error", res.status);
     }
@@ -253,7 +262,7 @@ export async function mnoCheckout(
     throw new AzamPayError("externalId is required and must be ≤128 characters", "validation-error");
   }
 
-  return apiCall<MnoCheckoutResponse>(cfg, "POST", AZAMPAY_PATHS.mnoCheckout, {
+  const response = await apiCall<unknown>(cfg, "POST", AZAMPAY_PATHS.mnoCheckout, {
     accountNumber: input.accountNumber,
     amount: input.amount,
     currency: input.currency,
@@ -261,6 +270,11 @@ export async function mnoCheckout(
     externalId: input.externalId,
     additionalProperties: input.additionalProperties ?? {},
   });
+  try {
+    return parseMnoCheckoutResponse(response);
+  } catch {
+    throw new AzamPayError("Invalid checkout response schema", "parse-error");
+  }
 }
 
 /**
@@ -275,7 +289,17 @@ export async function transactionStatus(
     throw new AzamPayError("pgReferenceId and bankName are required", "validation-error");
   }
   const qs = `pgReferenceId=${encodeURIComponent(params.pgReferenceId)}&bankName=${encodeURIComponent(params.bankName)}`;
-  return apiCall<TransactionStatusResponse>(cfg, "GET", AZAMPAY_PATHS.transactionStatus, undefined, qs, 1);
+  const raw = await apiCall<unknown>(cfg, "GET", AZAMPAY_PATHS.transactionStatus, undefined, qs, 1);
+  let response: TransactionStatusResponse;
+  try {
+    response = parseTransactionStatusResponse(raw);
+  } catch {
+    throw new AzamPayError("Invalid transaction status response schema", "parse-error");
+  }
+  if (!transactionReferenceMatches(response, params.pgReferenceId)) {
+    throw new AzamPayError("Transaction status reference mismatch", "reference-mismatch");
+  }
+  return response;
 }
 
 /**

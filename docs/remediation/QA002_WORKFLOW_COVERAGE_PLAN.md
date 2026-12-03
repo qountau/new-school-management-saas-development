@@ -2,7 +2,7 @@
 
 > **Current audit status — 3 December 2026**
 >
-> This remains a plan, not a pass report. Live audited `master` is PR #14 merge `e4aac404049e7caf02ad09ca92431b2324d12f68` (tree `942acc8d40d52430c814203e5b3d847edad6866a`) with 57 migrations. Candidate run `47058650864` and post-merge run `47059681104` passed all six mandatory jobs, but PR #14 merged without a formal review despite its NOT READY warning. This remediation branch adds migration 58 and PostgreSQL behavior/concurrency coverage for TT-001, TERM-001 and DB-TEST-001. The wider operation/negative rows below remain incomplete, including attendance correction/audit, exam approval/publication/role visibility, complete finance/provider states, communications retry/deduplication, recovery/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY FOR PRODUCTION**.
+> This remains a plan, not a pass report. Live audited `master` is PR #15 merge `1691ebd494fe693115baa0613a2df9d2c4757861` (tree `d41fc96af20b3d06f19c601a6a567ca241b34052`) with 58 migrations. Candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed all six jobs twice in runs `47063561435` and `47064001648`; post-merge run `47065029004` also passed. PR #15 had no formal review despite its NOT READY warning. This remediation expands visible payment reversal/partial-payment, issued-fee immutability and guardian-revocation acceptance, but wider attendance, results, provider, communications, recovery and high-impact tenant-negative rows remain incomplete. QA-002 is **OPEN** and the release is **NOT READY FOR PRODUCTION**.
 
 Baseline inspected: merged `master` `3cc2b603f563c08860da488737433cd6e3dcae48` (3 December 2026 audit baseline). Migration inventory: 55 immutable files; aggregate content SHA-256 `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`. Inventory at baseline: 79 App Router pages/handlers, 26 server-action modules, 20 DAL files, two workflows.
 
@@ -26,14 +26,14 @@ This is an execution plan and evidence matrix, not a claim that route loading eq
 | Academics/timetable | PARTIAL | Subject create and slot create/duplicate in `academics-timetable.spec.ts` | Year/term/class/stream UI lifecycle; slot edit/delete and teacher/room/cross-tenant conflicts |
 | Attendance | PARTIAL | Teacher submission/reload and accountant denial in `attendance-exams.spec.ts` | Whole-class batch, correction/reason/audit, foreign-class tampering |
 | Exams/results | PARTIAL | Exam create and valid/out-of-range marks in `attendance-exams.spec.ts` | Submit/approve/publish, ranking, guardian/student visibility, post-publish and tenant negatives |
-| Fees/finance | PARTIAL | Manual payment/allocation and expense create/void in `finance-lifecycle.spec.ts` | Fee setup, invoice generation, installments, receipt/reversal/refund/unmatched workflows and broader negatives |
+| Fees/finance | PARTIAL | Manual and partial payment/allocation, authorized reversal with restored balance, issued-fee immutability, and expense create/void in `finance-lifecycle.spec.ts` | Full fee setup/invoice/installment/refund/unmatched lifecycles and broader negatives |
 | Online payment | PARTIAL | Unauthorized, malformed and stale-token no-side-effect paths in `payments-storage.spec.ts` | Controlled provider pending/confirmed/failed/mismatch/replay/reconciliation UI paths |
 | Private files | PARTIAL | UI upload, exact metadata/bytes, denial and delete lifecycle in `payments-storage.spec.ts` | Invalid/expired/mismatch/quota/concurrent confirmation and failed-delete retry browser paths; real R2 remains owner-only |
 | Communications | PARTIAL | Announcement publish and queued SMS in `communications-support.spec.ts` | Draft, notification read state, dispatch success/failure/retry/deduplication |
 | Support | PARTIAL | Member create/reply/author/reload/resolve in `communications-support.spec.ts` | Platform-side reply UI and invalid transition/direct tenant negatives |
 | Reports/exports | PARTIAL | Student CSV scope and denial in `communications-support.spec.ts` | Other exposed exports, exact filters/content and audit evidence |
 | Platform/MFA | PARTIAL | Real TOTP enrollment and invalid code in `platform-mfa.spec.ts` | Recovery-code single use, replay/lockout, fresh step-up and sensitive action enforcement |
-| Staff authorization | PARTIAL | Approval/rejection, checkout negatives and route matrix in `role-authorization.spec.ts` | Already-reviewed, direct cross-school, reviewer-role and additional high-impact write negatives |
+| Staff authorization | PARTIAL | Approval/rejection, checkout negatives, guardian child-access revoke/restore, and route matrix in `role-authorization.spec.ts` | Already-reviewed, direct cross-school, reviewer-role and additional high-impact write negatives |
 
 `PARTIAL` never means resolved. A row becomes complete only after its missing operations have exact hosted production-built HTTPS evidence with persistence, reload and authorization assertions.
 
