@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. The current remediation adds deterministic action completion and a forward-only support-reply identity policy; exact-final hosted evidence is pending. QA-002, DOC-005, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Post-PR #7 implementation summary — 2026-12-02
 
@@ -10,7 +10,7 @@ Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b
 
 PR #8 and PR #9 were merged externally even though release evidence was incomplete. Master `2c738e5` therefore became the required fresh baseline. The current work corrects production-browser transport with ephemeral HTTPS, makes staff review submission hydration-safe, verifies exact persisted membership/role/audit outcomes, adds every exposed representative role to deterministic fixtures, and mechanically enforces the independent/fail-closed CI graph. No Production/provider/governance setting or applied migration changed.
 
-Local evidence at the current code candidate includes typecheck, lint, 208/208 unit tests, fresh 55/55 migrations, auth preflight and 182/182 DB tests. Hosted exact-final evidence and full QA-002 browser depth are pending; classification remains **NOT READY**.
+Historical pre-PR #12 evidence included typecheck, lint, 208/208 unit tests, fresh 55/55 migrations, auth preflight and 182/182 DB tests. The current remediation branch has 56 migrations and newer test totals; exact-final hosted evidence and full QA-002 browser depth remain pending, so classification remains **NOT READY**.
 
 Baseline: merged `master` `a19b2b769dafcedbd873537b155366e372a0fef2`.
 

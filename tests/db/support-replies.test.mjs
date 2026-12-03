@@ -36,6 +36,16 @@ describe("support ticket replies",()=>{
   const row=(await root("select school_id,ticket_id,body,author_user_id from public.ticket_replies where id=$1",[inserted.id])).rows[0];
   assert.deepEqual(row,{school_id:schoolA,ticket_id:ticketA,body,author_user_id:U.ownerA});
  });
+ test("database policy rejects spoofed authors and school-member platform flags",async()=>{
+  await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Spoofed author',$3)",[schoolA,ticketA,U.ownerB]),error=>error.code==="42501");
+  await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id,from_platform) values($1,$2,'Forged platform reply',$3,true)",[schoolA,ticketA,U.ownerA]),error=>error.code==="42501");
+  assert.equal((await root("select count(*)::int n from public.ticket_replies where body in ('Spoofed author','Forged platform reply')")).rows[0].n,0);
+ });
+ test("platform administrator can write only a correctly attributed platform reply",async()=>{
+  const inserted=(await as(U.platform,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id,from_platform) values($1,$2,'Platform response',$3,true) returning id",[schoolA,ticketA,U.platform])).rows[0];
+  assert.deepEqual((await root("select school_id,ticket_id,author_user_id,from_platform from public.ticket_replies where id=$1",[inserted.id])).rows[0],{school_id:schoolA,ticket_id:ticketA,author_user_id:U.platform,from_platform:true});
+  await assert.rejects(as(U.platform,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id,from_platform) values($1,$2,'Spoofed platform author',$3,true)",[schoolA,ticketA,U.ownerA]),error=>error.code==="42501");
+ });
  test("restricted member cannot attach a reply to another school's ticket",async()=>{
   await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Cross tenant reply',$3)",[schoolB,ticketB,U.ownerA]),error=>error.code==="42501");
   await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Mismatched tenant reply',$3)",[schoolA,ticketB,U.ownerA]),error=>error.code==="23503");

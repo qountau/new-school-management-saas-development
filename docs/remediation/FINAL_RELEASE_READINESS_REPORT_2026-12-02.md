@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. The current remediation adds deterministic action completion and a forward-only support-reply identity policy; exact-final hosted evidence is pending. QA-002, DOC-005, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Post-PR #7 release-readiness report — 2026-12-02
 
@@ -21,7 +21,7 @@ NAV-001 and SUB-UI-001 are corrected; STAFF-UI-001 boundary corrections pass loc
 ## Repository status
 
 - Baseline: merged PR #7 commit `a19b2b769dafcedbd873537b155366e372a0fef2`.
-- Migrations: 55 forward-only files; no new migration was needed for the post-PR UI/authorization corrections.
+- Migrations: audited master had 55 forward-only files; this remediation adds one forward-only support-reply policy migration for 56 total and edits none of the applied files.
 - NAV-001: resolved with canonical navigation traversal and positive/negative visibility tests.
 - STAFF-UI-001: OPEN; required/trimmed 3–300 application and SQL boundaries pass, but hosted browser approval remains pending instead of completing.
 - SUB-UI-001: resolved with role-aware rendering and independent API/SQL enforcement.

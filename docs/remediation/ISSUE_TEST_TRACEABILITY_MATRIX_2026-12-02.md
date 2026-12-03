@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. The current remediation adds deterministic action completion and a forward-only support-reply identity policy; exact-final hosted evidence is pending. QA-002, DOC-005, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # Issue-to-test traceability matrix — 2026-12-02
 
@@ -679,24 +679,51 @@ Each issue section contains every mandatory field. `External verification` is in
 - **Finding:** `replyTicketAction()` named four `ticket_replies` columns but supplied three expressions and parameters, producing SQLSTATE 42601.
 - **Implementation:** Preserve `requireSchool()` and restricted `withUser(ctx.userId, ...)`; insert four parameters including `ctx.userId`; preserve safe error mapping and support-detail revalidation.
 - **Test files/cases:** `tests/db/support-replies.test.mjs` exact school/ticket/body/author insert and two cross-tenant denials; `tests/e2e/communications-support.spec.ts` create/reply/persist/reload/resolve/reload flow.
-- **Actual result:** Focused restricted-role DB tests passed 2/2 locally. Hosted run `47048827749` proved reply persistence/author assertions before exposing an exact visible-label defect in the later resolve step; exact-final run is pending.
+- **Actual result:** Focused restricted-role DB tests passed, and the complete browser support journey passed on PR #12 head `acba472319aad06945c14cd77fd98645e482b3c8` in runs `47049939005` and `47050250674`.
 - **Security/independent review:** No owner connection or RLS bypass was added. Composite tenant FK and restricted-role RLS are asserted. Raw SQL errors remain mapped by `safe()`.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## E2E-PAY-001
 - **Priority:** P1
 - **Finding:** The stale-token assertion queried nonexistent `public.payments.gateway_reference`; that field belongs to `public.gateway_orders`.
 - **Implementation:** Use a valid-length stale public token, query `gateway_orders.public_token`, and compare before/after counts for orders, payments, allocations, receipts, gateway events and settlement verifications.
 - **Test files/cases:** `tests/e2e/payments-storage.spec.ts` unauthorized checkout, malformed invoice and stale public status capability.
-- **Actual result:** Hosted run `47048827749` passed this browser case; exact-final candidate evidence remains pending because later source/test changes reset the requirement.
+- **Actual result:** PR #12 head `acba472319aad06945c14cd77fd98645e482b3c8` passed this browser case in exact-head runs `47049939005` and `47050250674`.
 - **Security/independent review:** No schema/migration change was made. The test does not synthesize provider confirmation or call a live provider.
-- **Status:** OPEN
+- **Status:** RESOLVED
 
 ## E2E-FILE-001
 - **Priority:** P2
 - **Finding:** `/file/i` matched both document type and file input, causing strict-mode failure.
 - **Implementation:** Target stable `#up-file`; retain normal UI signed PUT/confirm/download/delete lifecycle, exact bytes/hash/size, restricted access and durable deletion-state checks against local S3 only.
 - **Test files/cases:** `tests/e2e/payments-storage.spec.ts`; existing `tests/storage/files-storage.test.mjs` lifecycle/retry coverage.
-- **Actual result:** Hosted run `47048827749` passed upload, metadata, reload, exact-byte download and denial, then correctly exposed that deletion is durable (`deleted`) rather than physical row removal. The assertion now follows the canonical durable lifecycle; exact-final run is pending.
+- **Actual result:** The stable `#up-file` locator and upload/metadata/download path passed on PR #12 head in runs `47049939005` and `47050250674`. The distinct post-merge delete-action race is tracked as E2E-FILE-002.
 - **Security/independent review:** Harness endpoint remains the local in-memory S3 fixture. Signed URLs, tenant key scope, metadata confirmation and private access were not weakened.
+- **Status:** RESOLVED
+
+## E2E-FILE-002
+- **Priority:** P1
+- **Finding:** The browser test reloaded immediately after delete confirmation, aborting its own Next server-action POST before durable deletion completed.
+- **Implementation:** Await the delete dialog's successful close, then boundedly poll the exact file row for `deletion_status='deleted'` and one attempt before reloading and asserting UI/API/DB state.
+- **Test files/cases:** `tests/e2e/payments-storage.spec.ts` private upload/download/delete lifecycle; `tests/storage/files-storage.test.mjs` durable deletion/retry contract.
+- **Actual result:** Master run `47050860663` failed 1/20 with the delete POST recorded as status -1. The deterministic completion correction is implemented; exact-final hosted evidence is pending.
+- **Security/independent review:** No sleep, retry, reduced assertion or production component change was introduced. Private storage, signed URLs, authorization and durable deletion semantics remain unchanged.
+- **Status:** OPEN
+
+## SUP-002
+- **Priority:** P1
+- **Finding:** The historical `ticket_replies_insert` RLS policy checked membership/platform administration but did not bind `author_user_id` to `auth.uid()` or reserve `from_platform=true` for platform administrators.
+- **Implementation:** New forward-only migration `20261203000012_support_reply_identity_policy.sql` replaces only the insert policy: every author must equal `auth.uid()`; school members may write ordinary replies; platform-origin replies require platform administration.
+- **Test files/cases:** `tests/db/support-replies.test.mjs` covers member success, spoofed author denial, forged platform flag denial, correctly attributed platform success, spoofed platform author denial, foreign school denial and composite school/ticket mismatch.
+- **Actual result:** Fresh disposable migration applied 56/56 and focused restricted-role support tests passed 4/4. Full migration/DB/hosted evidence is pending.
+- **Security/independent review:** Historical migrations are untouched. The application action continues to use `requireSchool()`, `withUser(ctx.userId, ...)` and explicit `ctx.userId`; the policy adds defense in depth without owner-role bypass.
+- **Status:** OPEN
+
+## DOC-005
+- **Priority:** P1
+- **Finding:** Active remediation reports and README identified the PR #11 merge as current, described PR #12 as unmerged and omitted the post-merge master failure.
+- **Implementation:** Reconcile all active report banners, current baseline, issue register, traceability matrix, QA-002 status and README pointer while retaining historical run evidence below clearly current top matter.
+- **Test files/cases:** `tests/unit/traceability.test.mjs` register/matrix equality and evidence-field checks; documentation review against GitHub PR/run metadata.
+- **Actual result:** Current top matter now identifies master `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, PR #12 exact-head successes and failed master run `47050860663`. Exact-final document/test evidence is pending.
+- **Security/independent review:** Documentation continues to separate repository doubles from owner-controlled provider/Production acceptance and does not expose secret values.
 - **Status:** OPEN
