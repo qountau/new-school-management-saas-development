@@ -6,7 +6,7 @@ export async function login(page:Page,email:string,password:string){
  await page.locator('[name="email"]').fill(email);
  await page.locator('[name="password"]').fill(password);
  await page.getByRole("button",{name:/sign in/i}).click();
- await expect(page).toHaveURL(/\/(dashboard|join|platform|security\/two-factor)/,{timeout:30_000});
+ await expect(page).toHaveURL(/\/(dashboard|join|platform|two-factor|security\/two-factor)/,{timeout:30_000});
 }
 
 export async function query<T extends pg.QueryResultRow=pg.QueryResultRow>(text:string,params:unknown[]=[]):Promise<T[]>{
@@ -16,8 +16,8 @@ export async function query<T extends pg.QueryResultRow=pg.QueryResultRow>(text:
 }
 
 export async function schoolFixture(){
- const [row]=await query<{school_id:string;year_id:string;term_id:string;class_id:string;stream_id:string;subject_id:string;student_id:string}>(`
-  select s.id school_id, ay.id year_id,t.id term_id,c.id class_id,st.id stream_id,su.id subject_id,p.id student_id
+ const [row]=await query<{school_id:string;year_id:string;term_id:string;class_id:string;stream_id:string;subject_id:string;student_id:string;invoice_id:string}>(`
+  select s.id school_id, ay.id year_id,t.id term_id,c.id class_id,st.id stream_id,su.id subject_id,p.id student_id,(select i.id from public.platform_subscription_invoices i where i.school_id=s.id and i.invoice_number='PSI-E2E-001') invoice_id
   from public.schools s join public.academic_years ay on ay.school_id=s.id and ay.name='E2E 2026'
   join public.terms t on t.school_id=s.id and t.name='E2E Term 1'
   join public.classes c on c.school_id=s.id and c.name='E2E Standard 1'

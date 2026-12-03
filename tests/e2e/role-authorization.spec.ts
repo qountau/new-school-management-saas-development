@@ -7,7 +7,7 @@ async function login(page:Page,email:string,password:string){
  await page.locator('[name="email"]').fill(email);
  await page.locator('[name="password"]').fill(password);
  await page.getByRole("button",{name:/sign in/i}).click();
- await expect(page).toHaveURL(/\/(dashboard|join|platform|security\/two-factor)/,{timeout:30_000});
+ await expect(page).toHaveURL(/\/(dashboard|join|platform|two-factor|security\/two-factor)/,{timeout:30_000});
 }
 
 async function staffRequestEvidence(email:string){

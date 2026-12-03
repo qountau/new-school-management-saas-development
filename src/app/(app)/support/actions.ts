@@ -20,7 +20,7 @@ export async function createTicketAction(_p: ActionState, fd: FormData): Promise
     }), fd);
     if (!p.ok) return p.state;
     await withUser(ctx.userId, (db) => db.query(
-      "insert into public.support_tickets (school_id, subject, body, category, priority, created_by) values ($1,$2,$3,$4,$5)",
+      "insert into public.support_tickets (school_id, subject, body, category, priority, created_by) values ($1,$2,$3,$4,$5,$6)",
       [ctx.schoolId, p.data.subject, p.data.body, p.data.category, p.data.priority, ctx.userId]));
     revalidatePath("/support");
     return done("sup.created");
