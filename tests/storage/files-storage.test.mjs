@@ -7,6 +7,7 @@ import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { createS3TestServer } from "./s3-test-server.mjs";
 
+process.env.NODE_ENV="test";
 process.env.R2_ENDPOINT = "http://127.0.0.1:4569";
 process.env.R2_BUCKET = "test-bucket";
 process.env.R2_ACCESS_KEY_ID = "S3RVER";
