@@ -5,7 +5,7 @@
 **Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
 **Current phase:** Phase 1 — Better Auth authentication and database readiness
 **Current issue:** AUTH-003 — Authentication database role isolation
-**Current status:** `IMPLEMENTED — NOT VERIFIED`
+**Current status:** `VERIFICATION FAILED`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -32,7 +32,7 @@ Migration 59 and the dynamic installed-adapter unique/index/FK contract passed e
 
 ## Current implementation — AUTH-003
 
-The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. A catalog-wide restricted-role test now verifies that `better_auth_runtime` has no direct relation/sequence privileges outside `better_auth`, can execute only the identity bridge and TOTP replay functions, and lacks schema creation authority. Hosted PostgreSQL verification is pending.
+The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. Diagnostic annotations were added for relation, sequence, SECURITY DEFINER function and schema privilege mismatches while preserving every strict assertion. AUTH-003 remains failed until the exact unexpected privilege is corrected and all gates rerun.
 
 ## Files changed in this program
 

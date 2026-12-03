@@ -22,24 +22,30 @@ test("Better Auth role has only the catalog privileges required by its adapter a
     where n.nspname in ('public','auth') and c.relkind in ('r','p','v','m','f')
       and has_table_privilege('better_auth_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
     order by n.nspname,c.relname`)).rows;
+  if(relations.length)console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);
   assert.deepEqual(relations,[],"auth login must not have direct business relation privileges");
   const sequences=(await c.query(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ('public','auth') and c.relkind='S'
       and has_sequence_privilege('better_auth_runtime',c.oid,'USAGE,SELECT,UPDATE') order by n.nspname,c.relname`)).rows;
+  if(sequences.length)console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);
   assert.deepEqual(sequences,[],"auth login must not have business sequence privileges");
   const functions=(await c.query(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname in ('public','auth','better_auth') and p.prosecdef and has_function_privilege('better_auth_runtime',p.oid,'EXECUTE')
     order by n.nspname,p.proname,pg_get_function_identity_arguments(p.oid)`)).rows;
-  assert.deepEqual(functions,[
+  const allowedFunctions=[
     {nspname:"better_auth",proname:"consume_totp_code",arguments:"p_user text, p_digest text, p_ttl_seconds integer"},
     {nspname:"public",proname:"sync_better_auth_identity",arguments:"p_id uuid, p_email text, p_name text"},
-  ]);
+  ];
+  if(JSON.stringify(functions)!==JSON.stringify(allowedFunctions))console.log(`::error title=AUTH-003 unexpected SECURITY DEFINER privileges::${JSON.stringify(functions)}`);
+  assert.deepEqual(functions,allowedFunctions);
   const schemas=(await c.query(`select has_schema_privilege('better_auth_runtime','better_auth','USAGE') better_auth_usage,
     has_schema_privilege('better_auth_runtime','better_auth','CREATE') better_auth_create,
     has_schema_privilege('better_auth_runtime','public','CREATE') public_create,
     has_schema_privilege('better_auth_runtime','auth','CREATE') auth_create`)).rows[0];
-  assert.deepEqual(schemas,{better_auth_usage:true,better_auth_create:false,public_create:false,auth_create:false});
+  const allowedSchemas={better_auth_usage:true,better_auth_create:false,public_create:false,auth_create:false};
+  if(JSON.stringify(schemas)!==JSON.stringify(allowedSchemas))console.log(`::error title=AUTH-003 unexpected schema privileges::${JSON.stringify(schemas)}`);
+  assert.deepEqual(schemas,allowedSchemas);
 });
 
 test("credential, session, verification and MFA tables are isolated from application role", async () => {
