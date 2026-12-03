@@ -2,11 +2,11 @@ import {expect,test} from "@playwright/test";
 import {E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
 import {login,query,schoolFixture} from "./helpers";
 
-const today="2026-12-03";
+const today=new Date().toISOString().slice(0,10);
 
 test("teacher submits attendance once and persisted status survives reload",async({browser})=>{
  const f=await schoolFixture();const page=await browser.newPage();await login(page,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);await page.goto(`/attendance/take?class=${f.class_id}&stream=${f.stream_id}&date=${today}`);
- const student=page.getByRole("listitem").filter({hasText:"Claim Child"});await student.getByLabel("Absent").check();await page.getByRole("button",{name:/submit attendance/i}).click();await expect(page.getByText(/attendance.*saved/i)).toBeVisible();await page.reload();await expect(student.getByText("Absent",{exact:true})).toBeVisible();
+ const student=page.getByRole("listitem").filter({hasText:"Claim Child"});await student.getByLabel("Absent").check();await page.getByRole("button",{name:/submit attendance/i}).click();await expect.poll(async()=>await query("select status from public.attendance_records where school_id=$1 and student_id=$2 and date=$3",[f.school_id,f.student_id,today])).toEqual([{status:"absent"}]);await page.reload();await expect(student.getByText("Absent",{exact:true})).toBeVisible();
  expect(await query("select status from public.attendance_records where school_id=$1 and student_id=$2 and date=$3",[f.school_id,f.student_id,today])).toEqual([{status:"absent"}]);
  await expect(page.getByRole("button",{name:/submit attendance/i})).toHaveCount(0);
  const accountant=await browser.newPage();await login(accountant,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await accountant.goto(`/attendance/take?class=${f.class_id}&date=${today}`);await expect(accountant.getByRole("heading",{name:"Access denied"})).toBeVisible();

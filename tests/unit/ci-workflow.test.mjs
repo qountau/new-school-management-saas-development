@@ -26,6 +26,9 @@ test("maintained GitHub actions are immutable Node 24 runtime revisions",()=>{
  assert.equal(actionRefs.length,10);
  for(const [,action,sha] of actionRefs){assert.match(sha,/^[0-9a-f]{40}$/);assert.equal(sha,action==="actions/checkout"?checkoutSha:setupNodeSha);}
  assert.doesNotMatch(workflow,/actions\/(?:checkout|setup-node)@(?:v|main|master)/);
+ for(const [,sha] of workflow.matchAll(/^\s*uses:\s+[^@\s]+@([^\s]+)/gm))assert.match(sha,/^[0-9a-f]{40}$/);
+ assert.match(workflow,/actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2 \(Node 24\)/);
+ assert.match(workflow,/gitleaks\/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3\.0\.0 \(Node 24\)/);
 });
 
 test("production browser acceptance uses genuine disposable HTTPS in front of next start",()=>{

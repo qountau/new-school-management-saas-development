@@ -2,11 +2,11 @@ import {expect,test} from "@playwright/test";
 import {E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
 import {login,query,schoolFixture} from "./helpers";
 
-const today="2026-12-03";
+const today=new Date().toISOString().slice(0,10);
 
 test("accountant records exact payment and invoice balance persists after reload",async({browser})=>{
  const f=await schoolFixture();const page=await browser.newPage();await login(page,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await page.goto(`/finance/payments/new?student=${f.student_id}`);
- await page.getByLabel("Amount (TZS)").fill("25000.00");await page.getByLabel("Received on").fill(today);await page.getByLabel("Method").selectOption("cash");await page.getByLabel("Payer name").fill("E2E Parent");await page.getByRole("button",{name:/review payment/i}).click();const confirm=page.getByRole("dialog");await expect(confirm.getByText("25,000.00",{exact:false})).toBeVisible();await confirm.getByRole("button",{name:/confirm.*record/i}).click();await expect(page).toHaveURL(/\/finance\/payments\/[0-9a-f-]+/);await page.reload();await expect(page.getByText(/25,000/).first()).toBeVisible();
+ await page.getByLabel("Amount (TZS)").fill("25000.00");await page.getByLabel("Date received").fill(today);await page.getByLabel("Method").selectOption("cash");await page.getByLabel("Paid by").fill("E2E Parent");await page.getByRole("button",{name:/review payment/i}).click();const confirm=page.getByRole("dialog");await expect(confirm.getByText("25,000.00",{exact:false})).toBeVisible();await confirm.getByRole("button",{name:"Record payment",exact:true}).click();await expect(page).toHaveURL(/\/finance\/payments\/[0-9a-f-]+/);await page.reload();await expect(page.getByText(/25,000/).first()).toBeVisible();
  const rows=await query<{amount:string;alloc:string}>(`select p.amount::text amount,coalesce(sum(pa.amount),0)::text alloc from public.payments p left join public.payment_allocations pa on pa.payment_id=p.id and pa.school_id=p.school_id where p.school_id=$1 and p.student_id=$2 and p.payer_name='E2E Parent' group by p.id,p.amount`,[f.school_id,f.student_id]);expect(rows).toEqual([{amount:"25000.00",alloc:"25000.00"}]);
  const teacher=await browser.newPage();await login(teacher,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);await teacher.goto("/finance/payments/new");await expect(teacher.getByRole("heading",{name:"Access denied"})).toBeVisible();await page.close();await teacher.close();
 });
