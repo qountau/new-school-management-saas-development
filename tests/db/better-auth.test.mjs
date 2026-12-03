@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const privilegeDiagnostic=(category,value)=>{mkdirSync("test-results",{recursive:true});writeFileSync("test-results/auth-role-privileges.json",JSON.stringify({category,value},null,2));};
+const privilegeQuery=async(text)=>{try{return await c.query(text);}catch(error){privilegeDiagnostic("query_error",{message:error instanceof Error?error.message:"unknown query error"});throw error;}};
 before(() => c.connect());
 after(() => c.end());
 
@@ -16,6 +19,39 @@ test("every migrated Better Auth identity retains its business UUID", async () =
 });
 
 test("Better Auth login is non-admin, non-inheriting and has no role memberships",async()=>{const role=(await c.query(`select rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolinherit,rolreplication,rolbypassrls from pg_roles where rolname='better_auth_runtime'`)).rows[0];assert.deepEqual(role,{rolcanlogin:true,rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolinherit:false,rolreplication:false,rolbypassrls:false});assert.equal((await c.query(`select count(*)::int n from pg_auth_members m join pg_roles r on r.oid=m.member where r.rolname='better_auth_runtime'`)).rows[0].n,0);});
+
+test("Better Auth role has only the catalog privileges required by its adapter and identity bridge",async()=>{
+  const relations=(await privilegeQuery(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname in ('public','auth') and c.relkind in ('r','p','v','m','f')
+      and has_table_privilege('better_auth_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    order by n.nspname,c.relname`)).rows;
+  if(relations.length){privilegeDiagnostic("relations",relations);console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);}
+  assert.deepEqual(relations,[],"auth login must not have direct business relation privileges");
+  const sequences=(await privilegeQuery(`with candidate as materialized (
+      select n.nspname,c.relname,c.oid from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname in ('public','auth') and c.relkind='S'
+    ) select nspname,relname from candidate
+      where has_sequence_privilege('better_auth_runtime',oid,'USAGE,SELECT,UPDATE') order by nspname,relname`)).rows;
+  if(sequences.length){privilegeDiagnostic("sequences",sequences);console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);}
+  assert.deepEqual(sequences,[],"auth login must not have business sequence privileges");
+  const functions=(await privilegeQuery(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname in ('public','auth','better_auth') and p.prosecdef and has_function_privilege('better_auth_runtime',p.oid,'EXECUTE')
+    order by n.nspname,p.proname,pg_get_function_identity_arguments(p.oid)`)).rows;
+  const allowedFunctions=[
+    {nspname:"better_auth",proname:"consume_totp_code",arguments:"p_user text, p_digest text, p_ttl_seconds integer"},
+    {nspname:"public",proname:"sync_better_auth_identity",arguments:"p_id uuid, p_email text, p_name text"},
+  ];
+  if(JSON.stringify(functions)!==JSON.stringify(allowedFunctions)){privilegeDiagnostic("security_definer_functions",functions);console.log(`::error title=AUTH-003 unexpected SECURITY DEFINER privileges::${JSON.stringify(functions)}`);}
+  assert.deepEqual(functions,allowedFunctions);
+  const schemas=(await privilegeQuery(`select has_schema_privilege('better_auth_runtime','better_auth','USAGE') better_auth_usage,
+    has_schema_privilege('better_auth_runtime','better_auth','CREATE') better_auth_create,
+    has_schema_privilege('better_auth_runtime','public','CREATE') public_create,
+    has_schema_privilege('better_auth_runtime','auth','CREATE') auth_create`)).rows[0];
+  const allowedSchemas={better_auth_usage:true,better_auth_create:false,public_create:false,auth_create:false};
+  if(JSON.stringify(schemas)!==JSON.stringify(allowedSchemas)){privilegeDiagnostic("schemas",schemas);console.log(`::error title=AUTH-003 unexpected schema privileges::${JSON.stringify(schemas)}`);}
+  assert.deepEqual(schemas,allowedSchemas);
+});
 
 test("credential, session, verification and MFA tables are isolated from application role", async () => {
   await c.query("begin");

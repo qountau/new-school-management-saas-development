@@ -1,70 +1,83 @@
-> **Current audit status — post-PR #15, 3 December 2026**
->
-> Current audited `master` is `1691ebd494fe693115baa0613a2df9d2c4757861` (tree `d41fc96af20b3d06f19c601a6a567ca241b34052`), merge commit for PR #15. Candidate `e6263f3c2924bebcc5182918c2f03cc66379b5d1` passed all six mandatory jobs twice in runs `47063561435` and `47064001648`; post-merge master run `47065029004` passed all six jobs. PR #15 merged without a formal review despite its NOT READY / DO NOT MERGE warning. Historical PR #11–#14 evidence below remains chronology. Live master has 58 immutable migrations; this payment/E2E remediation adds no schema migration. QA-002, GOV-001/GOV-002, independent review and owner-controlled provider/Production gates remain open. Decision: **NOT READY FOR PRODUCTION**.
+# ShuleDesk Architecture and Dependency Map
 
-# ShuleDesk current architecture and dependency map
+**Verified repository baseline:** `f8099de25f3453380251e6ecfd1b8df712521c02` (`origin/master`, PR #16 merge)
+**Inventory:** 58 immutable master migrations plus remediation migrations 59–60; Better Auth `1.7.29`; Node `22.x`
+**Release state:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
-## Current acceptance architecture
+This is the current Phase-0 map. Earlier dated reports remain historical evidence.
 
-Production-browser CI now builds once through Playwright's managed server command, runs `next start` on loopback HTTP `127.0.0.1:3101`, and exposes Chromium-facing `https://127.0.0.1:3100` through an ephemeral TLS reverse proxy. The proxy preserves external Host and forwards HTTPS protocol/port. `APP_URL` and Playwright `baseURL` are identical. Better Auth production HTTPS enforcement and Secure cookies are unchanged.
+## Historical evidence continuity
 
-Staff review now follows native form → Next server action → `requireSchool("members.manage")` → restricted `withUser` transaction → `review_staff_registration` → canonical membership/role/audit writes → path revalidation. No browser-to-database path or owner connection exists.
+- PR #7 merged baseline: `a19b2b769dafcedbd873537b155366e372a0fef2`.
+- PR #15 merged baseline: `1691ebd494fe693115baa0613a2df9d2c4757861`; tree `d41fc96af20b3d06f19c601a6a567ca241b34052`.
+- PR #15 post-merge workflow evidence: `47065029004`.
+- PR #16 subsequently merged as the current baseline `f8099de25f3453380251e6ecfd1b8df712521c02`; its exact candidate workflow was `47072004648`.
 
-The current remediation branch has 56 forward-only migrations: the 55-file audited master set plus `20261203000012_support_reply_identity_policy.sql`. That policy independently binds every support-reply author to `auth.uid()` and allows `from_platform=true` only for platform administrators; no historical migration is edited.
+These references preserve audit chronology; they do not convert missing independent review or owner-controlled acceptance into completion.
 
-CI mandatory gates are independent: Quality, Database and identity, Production browser acceptance, Security and repository policy, and Production build. `Required checks` evaluates all results under `always()` and fails closed.
+## Runtime and trust boundaries
 
-Verified from exact merged `master` commit `a19b2b769dafcedbd873537b155366e372a0fef2` (PR #7) on 2026-12-02. This document replaces its historical Supabase-era content; the architecture remains Neon PostgreSQL plus self-managed Better Auth.
-
-## Runtime layers
-
-| Layer | Primary paths | Enforcement boundary |
+| Layer | Principal paths | Dependency and enforcement boundary |
 |---|---|---|
-| Next.js App Router UI/actions | `src/app/**` | Server actions validate input and require user/school/platform context; UI visibility is never the sole authorization control. |
-| Better Auth | `src/lib/better-auth.ts`, `src/db/auth.ts`, `src/app/api/auth/[...all]` | Dedicated direct `better_auth_runtime` login, exact schema contract, email verification, recovery, sessions and MFA. |
-| Request context | `src/lib/context.ts`, `src/proxy.ts` | Resolves Better Auth session to `auth.users`, active school memberships, canonical role keys/permissions and platform-admin status. |
-| Application database | `src/db/index.ts`, `src/lib/db.ts` | Pooled app connection enters restricted `authenticated` role and transaction-local subject; no owner credential is used for request authorization. |
-| DAL/business actions | `src/dal/**`, route/action modules | Parameterized SQL under `withUser`; explicit permission checks plus PostgreSQL RLS/security-definer guards. |
-| Canonical schema | `db/migrations/*.sql` | 55 forward migrations; constraints, composite tenant keys, RLS, safe security-definer functions, grants and audit records. |
-| Private storage | `src/dal/files.ts`, `src/lib/storage/**` | Reservation/quota, tenant-prefixed keys, checksum/metadata confirmation, short-lived signed URLs, durable deletion/retry and read-only dry-run. |
-| School payments | `src/lib/payments/gateway.ts`, `src/lib/payments/webhook.ts`, school payment routes | Per-school encrypted credentials, explicit environment, exact provider evidence and domain-bound one-time settlement token. |
-| Platform billing | `src/lib/payments/platform-*`, platform payment routes | Separate credentials/tables/token domain, leased reconciliation and late-payment review. |
-| Messaging | `src/lib/mail.ts`, `src/lib/sms/**` | Strict SMTP readiness; Beem outbox with bounded dispatch/retry. Provider acceptance remains external. |
-| Scheduled work | `src/app/api/cron/**`, `vercel.json`, `.github/workflows/reconcile-payments.yml` | Bearer authentication, Node runtime, 60-second route caps, leases/idempotency and five-minute reconciliation workflow. |
-| Verification | `tests/**`, `scripts/**`, `.github/workflows/ci.yml` | Unit, auth, DB, storage, browser, migration, RLS/static SQL, secret/history, dependency and production-build gates. |
+| Next.js App Router UI | `src/app/(app)/**`, `src/components/**` | Renders product workflows. Visibility is convenience only and never authorization. |
+| Server actions and API routes | action files and 43 route/action modules under `src/app` | Validate untrusted form/body/query/ID input; require authenticated school/platform context before DAL/provider calls. |
+| Better Auth | `src/lib/better-auth.ts`, `src/db/auth.ts`, `src/app/api/auth/[...all]/route.ts` | Sole application authentication authority for credentials, verification, recovery, sessions, MFA and rate limits. Uses dedicated auth database URL/login and `better_auth` schema. |
+| Identity/context | `src/lib/context.ts`, `src/proxy.ts`, `src/lib/permissions.ts` | Maps Better Auth identity to `auth.users`, active memberships, selected school, canonical roles/permissions and platform administration. |
+| Application database boundary | `src/db/index.ts`, `src/lib/db.ts` | Pooled PostgreSQL connection; restricted `authenticated` request role and transaction-local identity. Role/identity state must not leak through pool reuse. |
+| DAL | 20 modules under `src/dal` | Parameterized queries and server-only domain reads/writes under trusted context. |
+| PostgreSQL policy/domain layer | `db/migrations/*.sql` | Composite school keys, RLS, constraints, triggers, security-definer functions, audit, locks and idempotency. Migration/admin credentials are not runtime authorization. |
+| Authentication readiness | `src/lib/auth-db-readiness.ts`, `src/lib/database-target.ts`, `scripts/auth-db-preflight.mts` | Read-only target/schema/role/privilege checks; must fail closed without revealing connection data. |
+| Finance | `src/dal/finance.ts`, `src/dal/payments.ts`, `src/lib/payments/**`, payment routes | Provider evidence → strict runtime parsing → exact identity/amount/currency → domain-bound settlement token → atomic database state. School fees and platform subscriptions remain separate domains. |
+| Messaging | `src/lib/mail*`, `src/lib/sms/**`, communication DAL/actions | SMTP configuration/delivery and Beem transactional/outbox submission. Configured, enabled, submitted and externally delivered are distinct states. |
+| Private storage | `src/dal/files.ts`, `src/lib/storage/**`, file routes | School-owned metadata, constrained signed upload/download, tenant-prefixed keys, checksums, quota and durable cleanup. |
+| Workers | `src/app/api/cron/**`, worker libraries, `vercel.json`, reconciliation workflow | Bearer authorization, bounded batches, leases, retries, idempotency and privileged role contracts. Schedule declaration does not prove execution. |
+| Verification | `tests/**`, `scripts/**`, `.github/workflows/ci.yml` | Unit, migration, restricted PostgreSQL, auth, storage, RLS, security, production build and HTTPS Chromium gates. Provider doubles are not real-provider acceptance. |
 
-## Provisioning and identity chains
+## Identity and tenant flow
 
-### School provisioning
+1. Better Auth validates the user and session against the dedicated `better_auth` schema.
+2. Server context resolves the business identity and active membership from trusted server state.
+3. Effective school identity is selected only from memberships; client IDs/cookies remain untrusted selectors.
+4. Server actions/routes enforce explicit permission requirements.
+5. `withUser` opens a transaction and sets request identity/role locally.
+6. RLS, constraints and secure functions independently enforce membership, tenant relationships and business invariants.
+7. Transaction completion or rollback clears local identity before pool reuse.
 
-`/onboarding` → `registerSchool` server action → `withUser` → `public.register_school()` → authoritative platform-admin/self-service policy → school/settings/main campus/default roles/owner membership/audit in one transaction.
+Required adversarial proof includes forged school/entity IDs, inactive/revoked membership, guardian/student links, cross-school CRUD/export/file/finance/API/action/worker access, and concurrent requests sharing the pool.
 
-Platform provisioning uses `/platform/schools/new` → platform-admin action → `public.platform_create_school()` → school, canonical owner membership and subscription. Platform status and school tenant authorization remain separate.
+## Elevated PostgreSQL identities
 
-### Staff onboarding
+| Identity | Intended scope | Prohibited scope |
+|---|---|---|
+| Migration/direct owner | forward migrations and explicit administration | deployed request authorization |
+| `authenticated` | ordinary business requests under RLS | superuser/BYPASSRLS, auth secrets, unrestricted privileged functions |
+| `better_auth_runtime` | direct CRUD needed by Better Auth in `better_auth` | school, student, finance and inherited elevated roles |
+| `settlement_service` | narrow verified settlement/reconciliation functions | arbitrary administration or untrusted direct access |
+| `maintenance_service` | narrow cleanup/maintenance functions | unrelated student/finance access |
 
-`/join` → staff-only request action → `public.request_staff_registration()` → pending request. `/settings/staff-requests` navigation, page and actions require canonical `members.manage`; `public.review_staff_registration()` independently enforces it and creates canonical active `school_memberships` plus `membership_roles` with audit. Migration 55 removed effective legacy `school_members` assumptions. Rejection reasons are trimmed and constrained to 3–300 characters in application and SQL.
+Every role and SECURITY DEFINER function remains subject to Phase 4 catalog and behavior verification.
 
-### Parent onboarding
+## Core product dependency chains
 
-Authorized school user creates a student-specific guardian invitation → opaque token returned once while only its hash is stored → `/claim` → `public.claim_guardian_invitation()` → guardian/student/school link plus constrained parent membership. Expiry, revocation, replay, wrong-account and cross-school boundaries are database-enforced; generic staff invite codes never grant parent access.
+- **School onboarding:** authenticated user → onboarding action → restricted transaction → `register_school` → school/settings/default roles/owner membership/audit.
+- **Staff onboarding:** join request → pending registration → authorized review → canonical membership/roles/audit.
+- **Guardian portal:** invitation hash → authenticated claim → guardian/student/school link → parent-scoped RLS; revocation must remove visibility immediately.
+- **Academics:** school year/term/class/stream/subject/teacher relationships → database constraints and migration 58 locking for current-state and timetable intervals.
+- **School finance:** fee structure → immutable issued invoice → provider/manual payment → allocation/receipt → retained reversal/reconciliation evidence.
+- **Platform billing:** platform invoice → separately authorized checkout/provider credentials → leased reconciliation → subscription update.
+- **Files:** authorized reservation → constrained upload → metadata confirmation → authorized short-lived download → referenced-safe deletion/cleanup.
+- **Notifications:** domain event/outbox → atomic claim → provider submission with attempt identity → bounded delivery/retry reporting.
 
-## Financial chains
+## Configuration and operational dependencies
 
-### School fee settlement
+- `DATABASE_URL` is the pooled application target; `DATABASE_URL_UNPOOLED` is required for migrations; `AUTH_DATABASE_URL` is the dedicated Better Auth login to the intended same database.
+- Target fingerprints improve endpoint/database comparison but do not replace Neon control-plane evidence.
+- Node is repository-pinned to 22.x; actual Vercel runtime remains owner-evidenced.
+- Health output must be sanitized and distinguish local validity from external provider operation.
+- GitHub exact-head checks are necessary; enforced rulesets, independent review and bypass prevention remain owner governance evidence.
 
-School checkout action → provider order → AzamPay status verification → exact amount/currency/identifier evidence → school-domain settlement token → atomic gateway-order/payment/allocation/receipt/audit update. Unverifiable or late evidence enters the school unmatched-payment workflow.
+## Current confirmed gap entering Phase 1
 
-### Platform subscription settlement
+The live Better Auth missing-table report conflicts with the repository's existing schema migrations. The code must prove target, schema, exact adapter contract, role and privileges separately. No duplicate schema or Production migration is justified by the error alone.
 
-All active members may read plan/usage data. Only `settings.manage` holders or platform administrators receive the checkout control. The API rechecks authorization and invoice/school binding before provider readiness, while `public.create_platform_checkout()` remains the final independent database boundary. Platform checkout then uses separate provider credentials/order tables → five-minute leased reconciliation → exact provider evidence → platform-domain settlement token → platform payment/receipt/invoice/subscription renewal. It cannot write school-fee settlement state.
-
-## Elevated database roles
-
-- `authenticated`: ordinary request role under RLS.
-- `better_auth_runtime`: direct Better Auth schema access only; no business/finance access or role inheritance.
-- `settlement_service`: NOLOGIN token/settlement boundary.
-- `maintenance_service`: NOLOGIN worker/cleanup boundary.
-- Migration owner/direct URL: explicit migration operations only; absent from deployed request source.
-
-All request role changes are transaction-local. Security-definer functions use fixed safe search paths and narrow grants. Production/provider acceptance remains owner-controlled and cannot be inferred from local or CI tests.
+A separate confirmed Phase-7 gap is retained in the master register: health currently checks only two Beem variable names and does not accurately expose sender validation, secret fallback or dispatch enablement. It must not be fixed out of sequence before earlier issues complete.
