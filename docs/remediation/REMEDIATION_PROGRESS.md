@@ -32,7 +32,7 @@ Migration 59 and the dynamic installed-adapter unique/index/FK contract passed e
 
 ## Current implementation — AUTH-003
 
-The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. Diagnostic annotations were added for relation, sequence, SECURITY DEFINER function and schema privilege mismatches while preserving every strict assertion. AUTH-003 remains failed until the exact unexpected privilege is corrected and all gates rerun.
+The existing role attributes, membership isolation, direct Better Auth lifecycle and selected business-table denials are correct. The first catalog-wide verification run `47087091277` failed in `npm run test:db`; all other jobs, including 24 Chromium cases, passed, but Required checks correctly failed. The remote log archive is inaccessible from this environment and the check annotation did not include the Node assertion detail. Diagnostic annotations did not survive the Node test reporter into GitHub annotations. The test now writes a sanitized privilege-category artifact on mismatch, and CI preserves database failure evidence for diagnosis while keeping every strict assertion. AUTH-003 remains failed until the exact unexpected privilege is corrected and all gates rerun.
 
 ## Files changed in this program
 

@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import pg from "pg";
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const privilegeDiagnostic=(category,value)=>{mkdirSync("test-results",{recursive:true});writeFileSync("test-results/auth-role-privileges.json",JSON.stringify({category,value},null,2));};
 before(() => c.connect());
 after(() => c.end());
 
@@ -22,12 +24,12 @@ test("Better Auth role has only the catalog privileges required by its adapter a
     where n.nspname in ('public','auth') and c.relkind in ('r','p','v','m','f')
       and has_table_privilege('better_auth_runtime',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
     order by n.nspname,c.relname`)).rows;
-  if(relations.length)console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);
+  if(relations.length){privilegeDiagnostic("relations",relations);console.log(`::error title=AUTH-003 unexpected relation privileges::${JSON.stringify(relations)}`);}
   assert.deepEqual(relations,[],"auth login must not have direct business relation privileges");
   const sequences=(await c.query(`select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname in ('public','auth') and c.relkind='S'
       and has_sequence_privilege('better_auth_runtime',c.oid,'USAGE,SELECT,UPDATE') order by n.nspname,c.relname`)).rows;
-  if(sequences.length)console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);
+  if(sequences.length){privilegeDiagnostic("sequences",sequences);console.log(`::error title=AUTH-003 unexpected sequence privileges::${JSON.stringify(sequences)}`);}
   assert.deepEqual(sequences,[],"auth login must not have business sequence privileges");
   const functions=(await c.query(`select n.nspname,p.proname,pg_get_function_identity_arguments(p.oid) arguments
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
@@ -37,14 +39,14 @@ test("Better Auth role has only the catalog privileges required by its adapter a
     {nspname:"better_auth",proname:"consume_totp_code",arguments:"p_user text, p_digest text, p_ttl_seconds integer"},
     {nspname:"public",proname:"sync_better_auth_identity",arguments:"p_id uuid, p_email text, p_name text"},
   ];
-  if(JSON.stringify(functions)!==JSON.stringify(allowedFunctions))console.log(`::error title=AUTH-003 unexpected SECURITY DEFINER privileges::${JSON.stringify(functions)}`);
+  if(JSON.stringify(functions)!==JSON.stringify(allowedFunctions)){privilegeDiagnostic("security_definer_functions",functions);console.log(`::error title=AUTH-003 unexpected SECURITY DEFINER privileges::${JSON.stringify(functions)}`);}
   assert.deepEqual(functions,allowedFunctions);
   const schemas=(await c.query(`select has_schema_privilege('better_auth_runtime','better_auth','USAGE') better_auth_usage,
     has_schema_privilege('better_auth_runtime','better_auth','CREATE') better_auth_create,
     has_schema_privilege('better_auth_runtime','public','CREATE') public_create,
     has_schema_privilege('better_auth_runtime','auth','CREATE') auth_create`)).rows[0];
   const allowedSchemas={better_auth_usage:true,better_auth_create:false,public_create:false,auth_create:false};
-  if(JSON.stringify(schemas)!==JSON.stringify(allowedSchemas))console.log(`::error title=AUTH-003 unexpected schema privileges::${JSON.stringify(schemas)}`);
+  if(JSON.stringify(schemas)!==JSON.stringify(allowedSchemas)){privilegeDiagnostic("schemas",schemas);console.log(`::error title=AUTH-003 unexpected schema privileges::${JSON.stringify(schemas)}`);}
   assert.deepEqual(schemas,allowedSchemas);
 });
 
