@@ -4,8 +4,8 @@
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Baseline / current branch head at Phase 0 completion:** `f8099de25f3453380251e6ecfd1b8df712521c02`
 **Current phase:** Phase 1 — Better Auth authentication and database readiness
-**Current issue:** AUTH-001 — Better Auth database target and schema mismatch
-**Current status:** `ROOT CAUSE CONFIRMED`
+**Current issue:** AUTH-002 — Better Auth 1.7.29 schema compatibility
+**Current status:** `IMPLEMENTING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -22,19 +22,13 @@
 - Established the permanent master register, progress memory, feature preservation register, engineering decisions and final-report scaffold.
 - Reconciled `ARCHITECTURE_AND_DEPENDENCY_MAP.md` to the current baseline.
 
-## Current investigation — AUTH-001
+## AUTH-001 completion
 
-### Evidence already inspected
+Exact head `ed52438eab2e983749a0588b24d8fcb6125fc7bd` passed workflow `47085484737`: Quality, Database and identity, Production browser acceptance, Security and repository policy, Production build and Required checks. The disposable database job performed fresh migration, approved-target fingerprint generation, isolated-login preflight, upgrade checks and Better Auth schema/lifecycle/role-denial tests. AUTH-001 is `VERIFIED COMPLETE` at the code level. The Production target/migration/credential operation remains separately blocked on owner access.
 
-- `package.json`: Better Auth `1.7.29`; Node `22.x`; complete test scripts.
-- `src/lib/auth-db-readiness.ts`: read-only six-table/selected-column/role/privilege probe, safe public categories.
-- `src/app/api/health/route.ts`: sanitized auth readiness and database-target check.
-- `.github/workflows/ci.yml`: disposable PostgreSQL fresh migrations and isolated `better_auth_runtime` login.
-- Existing auth schema/readiness/lifecycle/HTTP tests and migrations are present.
+## Current investigation — AUTH-002
 
-### Confirmed root cause boundary
-
-The repository already creates the required Better Auth tables. A live “table missing” failure must not be worked around with duplicate schema. The likely boundary is wrong target, unapplied migrations, wrong role/privileges, or an unverified adapter-contract mismatch. Repository verification must identify these separately and fail closed; Production correction remains owner-controlled.
+The installed model metadata marks `twoFactor.secret` as indexed, while the migrated schema omitted that index. Existing contract coverage did not inspect adapter `index`/`references` metadata. Forward-only migration 59 adds the missing index, and the schema test now dynamically validates every unique/index/FK declaration. No historical migration was changed.
 
 ## Files changed in this program
 
@@ -47,7 +41,9 @@ The repository already creates the required Better Auth tables. A live “table 
 
 ## Migrations
 
-None added or modified. Inventory remains 58.
+- Added `db/migrations/20261203000015_better_auth_schema_contract.sql` as forward-only migration 59.
+- Purpose: add the Better Auth 1.7.29-declared `twoFactor.secret` index.
+- Historical migrations 1–58 remain unmodified.
 
 ## Tests executed in this program
 
@@ -57,6 +53,8 @@ None added or modified. Inventory remains 58.
 - Corrected rerun `npm test`: 218 passed, 0 failed, 0 skipped.
 - `git diff --check`: passed.
 
+- AUTH-002 implementation local rerun: typecheck, lint, all 218 unit tests, and `git diff --check` passed.
+
 Prior run `47072004648` remains historical baseline evidence, not evidence for future edits.
 
 ## Remaining work
@@ -65,4 +63,4 @@ AUTH-001 through DOC-001 remain governed by the master register. GOV-001 is bloc
 
 ## Exact next action
 
-For AUTH-001, compare migrations and installed Better Auth 1.7.29 adapter expectations at the level of tables, columns, types, nullability, primary/unique keys, indexes and foreign keys; inspect current preflight/test gaps; then add the focused failing contract test before any implementation correction.
+Run typecheck/lint/unit checks, then use exact-head hosted disposable PostgreSQL to verify fresh migration, upgrade safety, all dynamic Better Auth schema constraints, dedicated-role lifecycle behavior and related regression suites. Do not advance to AUTH-003 unless all pass.

@@ -44,6 +44,13 @@
 - **Reason:** A green build does not establish multi-tenant correctness, governance, provider acceptance or Production health.
 - **Consequence:** Independent review and owner-controlled environment evidence remain open after CI passes.
 
+## ED-008 — Align schema through a forward-only adapter-contract migration
+
+- **Decision:** Add migration 59 for the missing Better Auth 1.7.29 `twoFactor.secret` index and derive contract assertions from installed model metadata.
+- **Reason:** Historical migrations are immutable, and hard-coded checks had missed an indexed adapter field.
+- **Alternatives rejected:** editing migration 1, ignoring adapter metadata, duplicating tables, or broad schema regeneration.
+- **Consequence:** Fresh and upgrade migration paths must both pass dynamic unique/index/FK contract tests before AUTH-002 completes.
+
 ## Decision log protocol
 
 Add a decision before or with any material architecture, security, data-model, provider-contract or user-visible behavior change. Record rejected alternatives and consequences; do not use this file to retroactively justify an untested shortcut.

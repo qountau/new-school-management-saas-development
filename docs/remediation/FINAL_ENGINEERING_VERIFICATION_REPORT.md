@@ -16,7 +16,7 @@ Phase 0 is complete. Current source already contains substantial prior hardening
 
 - Remote master verified at `f8099de25f3453380251e6ecfd1b8df712521c02`.
 - Working branch fast-forwarded to the same commit before edits.
-- 58 immutable migrations.
+- Master has 58 immutable migrations; remediation migration 59 adds the Better Auth 1.7.29-declared `twoFactor.secret` index without modifying history.
 - PR #16 exact candidate run `47072004648` passed but PR #16 was merged by another actor without a submitted review.
 
 ## C. Issue-by-issue resolution

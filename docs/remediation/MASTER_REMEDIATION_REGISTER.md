@@ -20,7 +20,7 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 - The working branch was fast-forwarded to that commit before this program began. No branch switch, force push, deployment, Production operation, or provider setting change occurred.
 - PR #16 was merged by another actor without a submitted GitHub review. Its exact candidate checks passed in run `47072004648`.
 - GitHub rulesets API returned `[]`. Classic branch-protection inspection returned HTTP 403, so the repository evidence does not prove enforced protection. Owner governance action remains separate.
-- The repository contains 58 immutable migration files. No new migration has been introduced by this program.
+- Master contains 58 immutable migration files. The remediation branch adds forward-only migration 59, `20261203000015_better_auth_schema_contract.sql`; no historical migration is modified.
 - Better Auth dependency is `1.7.29`; Node is pinned to `22.x` in `package.json` and CI.
 
 ## Sequential issue register
@@ -28,8 +28,8 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
 | 0 | BASE-001 | P0 | Architecture discovery, current baseline, dependency map and preservation memory | VERIFIED COMPLETE | Repository/ref inventory, architecture map and four permanent memory files established at `f8099de`; substantive work starts with AUTH-001 |
-| 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | ROOT CAUSE CONFIRMED | Verify exact adapter contract, target, dedicated login, all schema objects and fail-closed preflight in disposable PostgreSQL; Production migration/credentials remain owner-controlled |
-| 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | NOT STARTED | Exact schema inventory plus fresh/upgrade PostgreSQL and adapter lifecycle tests |
+| 1 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
+| 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | IMPLEMENTING | Dynamic contract test now covers every adapter unique/index/reference field; migration 59 adds the missing `twoFactor.secret` index; disposable PostgreSQL verification pending |
 | 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | NOT STARTED | Restricted-login positive/negative PostgreSQL tests and readiness probes |
 | 4 | AUTH-004 | P0 | Registration, verification, recovery and reset delivery semantics | NOT STARTED | HTTP/lifecycle tests; real SMTP acceptance remains owner-controlled |
 | 5 | AUTH-005 | P0 | Sessions, expiry/revocation, lockout, MFA and TOTP replay prevention | NOT STARTED | Lifecycle/browser/database tests; authenticator acceptance remains owner-controlled |
@@ -64,29 +64,40 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 
 The permanent dated register `MASTER_ISSUE_REGISTER_2026-12-02.md` retains prior IDs including PAY-001–PAY-004, TT-001, TERM-001, DB-TEST-001, SUP-001/SUP-002, GOV-002 and QA-002. They are not erased. Their implementations and run links must be re-used as evidence only after the corresponding current issue is re-verified.
 
-## Current issue — AUTH-001
+## Completed issue — AUTH-001
 
-### Established defect
+### Root cause
 
-The reported live runtime cannot find one or more Better Auth tables while this repository already defines `better_auth.user`, `session`, `account`, `verification`, `twoFactor`, and `rateLimit`. Therefore the failure is an environment/schema-target alignment failure until evidence proves an adapter/schema defect. Creating duplicate tables or changing Production is prohibited.
+The reported live runtime cannot find one or more Better Auth tables while this repository already defines `better_auth.user`, `session`, `account`, `verification`, `twoFactor`, and `rateLimit`. The repository defect class is target/migration/login/privilege misalignment, not absent migration source. Creating duplicate tables would hide rather than resolve that boundary.
 
-### Root-cause branches to prove
+### Existing implementation verified
 
-1. `AUTH_DATABASE_URL` targets a different database/endpoint from the migrated application target.
-2. The deployed auth credential is not the intended direct `better_auth_runtime` login.
-3. The 58 migrations were not applied to that target.
-4. The login lacks schema/table/sequence privileges.
-5. The installed adapter contract differs from the migrated schema.
+- `src/lib/database-target.ts` compares normalized endpoint, port and database and supports an owner-approved non-secret fingerprint.
+- `src/lib/auth-db-readiness.ts` and `scripts/auth-db-preflight.mts` fail closed for wrong database, shared login, unexpected/indirect/elevated/inherited auth role, missing schema/tables/core columns and insufficient CRUD privileges.
+- `src/db/auth.ts` requires a dedicated expected auth login in production.
+- Health output exposes only stable categories; raw errors and connection values are suppressed.
+- The installed Better Auth adapter executes against the migrated schema through the dedicated login, and that login is denied unrelated business tables/roles.
 
-### Completion evidence required
+### Verification
 
-- exact Better Auth 1.7.29 PostgreSQL schema contract;
-- safe target identity comparison;
-- six-table, column/type/nullability/key/index/FK inspection;
-- dedicated-login and unrelated-business-data denial;
-- registration/login/session/verification/recovery/MFA behavior;
-- missing/wrong target/role/permission fail-closed tests;
-- fresh and upgrade migration checks in disposable PostgreSQL;
-- focused tests, relevant regression suites and exact-head hosted evidence.
+- Local `npm run typecheck` and `npm run lint`: passed.
+- Local corrected `npm test`: 218 passed, 0 failed, 0 skipped, including target and readiness negatives.
+- Exact head `ed52438eab2e983749a0588b24d8fcb6125fc7bd`, workflow `47085484737`: all required jobs passed. The Database and identity job performed fresh migration, fingerprint generation, isolated-login preflight, migration upgrade checks, restricted PostgreSQL suites, Better Auth adapter lifecycle/schema tests and storage tests.
+- Production browser acceptance, security/RLS, production build and required-check aggregation also passed.
 
-Production migration, credential and live-health evidence will remain `BLOCKED — EXTERNAL ACCESS REQUIRED` even after repository completion.
+### External boundary
+
+The repository cannot prove which Neon target the deployed service uses or apply migrations/change credentials there. The owner must compare the effective application/auth endpoints to the approved fingerprint, run the read-only preflight with the intended direct `better_auth_runtime` login, apply approved migrations through the direct migration URL if needed, and confirm sanitized health. This external operation remains `BLOCKED — EXTERNAL ACCESS REQUIRED` and does not invalidate the verified code-level correction.
+
+## Current issue — AUTH-002
+
+### Root cause confirmed
+
+The installed Better Auth 1.7.29 model marks `twoFactor.secret` as indexed. The migrated schema had indexes for session/account user IDs, verification identifier, two-factor user ID and all unique model fields, but omitted the secret index. The existing adapter-contract test checked fields/types/required nullability, primary keys and only three hard-coded unique keys; it did not evaluate all `unique`, `index` or `references` metadata, so the drift was not detected.
+
+### Implementation
+
+- Migration 59 adds the missing index without changing or duplicating Better Auth tables.
+- `tests/auth/better-auth-schema.test.mjs` now derives every required unique/index/FK assertion from the installed adapter metadata, checks valid ready non-partial leading-column indexes, checks single-column uniqueness where declared, and checks FK targets/on-delete behavior where declared.
+
+Disposable fresh/upgrade PostgreSQL and adapter lifecycle verification is pending; status remains `IMPLEMENTING`.
