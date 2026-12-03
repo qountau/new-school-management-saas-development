@@ -36,6 +36,8 @@ test("worker roles execute their exact RPC contracts under the restricted login"
  assert.equal(typeof (await role("maintenance_service","select public.run_reminder_generation() r")).rows[0].r,"object");
  assert.equal((await role("sms_service","select public.recover_stale_sms(30,3) n")).rows[0].n,0);
  assert.deepEqual((await role("sms_service","select * from public.claim_sms_outbox(1)")).rows,[]);
+ assert.equal((await role("sms_service","select public.begin_sms_delivery('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002') ok")).rows[0].ok,false);
+ await assert.rejects(role("sms_service","select public.report_sms_delivery_owned('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','sent',null,null)"),/stale|already reported/i);
  assert.ok((await role("sms_service","select count(*)::int n from public.sms_setup_recipient('00000000-0000-4000-8000-000000000102')")).rows[0].n<=1);
  assert.equal((await role("settlement_service","select public.cleanup_settlement_tokens() n")).rows[0].n,0);
  assert.deepEqual((await role("settlement_service","select * from public.claim_platform_orders_for_reconciliation(1,1,interval '30 seconds')")).rows,[]);

@@ -1,33 +1,12 @@
 // Beem Africa SMS client (server-only). See https://beem.africa/blog/how-to-send-bulk-sms-without-breaking-a-sweat/
 import "server-only";
+import {type BeemSmsConfig} from "./config";
+export {beemSmsConfig,smsDispatchEnabled} from "./config";
 
-const BASE_URL = "https://apisms.beem.africa";
-const TIMEOUT_MS = 15_000;
-
-export type BeemSmsConfig = {
-  apiKey: string;
-  secretKey: string;
-  senderId: string;
-};
-
-export type BeemSendResult = {
-  requestId: string | null;
-  raw: Record<string, unknown> | null;
-};
-
-export function beemSmsConfig(): BeemSmsConfig | null {
-  const apiKey = process.env.BEEM_API_KEY?.trim();
-  // The demo integration refers to BEEM_SECRET_KEY; some setups use BEEM_API_SECRET. Accept both.
-  const secretKey = (process.env.BEEM_SECRET_KEY ?? process.env.BEEM_API_SECRET)?.trim();
-  const senderId = process.env.BEEM_SENDER_ID?.trim();
-  if (!apiKey || !secretKey || !senderId) return null;
-  if (senderId.length > 11) return null;
-  return { apiKey, secretKey, senderId };
-}
-
-export function smsDispatchEnabled(): boolean {
-  return process.env.SMS_DISPATCH_ENABLED?.trim().toLowerCase() === "on";
-}
+const BASE_URL="https://apisms.beem.africa";
+const TIMEOUT_MS=15_000;
+export type BeemSendResult={requestId:string|null;raw:Record<string,unknown>|null};
+export class BeemSmsError extends Error{constructor(public readonly outcome:"rejected"|"ambiguous",message:string){super(message);this.name="BeemSmsError";}}
 
 export async function beemSendSms(cfg: BeemSmsConfig, input: { to: string; message: string; clientId: string }): Promise<BeemSendResult> {
   const controller = new AbortController();
@@ -57,11 +36,12 @@ export async function beemSendSms(cfg: BeemSmsConfig, input: { to: string; messa
     }
     if (!res.ok) {
       const detail = (raw && (raw.message ?? raw.error ?? raw.description)) ? String(raw.message ?? raw.error ?? raw.description) : text.slice(0, 200) || res.statusText;
-      throw new Error(`Beem ${res.status}: ${detail}`);
+      throw new BeemSmsError("rejected",`Beem ${res.status}: ${detail}`);
     }
     const requestId = raw && (raw.request_id ?? raw.requestId ?? raw.message_id) != null ? String(raw.request_id ?? raw.requestId ?? raw.message_id) : null;
-    return { requestId, raw };
-  } finally {
-    clearTimeout(timer);
-  }
+    return {requestId,raw};
+  }catch(error){
+    if(error instanceof BeemSmsError)throw error;
+    throw new BeemSmsError("ambiguous",error instanceof Error&&error.name==="AbortError"?"Beem request timed out":"Beem transport outcome is unknown");
+  }finally{clearTimeout(timer);}
 }

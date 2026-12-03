@@ -104,6 +104,10 @@ export const auth = betterAuth({
             if(!consumed) throw new APIError("BAD_REQUEST",{message:"This two-factor code has already been used"});
           }
         },
+        after:async(session,context)=>{
+          const method=context?.path==="/two-factor/verify-totp"?"totp":context?.path==="/two-factor/verify-backup-code"?"backup_code":null;
+          if(method)await authPool.query(`insert into better_auth.session_assurance(session_id,user_id,mfa_verified_at,method) values($1,$2,now(),$3) on conflict(session_id) do update set mfa_verified_at=excluded.mfa_verified_at,method=excluded.method`,[session.id,session.userId,method]);
+        },
       },
     },
   },

@@ -1,6 +1,6 @@
 export type StorageConfigurationReadiness=
  |{ok:true;config:{endpoint:string;bucket:string;accessKeyId:string;secretAccessKey:string}}
- |{ok:false;code:"not_configured"|"configuration_incomplete"|"account_id_invalid"|"bucket_invalid"|"endpoint_invalid"};
+ |{ok:false;code:"not_configured"|"configuration_incomplete"|"account_id_invalid"|"bucket_invalid"|"endpoint_invalid"|"endpoint_insecure"};
 
 type Env=Record<string,string|undefined>;
 const ACCOUNT=/^[a-f0-9]{32}$/i;
@@ -15,6 +15,9 @@ export function storageConfigurationReadiness(env:Env=process.env as Env):Storag
  if(account&&!ACCOUNT.test(account))return{ok:false,code:"account_id_invalid"};
  if(!BUCKET.test(bucket))return{ok:false,code:"bucket_invalid"};
  let endpoint=customEndpoint||`https://${account}.r2.cloudflarestorage.com`;
- try{const parsed=new URL(endpoint);if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password||parsed.search||parsed.hash)throw new Error();endpoint=parsed.origin;}catch{return{ok:false,code:"endpoint_invalid"};}
+ try{const parsed=new URL(endpoint);if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password||parsed.search||parsed.hash)throw new Error();
+  if(parsed.protocol==="http:"&&(env.NODE_ENV!=="test"||!["127.0.0.1","localhost","::1"].includes(parsed.hostname)))return{ok:false,code:"endpoint_insecure"};
+  endpoint=parsed.origin;
+ }catch{return{ok:false,code:"endpoint_invalid"};}
  return{ok:true,config:{endpoint,bucket,accessKeyId,secretAccessKey}};
 }

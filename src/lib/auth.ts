@@ -36,7 +36,8 @@ export async function getUserEmail(userId:string):Promise<string|null>{const s=a
 export async function getAuthAssurance(userId:string):Promise<{twoFactorEnabled:boolean;fresh:boolean}|null>{
   const s=await auth.api.getSession({headers:await headers()});if(!s||s.user.id!==userId)return null;
   const user=s.user as typeof s.user&{twoFactorEnabled?:boolean};
-  return{twoFactorEnabled:user.twoFactorEnabled===true,fresh:Date.now()-new Date(s.session.createdAt).getTime()<=10*60*1000};
+  const assurance=(await authPool.query<{mfa_verified_at:Date}>(`select mfa_verified_at from better_auth.session_assurance where session_id=$1 and user_id=$2 and mfa_verified_at>now()-interval '10 minutes'`,[s.session.id,userId])).rows[0];
+  return{twoFactorEnabled:user.twoFactorEnabled===true,fresh:Boolean(assurance)};
 }
 
 export async function requestPasswordReset(email:string):Promise<DeliveryResult>{
