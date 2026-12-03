@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           if [ -f test-results/database-tests.log ]; then
-            diagnostic="$(tail -c 12000 test-results/database-tests.log | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
+            diagnostic="$(grep -nE -B 4 -A 16 'not ok|failureType:|error:|code:|stack:' test-results/database-tests.log | head -c 12000 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')"
             echo "::error title=Database integration failure::$diagnostic"
           fi
           if [ -f test-results/auth-role-privileges.json ]; then
