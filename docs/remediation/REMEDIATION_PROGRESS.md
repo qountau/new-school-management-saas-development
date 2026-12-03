@@ -1,12 +1,20 @@
 # ShuleDesk Remediation Progress
 
-**Updated:** 2026-12-02
+**Updated:** 2026-12-03
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
-**Current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (PR #17 merge; 60 migrations)
-**Current phase:** Phase 1 — Better Auth lifecycle
-**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
-**Current status:** `INVESTIGATING`
+**Current branch revision:** `0d000ec125c097ae09a98ca414f443f57667a754`
+**Current master baseline:** `0d000ec125c097ae09a98ca414f443f57667a754` (PR #18 merge; 61 migrations)
+**Current phase:** Phase 0 — current baseline and existing-fix verification
+**Current issue:** BASE-001, followed by AUTH-004A
+**Current status:** `IMPLEMENTING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
+
+## Current PR #18 baseline reconciliation
+
+- Verified `origin/master` at `0d000ec125c097ae09a98ca414f443f57667a754`, merge commit for PR #18, with exactly 61 migrations.
+- Fast-forwarded and pushed only the assigned remediation branch to that merge commit; local/master was not changed.
+- Confirmed PR #18 merged at 2026-12-03T11:53:59Z with no submitted reviews or review decision.
+- Preserved PR #18 owner-provisioning implementation and runs `47098618985` / `47099105835`; they are evidence for their exact revisions, not Production acceptance.
 
 ## Completed
 
@@ -62,9 +70,10 @@ Registration, email verification, password recovery/reset and owner activation a
 
 ## Migrations
 
-- Current master migrations 1–60 are immutable.
+- Current master migrations 1–61 are immutable.
 - Migration 59 aligns the Better Auth index contract; migration 60 removes implicit PUBLIC SECURITY DEFINER execution.
-- Migration 61 is being added for atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
+- Migration 61 implements verified atomic, idempotent platform owner/school provisioning and activation-delivery coordination.
+- Any proven database correction must begin with a unique forward-only migration 62.
 
 ## Tests executed in this program
 
