@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. Remediation implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` adds deterministic action completion and a forward-only support-reply identity policy and passed every mandatory job in runs `47053198579` and `47053201389`. This documentation reconciliation follows without application/test/config changes. QA-002, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # ShuleDesk refreshed engineering baseline — 2026-12-02
 
@@ -10,7 +10,7 @@ Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b
 
 - Starting master: `2c738e5945bf0e5c49a1d1623f760eb1969dd67b` (externally merged PR #9). Current code candidate: `c53146f172293461a1e229b78d8945d2cd70b6cf`; documentation is being refreshed afterward and exact final CI evidence is still pending.
 - PR #8 (`e850cdb`) and PR #9 (`2c738e5`) were merged despite failed/insufficient exact-head evidence; neither merge is treated as release approval.
-- Schema remains 55 immutable forward migrations; no migration was added or edited. Disposable PostgreSQL fresh migration applied 55/55.
+- Audited master contained 55 immutable forward migrations. This remediation adds only `20261203000012_support_reply_identity_policy.sql`, bringing the branch to 56; no historical migration was edited. Disposable PostgreSQL fresh migration applied 56/56.
 - Root findings: CI-001 was a production HTTP/secure-cookie origin mismatch; STAFF-E2E-001 was a pre-hydration client-only click with no default form submission; QA-002 remains incomplete; GOV-001 remains owner-controlled.
 - Current classification: **NOT READY**.
 
@@ -29,7 +29,7 @@ Hosted repeatability evidence: implementation candidate `c53146f172293461a1e229b
 - SHA-256 digest of the sorted per-file checksum manifest: `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`.
 - First migration checksum: `d58d58c07f28002c556dfb98b97029be36900b780ca8da39905d9e9b79d9fbf7`.
 - Latest migration checksum: `db934ce0877c1231ce6e57abe4dd33eecfebad566878f9d5b26082d50f97a41a`.
-- Fresh PostgreSQL verification applies 55/55; supported upgrade verification is 39 prerequisite/base + 16 upgrade with idempotent rerun.
+- Current fresh PostgreSQL verification applies 56/56; supported upgrade verification must pass 39 prerequisite/base + 17 upgrade with an idempotent rerun.
 - `db/migrations` remains the sole schema source. No runtime/startup migrations or Supabase/Drizzle schema source exists.
 
 ## Architecture and configured gates

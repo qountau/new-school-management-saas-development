@@ -2,7 +2,7 @@
 
 > **Current audit status — 3 December 2026**
 >
-> This remains a plan, not a pass report. Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`. PR #11 and post-merge runs `47040334009` and `47040708580` failed required production-browser acceptance. The 20 discovered tests reached 17/20 on merged master; remediation runs are historical evidence only until an unchanged exact-final head passes twice. The existing tests do not yet close all operation/negative rows below, especially academic entity relationships, attendance correction/audit, exam approval/publication/role visibility, complete fee/invoice/installment/reversal flows, controlled provider/unmatched-payment states, communications retry/deduplication, recovery-code/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY**.
+> This remains a plan, not a pass report. Audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`. PR #12 head `acba472319aad06945c14cd77fd98645e482b3c8` passed all 20 browser tests in runs `47049939005` and `47050250674`; post-merge master run `47050860663` passed 19/20 because the file test aborted its own delete action before reload. Remediation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` corrected that race and passed 20/20 in runs `47053198579` and `47053201389`. The suite still does not close all operation/negative rows below, especially academic entity relationships, attendance correction/audit, exam approval/publication/role visibility, complete fee/invoice/installment/reversal flows, controlled provider/unmatched-payment states, communications retry/deduplication, recovery-code/replay/lockout browser paths and high-impact direct-action tenant tampering. QA-002 is **OPEN** and the release is **NOT READY FOR PRODUCTION**.
 
 Baseline inspected: merged `master` `3cc2b603f563c08860da488737433cd6e3dcae48` (3 December 2026 audit baseline). Migration inventory: 55 immutable files; aggregate content SHA-256 `bdd218687ff9bf063fd764561eaa5541b60c649c32bfb5613305d2853e443425`. Inventory at baseline: 79 App Router pages/handlers, 26 server-action modules, 20 DAL files, two workflows.
 
@@ -10,7 +10,7 @@ This is an execution plan and evidence matrix, not a claim that route loading eq
 
 ## Fixture and isolation strategy
 
-- One disposable PostgreSQL service per hosted browser job, freshly migrated with all 55 migrations.
+- One disposable PostgreSQL service per hosted browser job, freshly migrated with all 56 migrations on this remediation branch (55 at the audited master baseline plus the forward-only SUP-002 policy migration).
 - Deterministic identities: owner, school administrator, headmaster, academic officer, teacher, accountant, receptionist, guardian, linked student, platform administrator, staff joiner and rejected applicant.
 - Two schools provide tenant-tampering targets. Canonical roles and permissions come from `register_school`; fixture code does not grant invented permissions.
 - Shared prerequisite records use stable `E2E-*` names: current year/term, class/stream/subject, teacher assignment, enrolled students, guardian relationship, invoice, expense category, provider-order evidence, and support baseline.
@@ -18,6 +18,24 @@ This is an execution plan and evidence matrix, not a claim that route loading eq
 - Global teardown restores the only global registration toggle. PostgreSQL and local object storage are disposable job services.
 - Private-file browser acceptance uses the existing minimal S3-compatible fixture behind the same ephemeral HTTPS origin. No Cloudflare or Production bucket is contacted.
 - Payment/SMS tests use repository-controlled provider doubles or verify pending/failed behavior without synthesizing provider confirmation. No real payment, email or SMS is sent.
+
+## Current implementation status
+
+| Domain | Current status | Executed browser evidence | Remaining repository-automatable depth |
+|---|---|---|---|
+| Academics/timetable | PARTIAL | Subject create and slot create/duplicate in `academics-timetable.spec.ts` | Year/term/class/stream UI lifecycle; slot edit/delete and teacher/room/cross-tenant conflicts |
+| Attendance | PARTIAL | Teacher submission/reload and accountant denial in `attendance-exams.spec.ts` | Whole-class batch, correction/reason/audit, foreign-class tampering |
+| Exams/results | PARTIAL | Exam create and valid/out-of-range marks in `attendance-exams.spec.ts` | Submit/approve/publish, ranking, guardian/student visibility, post-publish and tenant negatives |
+| Fees/finance | PARTIAL | Manual payment/allocation and expense create/void in `finance-lifecycle.spec.ts` | Fee setup, invoice generation, installments, receipt/reversal/refund/unmatched workflows and broader negatives |
+| Online payment | PARTIAL | Unauthorized, malformed and stale-token no-side-effect paths in `payments-storage.spec.ts` | Controlled provider pending/confirmed/failed/mismatch/replay/reconciliation UI paths |
+| Private files | PARTIAL | UI upload, exact metadata/bytes, denial and delete lifecycle in `payments-storage.spec.ts` | Invalid/expired/mismatch/quota/concurrent confirmation and failed-delete retry browser paths; real R2 remains owner-only |
+| Communications | PARTIAL | Announcement publish and queued SMS in `communications-support.spec.ts` | Draft, notification read state, dispatch success/failure/retry/deduplication |
+| Support | PARTIAL | Member create/reply/author/reload/resolve in `communications-support.spec.ts` | Platform-side reply UI and invalid transition/direct tenant negatives |
+| Reports/exports | PARTIAL | Student CSV scope and denial in `communications-support.spec.ts` | Other exposed exports, exact filters/content and audit evidence |
+| Platform/MFA | PARTIAL | Real TOTP enrollment and invalid code in `platform-mfa.spec.ts` | Recovery-code single use, replay/lockout, fresh step-up and sensitive action enforcement |
+| Staff authorization | PARTIAL | Approval/rejection, checkout negatives and route matrix in `role-authorization.spec.ts` | Already-reviewed, direct cross-school, reviewer-role and additional high-impact write negatives |
+
+`PARTIAL` never means resolved. A row becomes complete only after its missing operations have exact hosted production-built HTTPS evidence with persistence, reload and authorization assertions.
 
 ## Execution-path and coverage matrix
 

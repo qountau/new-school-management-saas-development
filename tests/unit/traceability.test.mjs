@@ -23,6 +23,6 @@ test("every traceability section records implementation, focused tests, evidence
  assert.match(body,/\*\*Status:\*\* (?:RESOLVED|OPEN|BLOCKED — OWNER ACTION REQUIRED)/,`${id}: allowed status`);
 }});
 
-test("active documents identify merged PR 7 baseline and current migration count",()=>{
- for(const path of ["docs/remediation/ENGINEERING_BASELINE_2026-12-02.md","docs/remediation/ARCHITECTURE_AND_DEPENDENCY_MAP.md"]){assert.equal(existsSync(path),true,path);const content=readFileSync(path,"utf8");assert.match(content,/a19b2b769dafcedbd873537b155366e372a0fef2/,`${path}: merged baseline`);assert.match(content,/55/,`${path}: migration count`);assert.doesNotMatch(content,/PR #7[^\n]*(?:unmerged|intentionally left)/i,`${path}: stale PR status`);}
+test("active documents retain historical baseline and identify the current migration count",()=>{
+ for(const path of ["docs/remediation/ENGINEERING_BASELINE_2026-12-02.md","docs/remediation/ARCHITECTURE_AND_DEPENDENCY_MAP.md"]){assert.equal(existsSync(path),true,path);const content=readFileSync(path,"utf8");assert.match(content,/a19b2b769dafcedbd873537b155366e372a0fef2/,`${path}: historical merged baseline`);assert.match(content,/56/,`${path}: current migration count`);assert.match(content,/4c969a687fc2c23f0d9f26091f2b009a8a15f745/,`${path}: current master baseline`);assert.doesNotMatch(content,/PR #7[^\n]*(?:unmerged|intentionally left)/i,`${path}: stale PR status`);}
 });

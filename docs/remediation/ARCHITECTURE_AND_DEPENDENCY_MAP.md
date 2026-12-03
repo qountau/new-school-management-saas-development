@@ -1,6 +1,6 @@
 > **Current audit status — 3 December 2026**
 >
-> Audited `master` is `908720132bf1aa4f1988140ae0768cc69735a5e1`, the merge commit for PR #11 (head `de01ea1b5a3057c4613cf54a4a23f80ad26194f1`, merged `2026-12-03T05:11:04Z`). PR run `47040334009` and post-merge master run `47040708580` failed Production browser acceptance and `Required checks`; PR #11 has no formal review submissions. The repository rulesets API returned an empty list and classic branch-protection access returned HTTP 403, which is inconclusive rather than proof of absent protection. PR #12 is the unmerged remediation PR. The current implementation head before this documentation reconciliation is `40b33ddc96cf31bb8e7cd97e42298e38def4da10`; exact-final hosted evidence is pending. QA-002, DOC-004, GOV-002, independent review, two unchanged-head passes, and all owner-controlled Production/provider gates remain open. Decision: **NOT READY**.
+> Current audited `master` is `4c969a687fc2c23f0d9f26091f2b009a8a15f745`, the merge commit for PR #12 (head `acba472319aad06945c14cd77fd98645e482b3c8`, merged `2026-12-03T06:32:46Z`; no formal review submissions). PR #12 head passed all mandatory jobs twice in runs `47049939005` and `47050250674`. Post-merge master run `47050860663` passed four independent jobs but failed Production browser acceptance 19/20 and `Required checks` because the file test reloaded while its delete server-action POST was in flight. Remediation implementation head `56e66df7d1b450ecfcb47d4d90f2f930fc7d1104` adds deterministic action completion and a forward-only support-reply identity policy and passed every mandatory job in runs `47053198579` and `47053201389`. This documentation reconciliation follows without application/test/config changes. QA-002, GOV-002, independent review and all owner-controlled Production/provider gates remain open. Decision: **NOT READY FOR PRODUCTION**.
 
 # ShuleDesk current architecture and dependency map
 
@@ -9,6 +9,8 @@
 Production-browser CI now builds once through Playwright's managed server command, runs `next start` on loopback HTTP `127.0.0.1:3101`, and exposes Chromium-facing `https://127.0.0.1:3100` through an ephemeral TLS reverse proxy. The proxy preserves external Host and forwards HTTPS protocol/port. `APP_URL` and Playwright `baseURL` are identical. Better Auth production HTTPS enforcement and Secure cookies are unchanged.
 
 Staff review now follows native form → Next server action → `requireSchool("members.manage")` → restricted `withUser` transaction → `review_staff_registration` → canonical membership/role/audit writes → path revalidation. No browser-to-database path or owner connection exists.
+
+The current remediation branch has 56 forward-only migrations: the 55-file audited master set plus `20261203000012_support_reply_identity_policy.sql`. That policy independently binds every support-reply author to `auth.uid()` and allows `from_platform=true` only for platform administrators; no historical migration is edited.
 
 CI mandatory gates are independent: Quality, Database and identity, Production browser acceptance, Security and repository policy, and Production build. `Required checks` evaluates all results under `always()` and fails closed.
 
