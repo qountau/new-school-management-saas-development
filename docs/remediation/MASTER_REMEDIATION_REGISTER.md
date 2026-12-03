@@ -29,8 +29,8 @@ An issue reaches `VERIFIED COMPLETE` only after focused regression, relevant int
 | Seq. | ID | Priority | Scope / confirmed condition | Current status | Required verification and remaining dependency |
 |---:|---|---|---|---|---|
 | 0 | BASE-001 | P0 | Current baseline, 60-migration inventory and architecture reconciliation | VERIFIED COMPLETE | Current master `43f50af5`, PR #17/run `47091584638`, unreviewed merge chronology and preserved `f8099de` history reconciled |
-| 1 | OWNER-001 | P0 | Owner provisioning queries `auth.users` through the intentionally restricted Better Auth role | IMPLEMENTING | Replace with an atomic, platform-admin-only identity bridge and prove direct auth-role denial remains intact |
-| 2 | OWNER-002 | P0 | Identity creation/email precede school transaction, permitting orphan identity/message and unsafe retries | INVESTIGATING | Durable idempotency, atomic identity/school/audit transaction and post-commit activation delivery state required |
+| 1 | OWNER-001 | P0 | Owner provisioning queried `auth.users` through the intentionally restricted Better Auth role | VERIFIED COMPLETE | Migration 61 minimum-data platform boundary; direct restricted-role denial and exact-head run `47098618985` passed |
+| 2 | OWNER-002 | P0 | Identity creation/email preceded school transaction, permitting orphan identity/message and unsafe retries | VERIFIED COMPLETE | Atomic request, parallel PostgreSQL convergence, durable delivery outcomes/reconciliation and exact-head run `47098618985` passed |
 | 3 | AUTH-001 | P0 | Better Auth deployed target/schema mismatch; repository already contains six required tables, so duplicate schema creation is prohibited | VERIFIED COMPLETE | Code-level target/table/role/readiness contract passed local unit tests and exact-head disposable PostgreSQL run `47085484737`; Production migration/credentials/health remain a separately blocked owner operation |
 | 2 | AUTH-002 | P0 | Better Auth 1.7.29 schema compatibility: columns, types, nullability, keys, unique indexes and foreign keys | VERIFIED COMPLETE | Migration 59 and dynamic adapter-metadata contract passed fresh/upgrade PostgreSQL, lifecycle, full CI and browser run `47086304289` |
 | 3 | AUTH-003 | P0 | Authentication database role isolation and inability to access business data | VERIFIED COMPLETE | Migration 60 and catalog-wide relation/sequence/schema/function allowlist passed fresh/upgrade PostgreSQL and full exact-head run `47091022176` |
@@ -131,8 +131,12 @@ Exact head `da78e50` passed workflow `47091022176`: migration 60 passed fresh an
 - `createSchoolAction()` creates the identity and sends activation before `platform_create_school`; school/audit failure can leave an orphan identity or a misleading delivered activation.
 - The action has no durable idempotency key or delivery state, so timeout/retry/concurrent submissions can create inconsistent outcomes or duplicate activation attempts.
 
-### Planned correction
+### Implemented and verified
 
-Migration 61 will provide a platform-admin-only atomic provisioning boundary that resolves only a UUID from legacy identity data, creates/reuses the Better Auth identity, creates the school/membership/subscription, updates owner contact, writes audit and stores an idempotent request in one transaction. Activation delivery will occur only after commit and use durable pending/sending/sent/failed state so automatic retries do not blindly repeat an ambiguous send. The Better Auth runtime role will retain zero direct access to `auth.users` and unrelated business data.
+Migration 61 provides a platform-admin-only atomic provisioning boundary that resolves only a UUID from legacy identity data, creates/reuses the Better Auth identity, creates the school/membership/subscription, updates owner contact, writes audit and stores an idempotent request in one transaction. Activation delivery occurs only after commit with durable pending/sending/sent/failed/ambiguous state. Ambiguous or interrupted attempts require evidence-based, audited reconciliation before retry. The Better Auth runtime role retains zero direct access to `auth.users`, provisioning records, and unrelated business data.
 
-AUTH-004 remains queued immediately after OWNER-001 and OWNER-002 are `VERIFIED COMPLETE`.
+Tests cover new, legacy, and existing verified owners; no password-hash copy or automatic verification; rollback; exact replay; eight real parallel PostgreSQL requests; single delivery claims; ambiguous blocking; and reconciliation. Exact head `04e0615` passed workflow `47098618985`, including fresh and upgrade migrations, all database/identity/auth/storage suites, Quality, Security, build, 24 browser cases, Vercel, and Required checks. OWNER-001 and OWNER-002 are `VERIFIED COMPLETE`.
+
+## Current issue — AUTH-004
+
+Registration, verification, recovery/reset and activation behavior now proceeds to focused inspection and provider-mock verification. Authorized real SMTP delivery remains owner-controlled and will not be inferred from repository checks.

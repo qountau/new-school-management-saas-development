@@ -3,9 +3,9 @@
 **Updated:** 2026-12-02
 **Branch:** `arena/3d0426f8-new-school-management-saas-dev`
 **Current master baseline:** `43f50af5a8704c9d8730f86dcdf3180bb40b9f47` (PR #17 merge; 60 migrations)
-**Current phase:** Phase 1 — Owner provisioning and identity bridge
-**Current issue:** OWNER-001 / OWNER-002
-**Current status:** `IMPLEMENTING`
+**Current phase:** Phase 1 — Better Auth lifecycle
+**Current issue:** AUTH-004 — registration, verification, recovery/reset and activation
+**Current status:** `INVESTIGATING`
 **Release decision:** `REMEDIATION INCOMPLETE — ISSUES REMAIN`
 
 ## Completed
@@ -41,9 +41,15 @@ The initial catalog runs exposed a sequence-query defect and then the real gap: 
 - Confirmed PR #17 was merged by another actor without a submitted review despite its DO NOT MERGE status; rulesets remain `[]` and protection inspection remains HTTP 403.
 - Fast-forwarded only the assigned remediation branch; master remains read-only.
 
-## Current implementation — OWNER-001 / OWNER-002
+## OWNER-001 / OWNER-002 — VERIFIED COMPLETE
 
-The confirmed conflict is in `provisionOwnerAccount()`: the restricted Better Auth pool queries `auth.users`, which AUTH-003 correctly denies. The workflow also provisions/sends activation before school creation and lacks durable idempotency/delivery coordination. Migration 61 and application changes are implementing one atomic platform-admin provisioning transaction plus post-commit, durably claimed activation delivery. AUTH-004 is paused until both owner issues verify complete.
+Migration 61 replaces the forbidden Better Auth-pool lookup with a no-direct-grant minimum-data platform boundary and makes owner identity, school, membership, subscription, owner contact, request state, and audit one atomic transaction. It supports new, legacy, and existing verified identities without hash copying or automatic verification. Browser-generated request IDs, advisory locks, immutable payload hashes, and canonical uniqueness make retries/concurrency converge. Activation follows commit with durable claims, explicit ambiguous outcomes, and evidence-based audited reconciliation.
+
+Exact implementation head `04e0615` passed workflow `47098618985`: fresh and historical upgrade migrations; real eight-connection duplicate provisioning; all database, Better Auth, storage and restricted-role suites; Quality; Security; production build; 24 Chromium cases; Vercel; and Required checks.
+
+## Current investigation — AUTH-004
+
+Registration, email verification, password recovery/reset and owner activation are being traced through Better Auth configuration, application routes/actions, encrypted mail transport and controlled provider mocks. Real SMTP delivery remains owner-controlled and cannot be inferred from source checks.
 
 ## Files changed in this program
 
