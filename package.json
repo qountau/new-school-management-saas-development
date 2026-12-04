@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "migrate": "node scripts/migrate.mjs",
+    "db:provision-runtime": "node scripts/provision-runtime-role.mjs",
     "auth:preflight": "tsx scripts/auth-db-preflight.mts",
     "runtime:preflight": "tsx scripts/runtime-db-preflight.mts",
     "verify:neon-runtime": "tsx scripts/verify-neon-runtime-acl.mts",
