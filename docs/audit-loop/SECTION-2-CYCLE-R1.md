@@ -116,6 +116,7 @@ reconciled against a provider statement.
 | S2-005 | **Low** | Fixed + regression test | Webhook body cap compared UTF-16 code units, so up to 2× the intended bytes were accepted |
 | S2-006 | **Low** | Fixed + regression test | `create_gateway_order()` accepted fractional amounts that the provider checkout must then reject |
 | S2-007 | **Medium** | Fixed + regression test | A refunded online payment kept reporting `paid`, and re-settling it returned success while crediting nothing |
+| S2-008 | **Low** | Fixed + regression test | The manual-payment form rendered an EMPTY idempotency key until a `useEffect` ran, so an early submit failed with "Idempotency key is required" |
 
 ### S2-001 — genuine over-payment was lost (High)
 
@@ -274,6 +275,22 @@ anomaly left **no trace** — the first attempt at this fix failed its own test 
 refuses a caller without `finance.approve_refund` (`42501`); after a refund the order, the public page
 and the payment all report the refund, the invoice is owed again, the audit row holds `AZRF-9001`;
 re-settling returns the typed refusal and writes exactly one `rejected_after_refund` event.
+
+### S2-008 — the manual payment form rendered an empty idempotency key (Low)
+
+**Defect.** `src/components/ui/Form.tsx` → `IdempotencyKey` initialised its state to `""` and filled it
+in `useEffect`. A submit that beats the effect (slow hydration, keyboard submit, fast double-click
+before the first effect flush) posts `idempotency_key=""`.
+
+**Measured impact — and an important correction to the first hypothesis.** The server already refuses
+a blank key, so this is **not** a duplicate-payment hole: two blank-key submissions produce
+`22023 Idempotency key is required` twice and **0 payments**. The real damage is that a form whose
+purpose is safe resubmission fails with a confusing error, and the protection it advertises is absent
+for that window. (The database also enforces `payments_unique_reference` for every non-cash method, so
+a replay with the same reference cannot double-credit either.)
+
+**Fix.** The key is generated eagerly with a lazy `useState` initialiser and rotates only after a
+successful save, so it is present and stable from the first paint.
 
 ---
 
