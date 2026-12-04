@@ -67,6 +67,35 @@ describe("S2-012 public payment surface reachability", () => {
     assert.equal(await code(asRole(rt, "anon", "select public.gateway_order_config($1)", ["pay000000-test"])), "42501");
   });
 
+  test("the renewal sweep works through the cron route's exact role sequence", async () => {
+    // S2-013: asPlatformAdmin() drops to maintenance_service to resolve the actor,
+    // switches to the application role, then calls the sweep. Called in the
+    // application role the sweep was denied, so it raised on every scheduled run.
+    await rt.query("begin");
+    try {
+      await rt.query("set local role maintenance_service");
+      const actor = (await rt.query("select public.platform_automation_actor() as user_id")).rows[0]?.user_id;
+      assert.ok(actor, "the automation actor must resolve under the worker role");
+      await rt.query("set local role authenticated");
+      await rt.query("select set_config('request.jwt.claim.sub', $1, true)", [actor]);
+      // the worker contract: reachable only as the worker role, with the actor claim
+      await rt.query("set local role maintenance_service");
+      const r = (await rt.query("select public.run_subscription_renewals() as r")).rows[0]?.r;
+      assert.equal(typeof r, "object", "the sweep must execute, not raise 42501");
+      assert.equal(r.failed, 0);
+      await rt.query("select public.mark_lapsed_subscriptions_past_due()");
+      // `authenticated` holds the grant by design (the platform-admin UI path), but
+      // a caller without a platform-admin identity must be refused. The guard is
+      // is_platform_admin(), not the ACL — assert the guard actually bites.
+      await rt.query("set local role authenticated");
+      await rt.query("select set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000009ff', true)");
+      await assert.rejects(rt.query("select public.run_subscription_renewals()"), /Platform administrator/i,
+        "a non-admin must not be able to trigger the renewal sweep");
+    } finally {
+      await rt.query("rollback");
+    }
+  });
+
   test("the gateway audit log stays a service boundary, not an application capability", async () => {
     const row = await owner.query(
       "select has_function_privilege('authenticated', p.oid, 'EXECUTE') auth, has_function_privilege('anon', p.oid, 'EXECUTE') anon, has_function_privilege('settlement_service', p.oid, 'EXECUTE') svc from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='log_gateway_event'");

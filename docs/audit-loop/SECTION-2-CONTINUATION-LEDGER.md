@@ -238,6 +238,26 @@ should run through `withWorkerRole()` like the worker contracts already do. That
 worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
 bundled into this fix.
 
+### S2-013 — the platform renewal sweep could never run from its cron route
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (live: no school was ever renewed automatically) |
+| Original problem | `/api/cron/platform-renewals` resolves the automation actor under `maintenance_service`, switches to the application role, then calls `mark_lapsed_subscriptions_past_due()` and `run_subscription_renewals()`. Measured on the runtime login: `mark_lapsed…` reachable, `run_subscription_renewals()` → **42501** in every role the route can assume (`maintenance_service`, `authenticated`, login). The sweep raised on every scheduled run and the route's `try/catch` turned it into a generic 500, so nothing looked broken from the outside. |
+| Affected files | `db/migrations/20261203000050_renewal_sweep_worker_grant.sql` (new), `src/lib/cron/platform-admin.ts`, `src/app/api/cron/platform-renewals/route.ts`, `tests/db/public-payment-reachability.test.mjs` |
+| Root cause | Same shape as S2-012, one layer over: a **worker contract** invoked from the application role. The worker roles are NOLOGIN and not members of `authenticated`, so switching to the app role does not make a worker function callable. |
+| Remediation | Grant EXECUTE to `maintenance_service` (keeping the existing `authenticated` grant for the platform-admin UI path) **and** teach `asPlatformAdmin()` an `asWorker(role, fn)` helper that switches to an allowlisted worker role on the same connection — identity claim intact — then restores the application role. The route now calls the sweep through it. |
+| Regression test | New test in `tests/db/public-payment-reachability.test.mjs` replays the route's exact sequence on the **real runtime login**: actor resolves, sweep executes with `failed = 0`, dunning sweep runs, and a caller without a platform-admin identity is still refused. Verified it bites: revoking the grant → that test fails (4/5); restoring it → 5/5. |
+| Verification | Fresh DB → **94 migrations**; upgrade path applied cleanly. `test:db` **358/358**, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations(+populated)`/`check:rls`/`audit:rls`/`typecheck`/`lint`/`build` all exit 0. |
+| Commit | see §C session entry 5 |
+| Status | **VERIFIED** |
+
+**A wrong assumption I corrected mid-fix.** My first version of the regression test asserted that
+`authenticated` must get `42501` on the sweep. It came back `OK` — because `authenticated` *does* hold the
+grant by design, for the platform-admin UI path where the admin's own identity satisfies the guard. The
+grant is not the protection; `is_platform_admin()` is. The test now asserts that a caller without a
+platform-admin identity is refused, which is the real contract. Deleting the `authenticated` grant would
+have broken the working UI path.
+
 All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
 
 ---
@@ -335,6 +355,14 @@ through the worker role; page served by the trusted login.
 **Cycle 16 — Verify.** Pre-fix ACL → **0/4**; post-fix → **4/4**. Fresh DB 93 migrations; upgrade path
 clean; `test:db` **357/357**. My own first attempt (granting `anon`) was caught by the Section-1 R10-01
 test and reverted; the test stayed untouched.
+
+**Cycle 17 — Follow the thread from S2-012 (scope note discharged).** Enumerated the worker contracts the
+cron routes call. `invoices`, `reminders` and `platform-sync` already use `withWorkerRole`, and
+`platform_overview` / `platform_settlement_actor` are correctly called inside their trusted scopes. The
+renewal sweep was the exception → **S2-013**.
+
+**Cycle 18 — Verify.** Test replays the route's real role sequence on the runtime login; bites when the
+grant is removed, passes when restored. 94 migrations; `test:db` **358/358**; whole matrix exit 0.
 
 **Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
 
