@@ -120,7 +120,16 @@ export type PublicOrder = {
 
 const TOKEN_PATTERN = /^[0-9a-f]{32}$/;
 
-/** Public payment page data. The token itself is the capability. */
+/**
+ * Public payment page data. The token itself is the capability.
+ *
+ * S2-012: this call previously ran unqualified on the pool, so it executed as the
+ * runtime login — NOINHERIT, no grant on the function — and every parent link
+ * returned 42501 instead of the page. It must NOT `set local role anon`: the
+ * runtime login is not a member of `anon`, so that would fail with 42501 as well.
+ * The migration grants EXECUTE to the login by name; the function itself exposes
+ * only masked fields and the token is the capability, so this stays safe.
+ */
 export async function publicOrder(token: string): Promise<PublicOrder | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
   const client = await pool.connect();

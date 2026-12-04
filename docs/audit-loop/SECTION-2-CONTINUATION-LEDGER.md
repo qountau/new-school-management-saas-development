@@ -204,6 +204,40 @@ behaviour and is stated in the migration header.
 window is small), so it is **not** used as proof; the deterministic uncommitted-row probe above is. Worth
 recording because "raced once" is not evidence.
 
+### S2-012 — the public payment page and gateway verification could not run in production
+| Field | Detail |
+|---|---|
+| Severity | **High** (the parent-facing payment surface was entirely dead; every gateway verification stopped before settlement) |
+| Original problem | The app connects as the **runtime login** (`NOINHERIT`, member of `authenticated`). Three functions it calls were reachable only by the owner. Measured **as the runtime login**, no role drop: `public_gateway_order` → `42501`, `gateway_order_config` → `42501`, `log_gateway_event` → `42501`. `/pay/<token>` therefore threw instead of rendering (a parent following the SMS link got a 500, not even a 404), `/api/payments/status/<token>` returned nothing, and `verifyAndSettleOrder()` aborted at the config read. |
+| Affected files | `db/migrations/20261203000049_public_payment_page_reachability.sql` (new), `src/lib/payments/webhook.ts`, `src/dal/payments.ts`, `tests/db/public-payment-reachability.test.mjs` (new) |
+| Root cause | Two independent mistakes compounding. (a) **Reachability:** `20260101000015` revokes these from PUBLIC and nothing ever grants them back; the call sites run *unqualified* on the pool, so they execute as the login, which is NOINHERIT and gains nothing from a grant to `authenticated`. Owner-scoped tests and `withUser()` paths never exercised that context. (b) **Not fixable by granting:** `gateway_order_config()` returns the school's raw `api_key`/`api_secret`/`webhook_secret`, so granting it to an application role would hand provider credentials to any signed-in user who can guess an order id. Same shape for `log_gateway_event()`, which has no school check of its own. |
+| Remediation | Split by consumer instead of widening. `public_gateway_order` (masked payload, token is the capability) → `authenticated` + the runtime login by name. `gateway_order_config` (secrets) → `settlement_service` + the runtime login only; the webhook now reads it through `withWorkerRole("settlement_service", …)`. `log_gateway_event` → `settlement_service` only; `log()` now writes inside the worker role rather than inheriting the caller's. The login is discovered by name in SQL (no CI or hosted login name hard-coded). |
+| Regression test | `tests/db/public-payment-reachability.test.mjs` (4 tests) runs on the **real runtime login**: page readable, payload exposes no `api_key`/`api_secret`/`webhook_secret`, config readable by login + worker but `42501` for `authenticated`/`anon`, audit log not an application capability. |
+| Verification | Against the pre-fix ACL the new suite is **0/4**; after the migration **4/4**. Fresh DB → **93 migrations**; upgrade path applied cleanly. `test:db` **357/357**, `test:auth` 13/13, `test:storage` 9/9, unit 245/245, `typecheck`/`lint`/`build`/`test:migrations(+populated)`/`check:rls`/`audit:rls` all exit 0. |
+| Commit | see §C session entry 4 |
+| Status | **VERIFIED** |
+
+**Section-1 boundary respected (a correction I made to my own fix).** My first version also granted
+`public_gateway_order` to `anon`. `tests/db/section1-cycle-r10-structural.test.mjs` failed: R10-01
+deliberately forbids **any** SECURITY DEFINER being executable by `anon`, because it would run with the
+owner's RLS bypass and no identity at all. That is the correct invariant, so I removed the `anon` grant and
+the page is served by the trusted runtime login instead. I did not touch the Section-1 test.
+
+Also **rejected** as part of this fix, deliberately:
+* granting `log_gateway_event` to `authenticated` — it has no school check, so any signed-in user could
+  forge audit rows for any school. The webhook uses the worker role instead.
+* `set local role anon` in `publicOrder()` — the runtime login is not a member of `anon`, so that fails
+  with `42501` too (measured). The by-name grant is the correct mechanism.
+* a blanket `grant … to authenticated` to "make it work" — it would have re-opened the credential leak.
+
+**Scope note (recorded, not fixed).** The same reachability gap exists for six *cron/worker* functions
+called unqualified on the pool (`run_auto_invoicing_tracked`, `run_reminder_generation`,
+`cleanup_settlement_tokens`, `platform_overview`, `platform_settlement_actor`,
+`platform_automation_actor`). They are unreachable by the runtime login for the same NOINHERIT reason and
+should run through `withWorkerRole()` like the worker contracts already do. That is a separate change to
+worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
+bundled into this fix.
+
 All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
 
 ---
@@ -286,6 +320,21 @@ duplicate-minting, and pinned the non-admin refusal and the plan-derived price a
 **19/19**. Full matrix re-run with real exit codes: `typecheck` 0 · `lint` 0 · `test` 245/245 ·
 `test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `:populated` 0 · `check:rls` 0 ·
 `audit:rls` 0 · `build` 0.
+
+**Cycle 13 — Investigate (D, discharge).** Resolved the open `public_gateway_order` / `42501` candidate
+from §D. Confirmed on the real runtime login, then found it was not a page-only problem but a family:
+`gateway_order_config` (gateway verification) and `log_gateway_event` were denied too. **S2-012**.
+
+**Cycle 14 — Protect.** Enumerated every definer the app calls and asked the database which ones the
+runtime login cannot execute; checked the existing runtime-role contract suite and the R10 structural
+invariants *before* choosing a fix, because `gateway_order_config` returns provider secrets.
+
+**Cycle 15 — Repair.** Grants split by consumer; webhook reads the secret config and writes audit rows
+through the worker role; page served by the trusted login.
+
+**Cycle 16 — Verify.** Pre-fix ACL → **0/4**; post-fix → **4/4**. Fresh DB 93 migrations; upgrade path
+clean; `test:db` **357/357**. My own first attempt (granting `anon`) was caught by the Section-1 R10-01
+test and reverted; the test stayed untouched.
 
 **Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
 
