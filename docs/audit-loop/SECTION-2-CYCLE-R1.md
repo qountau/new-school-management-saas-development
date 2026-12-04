@@ -4,6 +4,7 @@
 - **Baseline SHA (start of Section 2):** `53e3936` (0-line diff vs `master` `8e520fc`, Section 1 merged at PR #32)
 - **Baseline schema:** 89 migrations
 - **End of cycle:** 90 migrations, `HEAD` = the commit containing this document
+- **Migrations:** 90 (89 at baseline + `20261203000046_money_integrity_overpayment_and_idempotency.sql`)
 - **Gate status at end of cycle:** `test:db` 346/346 · `npm test` 243/243 · `test:migrations` 39+51 ·
   `test:migrations:populated` 2/13/8 · `typecheck` clean · `lint` clean · `build` clean
 - **Production / real-provider acceptance: NOT VERIFIED** (deliberately out of scope for this phase)
@@ -18,33 +19,34 @@ No production system, no Neon branch, and no real AzamPay call was contacted.
 ### 1.1 School-fee gateway order (`public.gateway_orders`)
 
 ```
-                        create_gateway_order()          [advisory lock per invoice]
-                                   |
-                                   v
-                              +---------+
-              cancel/expire   | pending |<------------------+
-         +------------------->+---------+                   |
-         |                         |                         |
-         |                         | provider reachable,     | same amount requested
-         |                         | status = processing     | again -> SAME order
-         |                         v                         | returned (reused=true)
-         |                   +------------+                  |
-         |                   | processing |------------------+
-         |                   +------------+
-         |                         |
-         |   verified settle       |  verified settle, but the invoice
-         +-----------+-------------+  is already fully credited
-         |           |                           |
-         v           v                           v
-   +-----------+  +------+              unmatched_payments (pending_review,
-   | cancelled |  | paid |               reason = over_payment);
-   | / expired |  +------+              order -> paid (evidence kept)
-   +-----------+      |
-         ^            | provider confirms failure
-         |            v
-         |        +--------+
-         +--------| failed |
-                  +--------+
+                 create_gateway_order()          [advisory lock per invoice]
+                            |
+                            v
+                       +---------+   same amount requested again
+                       | pending |<--- returns the SAME order (reused=true)
+                       +---------+
+                         |     |
+   provider reachable    |     |  cancel / expire / superseded by a new order
+   status=processing     v     v
+                 +------------+  +-----------+  +---------+
+                 | processing |->| cancelled |  | expired |--+
+                 +------------+  +-----------+  +---------+  |
+                       |                                       |
+      verified settle  |                                       | verified settle
+      (single-use      v                                       | of a REAL charge
+       token, amount   +------------------+                    | arrives late:
+       + currency       |                  |                    v
+       re-validated)   v                  v             unmatched_payments
+                  +------+   invoice already fully      (pending_review,
+                  | paid |   credited -> over_payment   reason=late_after_closure)
+                  +------+   review row, order -> paid
+                    |    |
+   provider confirms|    | refund_payment(provider_reference)
+   failure          |    v
+                    v  +----------+
+               +--------+ refunded |  terminal. A repeat settlement returns
+               | failed |          |  {status:'rejected',reason:'payment_refunded'}
+               +--------+----------+  and records a rejected_after_refund event.
 ```
 
 Rules enforced in the database:
@@ -57,7 +59,9 @@ Rules enforced in the database:
 | `pending/processing → cancelled` | school member with the online-payment permission | explicit cancel |
 | `pending/processing → expired` | cron / `create_gateway_order()` supersede | provider confirmed no payment, or superseded by a new order |
 | `cancelled/expired → paid` | **forbidden** (DB trigger + function guard) | a real charge is diverted to `unmatched_payments` instead |
-| `paid → *` | **forbidden** | settled money is immutable; corrections are reversals |
+| `paid → refunded` | `refund_payment(school, payment, provider_reference, reason)` | `finance.approve_refund` + provider refund reference + reason; audited |
+| `paid → *` (other) | **forbidden** | settled money is immutable; corrections are reversals |
+| `refunded → *` | **forbidden** | terminal state; re-settlement returns a typed refusal and records `rejected_after_refund` |
 
 **Invariants**
 1. A closed order (`cancelled` / `expired` / `failed`) can never become `paid` (trigger-guarded, cycle R1 test `database invariant: a closed order can never become paid`).
@@ -93,6 +97,10 @@ recorded (confirmed) ──allocate──> payment_allocations ──> invoice_b
 9. `payment_allocations` sum per invoice never exceeds the invoice total (enforced at `record_payment`/settlement).
 10. An idempotency key identifies exactly one (school, student, amount, invoice) payment. Reuse across invoices is rejected (S2-002 fix).
 11. A payment used to resolve one unmatched row cannot resolve another.
+11a. A refunded payment is never reported as `paid`: the order, the payment and the public
+`/pay/<token>` page all report the refund, and the invoice becomes owed again.
+11b. Every refund carries the provider's refund reference (audit row + reversal reason), so it can be
+reconciled against a provider statement.
 12. Cash may omit a provider reference; non-cash methods require a unique normalised reference.
 
 ---
@@ -277,7 +285,7 @@ re-settling returns the typed refusal and writes exactly one `rejected_after_ref
 | 2 | concurrent duplicate webhook + poll → one settlement | **PASS** | `.cache/s2-race.mjs` — two different tokens, same order, concurrent → identical `payment_id`; `platform_poll_allowed` 8 s cooldown per order |
 | 3 | invalid/missing signature or bearer → no state change | **PASS** | `bearerMatches()` constant-time compare; platform webhook 503/401 before any DB write; `.cache/s2-probe.mjs` 21/21 denial checks |
 | 4 | valid auth but wrong amount/currency/order/school/invoice → no settlement | **PASS** | `.cache/s2-settle.mjs`: wrong amount/currency rejected at mint (`22023`), platform token on a school order → `P0002`; `settlement_service`-only token issuance |
-| 5 | over/under/partial/late each follow defined behaviour | **PASS** | over → `over_payment` review row (S2-001); partial 40 000 + 60 000 exact; under-payment cannot exceed balance (`22023`); late-after-cancel → `late_payment_review` / `late_after_closure` |
+| 5 | over/under/partial/late each follow defined behaviour | **PASS** | over → `over_payment` review row (S2-001); partial 40 000 + 60 000 exact; under-payment cannot exceed balance (`22023`); late-after-cancel → `late_payment_review` / `late_after_closure`; refund → `refunded` + typed refusal on any later settlement (S2-007) |
 | 6 | same idempotency key across different school/invoice rejected | **PASS** | S2-002 fix; key is scoped to `(school, key)` and now also to the invoice |
 | 7 | two concurrent settlements on one invoice cannot double-pay | **PASS** | `.cache/s2-race.mjs`: same order → identical payment id; two orders → second denied `22023 exceeds the outstanding balance by 100000`; `invoice total=300000 allocated=200000` |
 | 8 | duplicate/overlapping cron runs do not duplicate invoices, late fees, reminders, renewals | **PASS** | `.cache/s2-cron-race.mjs`: overlapping invoice generation → 1 invoice; overlapping late-fee runs → 1 application; later weekly run adds only the new period; `late_fee_applications(invoice_id, rule_id, period_key)` unique + `invoices_one_per_structure_term` unique; renewal idempotency covered in `tests/db/platform-settlement.test.mjs` |
@@ -292,7 +300,7 @@ re-settling returns the typed refusal and writes exactly one `rejected_after_ref
 
 | Check | Outcome | Notes |
 |---|---|---|
-| **A** Payment trust boundary | **PASS** | `settlement_service`-only token issuance; `settle_verified_*` re-validates amount + currency + domain; browser redirect/poll never settles without provider confirmation; wrong domain → `P0002`; body caps in bytes (S2-005) |
+| **A** Payment trust boundary | **PASS** | `src/app/api/payments/platform/checkout/route.ts` re-verified by reading: the amount is always `invoice.total_amount` (never the request body), authorization (`settings.manage` or platform admin) runs before provider readiness, the invoice is bound to the school, ambiguous provider errors leave the order reconcilable with an explicit warning instead of a claimed success; `settlement_service`-only token issuance; `settle_verified_*` re-validates amount + currency + domain; browser redirect/poll never settles without provider confirmation; wrong domain → `P0002`; body caps in bytes (S2-005) |
 | **B** Idempotency / replay / concurrency | **PASS after S2-001/S2-002** | unique `(school, invoice)` open-order index; advisory locks on order creation and `record_payment`; `FOR UPDATE SKIP LOCKED` + lease for workers; single-use tokens |
 | **C** Amount / currency / fee math | **PASS** | BigInt cents in TS, `numeric(14,2)` in SQL, no float money; installments exact; `toSafeWholeAmount()` rejects fractional minor units |
 | **D** State machines and invariants | **PASS** | §1 above; `invoices.status` correctly limited to `{issued, void}` |
@@ -326,3 +334,10 @@ re-settling returns the typed refusal and writes exactly one `rejected_after_ref
 1. Production/sandbox acceptance of the real AzamPay callback + status contract — owner-run.
 2. Neon runtime and Vercel deployment verification — deferred per the user's instruction.
 3. Optional secret rotation to eliminate legacy plaintext gateway credentials.
+4. Outbound refunds are OPERATIONAL: AzamPay MNO checkout exposes no refund API, so
+   `refund_payment()` records the refund the school performs in the provider portal (it requires the
+   provider's reference). Automating the call itself needs a provider contract the owner must confirm.
+5. `gateway_orders.status` for legacy rows: the `refunded` state applies to payments refunded after
+   this migration. Order rows whose payment was reversed before it stay `paid`; they are historical
+   facts and were not rewritten. If the owner wants them reconciled, it is a one-off, audited backfill
+   to run deliberately — not part of the code fix.
