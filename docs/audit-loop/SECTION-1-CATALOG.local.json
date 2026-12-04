@@ -1059,6 +1059,19 @@
     },
     {
       "schema": "public",
+      "name": "school_staff_invite_codes",
+      "kind": "r",
+      "owner": "postgres",
+      "rls_enabled": true,
+      "force_rls": true,
+      "acl": [
+        "postgres=arwdDxt/postgres"
+      ],
+      "columns": "{school_id,code,created_at,rotated_at}",
+      "view_definition": null
+    },
+    {
+      "schema": "public",
       "name": "school_subscriptions",
       "kind": "r",
       "owner": "postgres",
@@ -1082,7 +1095,7 @@
         "postgres=arwdDxt/postgres",
         "authenticated=r/postgres"
       ],
-      "columns": "{id,name,slug,school_type,registration_number,email,phone,country_code,region,district,address,status,created_by,created_at,updated_at,invite_code}",
+      "columns": "{id,name,slug,school_type,registration_number,email,phone,country_code,region,district,address,status,created_by,created_at,updated_at}",
       "view_definition": null
     },
     {
@@ -4788,6 +4801,34 @@
     },
     {
       "schema": "public",
+      "relation": "school_staff_invite_codes",
+      "name": "school_staff_invite_codes_code_check",
+      "type": "c",
+      "definition": "CHECK (code = upper(code) AND char_length(code) >= 8 AND char_length(code) <= 64)"
+    },
+    {
+      "schema": "public",
+      "relation": "school_staff_invite_codes",
+      "name": "school_staff_invite_codes_code_key",
+      "type": "u",
+      "definition": "UNIQUE (code)"
+    },
+    {
+      "schema": "public",
+      "relation": "school_staff_invite_codes",
+      "name": "school_staff_invite_codes_pkey",
+      "type": "p",
+      "definition": "PRIMARY KEY (school_id)"
+    },
+    {
+      "schema": "public",
+      "relation": "school_staff_invite_codes",
+      "name": "school_staff_invite_codes_school_id_fkey",
+      "type": "f",
+      "definition": "FOREIGN KEY (school_id) REFERENCES schools(id) ON DELETE CASCADE"
+    },
+    {
+      "schema": "public",
       "relation": "school_subscriptions",
       "name": "school_subscriptions_billing_cycle_check",
       "type": "c",
@@ -4855,13 +4896,6 @@
       "name": "schools_email_check",
       "type": "c",
       "definition": "CHECK (email IS NULL OR email ~ '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$'::text)"
-    },
-    {
-      "schema": "public",
-      "relation": "schools",
-      "name": "schools_invite_code_key",
-      "type": "u",
-      "definition": "UNIQUE (invite_code)"
     },
     {
       "schema": "public",
@@ -9467,6 +9501,20 @@
     },
     {
       "schema": "public",
+      "name": "issue_school_invite_code",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.issue_school_invite_code()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nbegin\n  insert into public.school_staff_invite_codes (school_id, code)\n    values (new.id, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)))\n  on conflict (school_id) do nothing;\n  return new;\nend $function$\n"
+    },
+    {
+      "schema": "public",
       "name": "issue_settlement_token",
       "arguments": "p_school uuid, p_order text, p_amount numeric, p_currency text, p_transid text, p_reference text, p_domain text",
       "owner": "postgres",
@@ -9613,6 +9661,21 @@
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public.my_role_keys(p_school uuid)\n RETURNS text[]\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  select coalesce(array_agg(distinct r.key order by r.key), '{}')\n  from public.school_memberships m\n  join public.membership_roles mr on mr.membership_id = m.id and mr.school_id = m.school_id\n  join public.roles r on r.id = mr.role_id and r.school_id = mr.school_id\n  where public.is_school_member(p_school)\n    and m.school_id = p_school and m.user_id = auth.uid() and m.status = 'active';\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "my_school_invite_code",
+      "arguments": "p_school uuid",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.my_school_invite_code(p_school uuid)\n RETURNS text\n LANGUAGE plpgsql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_code text;\nbegin\n  if not public.has_permission(p_school, 'settings.manage') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  select code into v_code from public.school_staff_invite_codes c\n   join public.schools s on s.id = c.school_id\n   where c.school_id = p_school and s.status = 'active';\n  return v_code;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10669,7 +10732,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.request_staff_registration(p_invite_code text, p_full_name text, p_phone text, p_role text)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_user uuid := auth.uid();\n  v_school uuid;\n  v_email text;\n  v_request uuid;\n  v_name text := btrim(coalesce(p_full_name, ''));\n  v_phone text := nullif(btrim(coalesce(p_phone, '')), '');\nbegin\n  if v_user is null then raise exception 'Authentication required' using errcode = '28000'; end if;\n  if p_role not in ('headmaster','school_admin','academic_officer','teacher','accountant','receptionist') then\n    raise exception 'Invalid staff role' using errcode = '22023';\n  end if;\n  if char_length(v_name) not between 2 and 160 then\n    raise exception 'Full name must be 2 to 160 characters' using errcode = '22023';\n  end if;\n  if v_phone is not null and char_length(v_phone) > 32 then\n    raise exception 'Phone number is too long' using errcode = '22023';\n  end if;\n\n  select id into v_school from public.schools\n   where invite_code = upper(btrim(coalesce(p_invite_code, ''))) and status = 'active';\n  if v_school is null then raise exception 'Invalid school code' using errcode = 'P0002'; end if;\n\n  if exists (select 1 from public.school_memberships\n             where school_id = v_school and user_id = v_user and status <> 'removed') then\n    raise exception 'Already a member of this school' using errcode = '23514';\n  end if;\n  if exists (select 1 from public.staff_registration_requests\n             where school_id = v_school and user_id = v_user and status = 'pending') then\n    raise exception 'A join request is already pending' using errcode = '23505';\n  end if;\n\n  select email into v_email from auth.users where id = v_user;\n  if v_email is null then raise exception 'Unknown user' using errcode = '28000'; end if;\n\n  insert into public.staff_registration_requests\n    (school_id,user_id,full_name,email,phone,requested_role)\n  values (v_school,v_user,v_name,v_email,v_phone,p_role)\n  returning id into v_request;\n\n  perform public.write_audit(v_school,'staff_registration.requested','staff_registration_request',v_request::text,\n    jsonb_build_object('requested_role',p_role));\n  return v_request;\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.request_staff_registration(p_invite_code text, p_full_name text, p_phone text, p_role text)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_user uuid := auth.uid();\n  v_school uuid;\n  v_email text;\n  v_request uuid;\n  v_name text := btrim(coalesce(p_full_name, ''));\n  v_phone text := nullif(btrim(coalesce(p_phone, '')), '');\nbegin\n  if v_user is null then raise exception 'Authentication required' using errcode = '28000'; end if;\n  if p_role not in ('headmaster','school_admin','academic_officer','teacher','accountant','receptionist') then\n    raise exception 'Invalid staff role' using errcode = '22023';\n  end if;\n  -- An administrative role is a grant, never a request. Possession of a shared\n  -- invite code cannot reserve it; add_school_member() — called by an actor who\n  -- holds members.manage, and audited — is the only way in.\n  if p_role in ('headmaster', 'school_admin') then\n    raise exception 'A school administrator role must be granted by an existing administrator'\n      using errcode = '42501';\n  end if;\n  if char_length(v_name) not between 2 and 160 then\n    raise exception 'Full name must be 2 to 160 characters' using errcode = '22023';\n  end if;\n  if v_phone is not null and char_length(v_phone) > 32 then\n    raise exception 'Phone number is too long' using errcode = '22023';\n  end if;\n\n  select c.school_id into v_school\n    from public.school_staff_invite_codes c\n    join public.schools s on s.id = c.school_id\n   where c.code = upper(btrim(coalesce(p_invite_code, ''))) and s.status = 'active';\n  if v_school is null then raise exception 'Invalid school code' using errcode = 'P0002'; end if;\n\n  if exists (select 1 from public.school_memberships\n             where school_id = v_school and user_id = v_user and status <> 'removed') then\n    raise exception 'Already a member of this school' using errcode = '23514';\n  end if;\n  if exists (select 1 from public.staff_registration_requests\n             where school_id = v_school and user_id = v_user and status = 'pending') then\n    raise exception 'A join request is already pending' using errcode = '23505';\n  end if;\n\n  select email into v_email from auth.users where id = v_user;\n  if v_email is null then raise exception 'Unknown user' using errcode = '28000'; end if;\n\n  insert into public.staff_registration_requests\n    (school_id,user_id,full_name,email,phone,requested_role)\n  values (v_school,v_user,v_name,v_email,v_phone,p_role)\n  returning id into v_request;\n\n  perform public.write_audit(v_school,'staff_registration.requested','staff_registration_request',v_request::text,\n    jsonb_build_object('requested_role',p_role));\n  return v_request;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10775,6 +10838,21 @@
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public.revoke_guardian_invitation(p_invitation uuid)\n RETURNS void\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_school uuid;\nbegin\n  select school_id into v_school from public.guardian_invitations where id = p_invitation;\n  if v_school is null then raise exception 'Invitation not found' using errcode = 'P0002'; end if;\n  if not public.has_permission(v_school, 'guardians.manage') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  update public.guardian_invitations set status = 'revoked'\n   where id = p_invitation and status = 'pending';\n  if not found then raise exception 'Only a pending invitation can be revoked' using errcode = '23514'; end if;\n  perform public.write_audit(v_school, 'guardian_invitation.revoked', 'invitation', p_invitation::text, '{}'::jsonb);\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "rotate_school_invite_code",
+      "arguments": "p_school uuid",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.rotate_school_invite_code(p_school uuid)\n RETURNS text\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_code text;\nbegin\n  if not public.has_permission(p_school, 'settings.manage') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  v_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));\n  insert into public.school_staff_invite_codes (school_id, code, rotated_at)\n    values (p_school, v_code, now())\n  on conflict (school_id) do update set code = excluded.code, rotated_at = now();\n  perform public.write_audit(p_school, 'school.invite_code.rotated', 'school', p_school::text, '{}'::jsonb);\n  return v_code;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -11752,6 +11830,12 @@
       "relation": "schools",
       "name": "audit_schools",
       "definition": "CREATE TRIGGER audit_schools AFTER INSERT OR DELETE OR UPDATE ON schools FOR EACH ROW EXECUTE FUNCTION audit_row_change()"
+    },
+    {
+      "schema": "public",
+      "relation": "schools",
+      "name": "issue_school_invite_code",
+      "definition": "CREATE TRIGGER issue_school_invite_code AFTER INSERT ON schools FOR EACH ROW EXECUTE FUNCTION issue_school_invite_code()"
     },
     {
       "schema": "public",
