@@ -230,6 +230,19 @@ Also **rejected** as part of this fix, deliberately:
   with `42501` too (measured). The by-name grant is the correct mechanism.
 * a blanket `grant … to authenticated` to "make it work" — it would have re-opened the credential leak.
 
+**Runtime confirmation (not just unit evidence).** I ran the built app (`next start`) on the runtime login
+and fetched the real routes with a created order token:
+
+| route | before the grant | after the migration |
+|---|---|---|
+| `/pay/<token>` | **HTTP 500** | **HTTP 200** (12 KB page, renders `TZS 1,500`) |
+| `/api/payments/status/<token>` | **HTTP 500** | **HTTP 200** `{"status":"pending","payment_url":null}` |
+| `/pay/<unknown-token>` | — | **HTTP 404** (not a 500) |
+
+The server log for the failing case is `42501 permission denied for function public_gateway_order` inside
+`src/dal/payments.ts` — the exact defect, from the app, not from a probe. Grant restored afterwards; the
+probe order was deleted.
+
 **Scope note (recorded, not fixed).** The same reachability gap exists for six *cron/worker* functions
 called unqualified on the pool (`run_auto_invoicing_tracked`, `run_reminder_generation`,
 `cleanup_settlement_tokens`, `platform_overview`, `platform_settlement_actor`,
