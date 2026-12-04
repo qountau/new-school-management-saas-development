@@ -112,7 +112,7 @@ describe("online payments stay OFF until explicitly enabled", () => {
     await denied(verifiedSettle(U.bursar, r.order_id, 49999, "TXN1"), /amount does not match/);
     // and direct settlement is no longer callable by application users
     await denied(as(U.bursar,
-      "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',50000,'Buyer',null)", [S, r.order_id]), /permission denied/);
+      "select public.sync_gateway_order($1,$2,'paid',null,'TXN1',50000,'Buyer',null,null)", [S, r.order_id]), /permission denied/);
     assert.equal((await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n, 0);
   });
 

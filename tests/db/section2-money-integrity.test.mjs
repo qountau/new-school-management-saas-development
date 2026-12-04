@@ -170,6 +170,53 @@ describe("S2-001 over-payment is preserved, never destroyed", () => {
     assert.match(o.close_reason, /over_payment/);
   });
 
+  test("S2-015 a charge that only PARTLY fits an invoice settles the fit and holds the rest", async () => {
+    // The partial-capacity branch: v_remaining > 0 but < the charge. The order was
+    // created for the full balance; a cash payment at the office then reduced the
+    // balance, so the arriving gateway charge only partly fits.
+    const inv = await freshInvoice(100000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000',null) o",
+      [S, st, inv, 100000])).rows[0].o;
+    await as(U.owner, "select public.record_payment($1,$2,60000,'cash',$3,current_date,'Office',$4,$5)",
+      [S, st, `RC-${tag}-partial`, `k-${tag}-partial`, inv]);
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv])).b, "40000.00");
+
+    // The settle may raise, so capture the outcome instead of aborting the suite.
+    let r, raised = null;
+    try { r = await verifiedSettle(order.order_id, 100000, `TID${id().slice(0, 8)}`); }
+    catch (e) { raised = e.message.split("\n")[0]; }
+
+    // The invariant, stated so it holds whatever policy is chosen: the gateway
+    // charge (100000) must be fully accounted for, every shilling credited to THIS
+    // invoice must be real, and the balance may never go negative. Before the fix
+    // the charge vanished: no credit, no review row, order stuck on 'pending'.
+    const bal = await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv]);
+    const creditedToInvoice = await q1(
+      "select coalesce(sum(a.amount),0)::text a from public.payment_allocations a where a.school_id=$1 and a.invoice_id=$2",
+      [S, inv]);
+    const gatewayCredit = await q1(
+      `select coalesce(sum(a.amount),0)::text a from public.payment_allocations a
+         join public.payments p on p.id = a.payment_id
+        where a.school_id=$1 and a.invoice_id=$2 and p.method='mobile_money'`, [S, inv]);
+    const um = await q1(
+      "select coalesce(sum(amount),0)::text a, count(*)::int n from public.unmatched_payments where school_id=$1 and order_id=$2",
+      [S, order.order_id]);
+    const o = await q1("select status from public.gateway_orders where order_id=$1", [order.order_id]);
+    console.log(`   [S2-015] settle=${raised ? "RAISED " + raised : JSON.stringify(r)}`
+      + ` credited_to_invoice=${creditedToInvoice.a} of_which_gateway=${gatewayCredit.a}`
+      + ` held_for_review=${um.a} balance=${bal.b} order=${o.status}`);
+
+    assert.equal(Number(bal.b) >= 0, true, "balance can never go negative");
+    assert.equal(raised, null, "a genuine charge must never raise");
+    assert.equal(o.status, "paid", "the order must reflect that the provider confirmed the money");
+    // the charge is split, not lost: credited + held == what was received
+    assert.equal(Number(gatewayCredit.a) + Number(um.a), 100000,
+      `the 100000 charge must be split between the invoice (${gatewayCredit.a}) and review (${um.a})`);
+    // and the invoice is fully settled by cash 60000 + gateway 40000
+    assert.equal(Number(creditedToInvoice.a), 100000, "invoice is settled by 60 000 cash + 40 000 gateway");
+    assert.equal(bal.b, "0.00");
+  });
+
   test("the review queue accepts the over_payment reason", async () => {
     const def = (await q1("select pg_get_constraintdef(oid) d from pg_constraint where conname='unmatched_payments_reason_check'")).d;
     assert.match(def, /over_payment/);
@@ -330,7 +377,7 @@ describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
     // the refusal is durably recorded
     assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and result='rejected_after_refund'", [order.order_id])).n, 1);
     // and application roles still have no direct handle on this core
-    const grants = await q1("select has_function_privilege('authenticated', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') a, has_function_privilege('anon', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') b");
+    const grants = await q1("select has_function_privilege('authenticated', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text,numeric)', 'execute') a, has_function_privilege('anon', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text,numeric)', 'execute') b");
     assert.deepEqual([grants.a, grants.b], [false, false]);
   });
 

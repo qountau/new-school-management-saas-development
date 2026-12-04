@@ -20,9 +20,9 @@
 | Relationship to master | `git diff --stat HEAD origin/master` was **empty** at session start and `tree(f502147) == tree(origin/master)` at session end, i.e. master's content is still fully contained in this branch; the 10 master commits are merges. See the measured table further down for the check that confirms it. |
 | Node / npm | `v22.22.3` / `10.9.8` (`package.json` engines: `22.x`) |
 | Database | Disposable local **PostgreSQL 16.16** on `127.0.0.1:55432`, owner `postgres`, app role `authenticated`, runtime login `shuledesk_app_test` (LOGIN, NOINHERIT, `SET`-only memberships, no superuser/BYPASSRLS) |
-| Migrations | **90** at session start → **94** at session end (S2-010 `…000047`, S2-011 `…000048`, S2-012 `…000049`, S2-013 `…000050`) |
-| Test baseline | At session start: `test:db` 346/346, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations` 39+51, populated 2/13/8, `check:rls`/`audit:rls`/typecheck/build pass, **`lint` FAIL (1 error → S2-009)**. At session end: **`test:db` 358/358**, unit 245/245, auth 13/13, storage 9/9, everything else exit 0. |
-| Completed cycles | Section 1 Cycles R4–R12 (merged PR #32). Section 2 Cycle **R1** (S2-001…S2-008, merged PR #33). This session: **S2-009 … S2-013** (all VERIFIED, §B). |
+| Migrations | **90** at Cycle-2 start → **94** after S2-010…S2-013 (merged in PR #34) → **95** after S2-014 (`20261203000051_inactive_subscription_capacity.sql`) |
+| Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
+| Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -251,6 +251,66 @@ should run through `withWorkerRole()` like the worker contracts already do. That
 worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
 bundled into this fix.
 
+### S2-014 — a cancelled school silently regained full trial capacity
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (entitlement bypass; no payment is lost, but a non-paying school gains more capacity than the plan it stopped paying for) |
+| Original problem | `_plan_internal()` resolved capacity as `coalesce((select plan_key … status='active'), 'trial')`. The `'trial'` fallback was intended for a brand-new school with no subscription row, but it also fired for a school whose row **exists** and is `cancelled`/`expired`/`past_due`. Measured: subscription `active` on a 20-student plan → `_plan_internal()` = `qcaaabaaa, max_students=20`; after `status='cancelled'` → **`trial, max_students=150`**. A school that stopped paying for 20 students could admit 150 (7.5×), and the SMS allowance grew the same way. |
+| Affected files | `db/migrations/20261203000051_inactive_subscription_capacity.sql` (new), `tests/db/section2-subscription-entitlements.test.mjs` (new) |
+| Root cause | One lookup served two different questions — "does this school have a plan yet?" and "what is this school entitled to?". Migration 77 (`20261203000033`) hardened the *no plan resolved* case but left the `'trial'` coalesce in place, so an inactive row still resolved to a plan. Every enforcement path (`assert_student_limit`, `assert_staff_limit`, `assert_sms_limit`, `_adjust_capacity`, `_adjust_sms_reservation`) and the read path (`my_plan`) inherit it. |
+| Remediation | The trial fallback now applies **only when the school has no subscription row at all** (genuine onboarding). A row that exists but is not active resolves to **no plan**, which every caller already handles as `54000 Plan capacity limit reached` — the same refusal migration 77 introduced. Fail closed rather than "keep the paid plan": a school that stopped paying may add nothing new, while reads and all existing rows are untouched, and reactivation restores capacity immediately because the lookup is evaluated per call. |
+| Regression test | `tests/db/section2-subscription-entitlements.test.mjs` (7 tests): active plan used verbatim; `cancelled`/`expired`/`past_due` each resolve to no plan **and** the fixture asserts trial really is the larger allowance so the test means something; a school with **no row** still gets trial (onboarding preserved); reactivation is instant; and a behavioural test proves the guard refuses the insert with `54000` leaving no partial row. |
+| Verification | Fresh DB → **95 migrations**; upgrade path applied cleanly. New suite **7/7**. Load-bearing check: restoring the pre-fix `_plan_internal` body in a scratch DB → **5 of 7 fail**. Full sweep after the change: `test:db` **365/365**, `test:auth` 13/13, `test:storage` 9/9, `typecheck`/`lint` exit 0. |
+| Commit | see §C session entry 6 |
+| Status | **VERIFIED** |
+
+**Protected behaviour re-checked before changing this.** `my_plan` is called by `src/dal/subscription.ts` and
+asserted in two Section-1 suites (`section1-acceptance`, `section1-tenant-boundaries`) — but those assert
+only **cross-tenant denial**, not capacity values, so the change cannot break them (confirmed by the 365/365
+sweep). The onboarding case is explicitly preserved and now pinned by its own test, because that is the
+behaviour the `'trial'` fallback exists for.
+
+**Also audited this cycle and found sound (no defect):**
+* `late-fees` cron: `asPlatformAdmin` + `run_late_fees_all`, which carries its own `is_platform_admin()`
+  guard and is executable by `authenticated` — so unlike S2-013 the route's role sequence works. Verified
+  rather than assumed.
+* `r2-cleanup` cron: uses a bare `pool.connect` but wraps every statement in `maintenanceRows()` with
+  `set local role maintenance_service`; all nine functions it calls are `maintenance_service`-only and
+  correctly unreachable by the login.
+* `_adjust_capacity` / `_adjust_sms_reservation` enforcement itself is correct — the conditional `where`
+  on the upsert plus `54000` on a null return genuinely blocks over-capacity; the defect was only which
+  plan the limit came from.
+
+### S2-015 — a gateway charge that only partly fit an invoice vanished completely
+| Field | Detail |
+|---|---|
+| Severity | **High** (a real payment left no record anywhere; unrecoverable from the system's point of view) |
+| Original problem | `settle_verified_gateway_order()` had three branches for "charge larger than the remaining balance". The middle one recorded the excess for review, then delegated the **full** amount. `sync_gateway_order → record_payment` refuses with `22023 'Payment exceeds the outstanding balance by %'`, and that raise rolled back the transaction — **including the `unmatched_payments` row written moments earlier**. Measured (invoice 100000; 60000 already paid in cash, balance 40000; parent then pays 100000 via AzamPay): `settle RAISED: Payment exceeds the outstanding balance by 60000.00`, `credited=0`, `held_for_review=0`, `order=pending`. The one-time settlement token was already consumed, so a retry could not settle it either. |
+| Affected files | `db/migrations/20261203000052_partial_settlement_allocation.sql` (new), `tests/db/section2-money-integrity.test.mjs`, `tests/db/online-payments.test.mjs` |
+| Root cause | The function computed the absorbable remainder and wrote the difference to the review queue, but then passed the **unreduced** amount downstream. `record_payment`'s over-allocation guard is correct and must stay; the caller simply gave it an amount it could never allocate. |
+| Remediation | `record_payment` gains `p_allocate_cap numeric default null` — it credits `least(p_amount, cap)` while the payment row still records the **full** amount received, and the `22023` guard is unchanged for every other caller. `sync_gateway_order` forwards the cap (still verifying `p_amount` against the **order**, so the provenance trigger stays satisfied). `settle_verified_gateway_order` passes the absorbable amount, holds the remainder for review, and now locks the invoice rows `for update` so a concurrent settlement cannot read the same balance. Old arities are dropped at the end of the migration, and their **ACLs are restored** (see the note below). |
+| Regression test | `S2-015` in `section2-money-integrity.test.mjs`: settle must not raise, order becomes `paid`, `credited + held == 100000`, invoice settled by 60 000 cash + 40 000 gateway, balance exactly `0.00`. Written to assert the invariant, not an implementation detail. |
+| Verification | Fresh DB **96 migrations**; both DBs migrated. New suite passes; reverting only the caller to the pre-fix call in a scratch DB → **test fails** (`held_for_review=0`, `order=pending`), so it is load-bearing. `test:db` **366/366**. |
+| Commit | see §C session entry 7 |
+| Status | **VERIFIED** |
+
+**A serious side-effect I caused and caught — record it.** Adding a `DEFAULT`ed parameter does not replace a
+function, it creates a new one, so the migration had to `DROP` the old `record_payment` and
+`sync_gateway_order` arities. **`DROP` + `CREATE` resets the ACL to PostgreSQL's built-in default, which
+grants `EXECUTE` to `PUBLIC`** — silently making both money functions executable by **`anon`**. The
+Section-1 R10-01 structural test (`no SECURITY DEFINER is executable by anon`) caught it: 12 tests went red.
+I recovered the exact prior ACLs from a scratch database
+(`record_payment`: `postgres`, `authenticated`; `sync_gateway_order`: `postgres` only), re-applied them
+explicitly in the migration, and verified the ACLs byte-for-byte afterwards. Without that test this would
+have shipped as a **privilege escalation on the two most security-sensitive functions in the system**.
+Lesson added to §Errors: *never assume `create or replace` when adding a parameter — and always re-apply
+grants after a drop.*
+
+**Design note.** The three-figure split is now auditable: `payments.amount` = what the parent paid,
+`payment_allocations` = what reached invoices, `unmatched_payments` = what awaits review, and the
+`gateway_events` row records both allocated and held amounts. `payments` is deliberately NOT reduced,
+because the parent really did pay 100 000 — reducing it would understate receipts.
+
 ### Relationship to `origin/master` (measured, corrected)
 An earlier version of this section claimed the branch and master were **mutually exclusive trees** and that
 merging would delete other work. **That was wrong**, and it came from reading a two-dot
@@ -405,6 +465,65 @@ grant is removed, passes when restored. 94 migrations; `test:db` **358/358**; wh
 
 ---
 
+### Session 3 — Cycle 1..8 (post-merge of PR #34)
+
+**Reconcile.** `git fetch` moved `origin/master` to **`d4fb1c4`** (PR #34, which merged this branch).
+`git merge-base --is-ancestor HEAD origin/master` → **true** and `git diff --stat HEAD origin/master` →
+empty, so master now contains every S2-009…S2-013 fix; no reset, no rebase, nothing to integrate.
+Node 22.22.3 / npm 10.9.8. Database at **94** migrations with the S2-012/013 grants confirmed present
+(`public_gateway_order` reachable by the login, `gateway_order_config` **not** grantable to
+`authenticated`, `run_subscription_renewals` → `maintenance_service` + `authenticated`).
+Baseline gates: typecheck 0 · lint 0 · unit 245/245 · `test:db` 358/358 · auth 13/13 · storage 9/9.
+
+**Prioritize.** All 12 adversarial scenarios already have recorded evidence (Cycle R1 table), so the
+remaining value is in areas touched least: **F** (entitlements/quotas) and **G** (background jobs).
+
+**Investigate (G).** Audited every cron route's role path. `invoices`, `reminders`, `platform-sync`,
+`r2-cleanup` are sound (the last wraps a bare `pool.connect` in `set local role maintenance_service`).
+`late-fees` uses `asPlatformAdmin` + `run_late_fees_all`, which has its own `is_platform_admin()` guard and
+**is** executable by `authenticated` — so it works, unlike S2-013. Verified by privilege query, not assumed.
+
+**Investigate (F).** Traced plan resolution. `guard_*_limit` triggers only maintain counters; enforcement is
+in `_adjust_capacity`/`_adjust_sms_reservation`, which correctly block via a conditional upsert + `54000`.
+The defect was one layer up: **which plan** the limit came from → **S2-014**.
+
+**Protect.** Before editing `_plan_internal`: found its five callers, confirmed `my_plan` is asserted only
+for cross-tenant denial in two Section-1 suites, and pinned the onboarding path as its own test so the
+legitimate use of the trial fallback cannot be lost by a future "cleanup".
+
+**Repair.** New forward migration `20261203000051_inactive_subscription_capacity.sql` — trial only when no
+subscription row exists.
+
+**Verify.** Measured pre-fix 150 vs paid 20; post-fix `null`. New suite **7/7**; reverting the function in a
+scratch DB → **5/7 fail**, so the tests bite. Full sweep **365/365**, auth 13/13, storage 9/9.
+
+**Tooling lesson (recorded).** Two of my patches silently no-op'd because the `str.replace` anchor did not
+match the file (the helper had been renamed mid-edit). The same class of failure is already in §Errors
+("assert occurrence count"); this cycle it cost two debug rounds. All later patches in this session use
+`assert s.count(old) == 1` before replacing.
+
+**Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
+
+**Cycle 9-14 — Investigate (B/E), Repair, Verify.** Targeted concurrency and partial-allocation paths not
+covered by the 12 scenario suite. Verified the config-bearing and cron role paths again (`late-fees`,
+`r2-cleanup`), then traced `settle_verified_gateway_order`'s three over-balance branches and found the
+middle one broken → **S2-015**. Confirmed the one-active-order-per-invoice index makes the two-orders-on-
+one-invoice race structurally impossible, so the real exposure was the partial-allocation branch.
+
+**Cycle 15 — Regression sweep (the important one).** `test:db` went **12 red** after the fix. Root cause
+was not the settlement logic but `DROP`+`CREATE` resetting the ACL of `record_payment` and
+`sync_gateway_order` to the PostgreSQL default (`EXECUTE` to `PUBLIC`, i.e. `anon`). The Section-1 R10-01
+test caught it. Restored the exact prior ACLs inside the migration and re-verified them; then updated only
+the two test call sites that used the old 8-argument signature. Final: `test:db` **366/366**.
+
+**Tooling lesson added this cycle.** Two patches silently no-op'd because a `str.replace` anchor no longer
+matched (the helper had been renamed mid-edit), costing two debug rounds. Every patch in this cycle now uses
+`assert s.count(old) == 1` before replacing — and the S2-015 test itself caught a *wrong assertion of mine*
+(summing allocations across the whole school instead of the invoice), which is why it is written as an
+invariant rather than a snapshot of numbers.
+
+---
+
 ## D. Outstanding work
 
 | Item | Classification |
@@ -416,3 +535,87 @@ grant is removed, passes when restored. 94 migrations; `test:db` **358/358**; wh
 | Vercel deployment-pipeline verification | `OWNER_ACTION_REQUIRED` / deferred by instruction |
 | Outbound refunds | Operationally recorded with provider evidence; no automatic refund API exists. `NOT_A_DEFECT_WITH_EVIDENCE` |
 | Legacy plaintext gateway secrets | `OWNER_ACTION_REQUIRED` — rotation (`npm run secrets:reencrypt`) is deferred by instruction |
+
+## E. Test execution matrix (Session 3 final)
+
+| Command | Environment | Result | Evidence | Outstanding problem |
+|---|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 366/366 | +8 tests this session | — |
+| `npm run test:auth` | same | **PASS** 13/13 | — | — |
+| `npm run test:storage` | same | **PASS** 9/9 | — | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **96** | — |
+| `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
+| `npm run check:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run build` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm run runtime:preflight` | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** `{ok:true,loginVerified:true}` | evaluates `session_user` | must be run with the runtime login, never the owner |
+| `npm run auth:preflight` | local | **PARTIAL** | schema/role checks pass | `DATABASE_TARGET_FINGERPRINT` **OWNER_ACTION_REQUIRED** |
+| `npm run verify:neon-runtime` | local | **BLOCKED** `unverified/not_a_hosted_neon_endpoint` | verifier refuses local evidence | needs a non-prod hosted Neon branch + runtime login |
+
+## F. Issue closure table (this session)
+
+| Issue | Severity | Root cause | Files changed | Regression test | Final status |
+|---|---|---|---|---|---|
+| **S2-009** | Medium | deleted eslint directive; evidence hidden by a piped tail | src/components/ui/Form.tsx | behaviour test re-run with guard removed | **VERIFIED** |
+| **S2-010** | Medium | settlement core lacked a refunded guard | db/migrations/…000047 | section2-money-integrity S2-010 (3) | **VERIFIED** |
+| **S2-011** | Medium | read-then-insert renewal dedup allowed double billing | db/migrations/…000048 | section2-money-integrity S2-011 (4) | **VERIFIED** |
+| **S2-012** | High | public page + gateway config unreachable by the runtime login | db/migrations/…000049, webhook.ts, dal/payments.ts | public-payment-reachability (5) | **VERIFIED** |
+| **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
+| **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
+| **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
+
+## G. Protected-feature verification (revalidated this session)
+
+Every previously repaired behaviour was re-exercised by the full `test:db` run (**366/366**) after each
+change, not assumed. Specific re-checks performed deliberately when the change touched shared code:
+
+* **S2-001 overpayment/one-active-order** — re-ran after S2-015: the fully-settled over-payment path and the
+  new partial path both hold the surplus in `unmatched_payments`. `gateway_orders_one_active_per_invoice`
+  confirmed present, which is what makes the two-orders-on-one-invoice race structurally impossible.
+* **S2-002 idempotency isolation** — `record_payment` was changed (new optional trailing parameter); the
+  idempotency-key tests still pass, including key reuse against a different invoice and identical retries.
+* **S2-003 / S2-004 / S2-005** — untouched; suites green.
+* **S2-006 whole-unit guard** — not applied to manual cash (no manual path was changed).
+* **S2-007 refund terminality** — re-asserted after the `settle_verified_gateway_order` rewrite: refunded
+  orders still return a typed refusal and record `rejected_after_refund`.
+* **S2-008 idempotency key from first render** — untouched; unit suite green.
+* **S2-009 lint suppression** — `eslint .` still exit 0 (the suppression is still in place).
+* **S2-010 refunded core** — re-ran after the signature extension; refusal + durable event + no app-role
+  EXECUTE all still hold.
+* **S2-011 renewal uniqueness** — re-ran; the index and idempotent worker behaviour are intact.
+* **S2-012/S2-013 grants** — re-queried after S2-015's drops: `public_gateway_order` reachable by the login,
+  `gateway_order_config` still denied to `authenticated`, `run_subscription_renewals` still
+  `maintenance_service` + `authenticated`.
+* **Section 1** — R10-01 proved its worth by catching an ACL reset I introduced; the whole Section-1 db
+  suite is green.
+
+## H. Remaining risks (classification)
+
+* **Unresolved code defects:** none known at Critical/High/Medium. Two latent items are documented and
+  tested rather than open: the gateway advisory lock is per-order (mitigated by the one-active-order index),
+  and `sync_gateway_order` remains owner-only by design.
+* **Infrastructure/environment blockers:** `verify:neon-runtime` (**BLOCKED_ENVIRONMENT** — needs a
+  non-production hosted Neon branch with the least-privilege runtime login; the verifier correctly refuses
+  to treat a local server as evidence).
+* **External provider limitations:** AzamPay callback/status acceptance and sandbox settlement cannot be
+  exercised here (**OWNER_ACTION_REQUIRED**); outbound refunds are operationally recorded only — no
+  automatic refund API exists, and this is `NOT_A_DEFECT_WITH_EVIDENCE`.
+* **Owner-only operational acceptance:** `DATABASE_TARGET_FINGERPRINT` for `auth:preflight`; production
+  deployment verification; rotation of any legacy plaintext gateway secrets (`secrets:reencrypt`), deferred
+  by instruction.
+* **Deliberately deferred:** nothing in Section 2 is deferred for convenience. **Production acceptance
+  remains NOT VERIFIED.**
+
+## I. Final change record (Session 3)
+
+* New migrations: `20261203000051_inactive_subscription_capacity.sql`,
+  `20261203000052_partial_settlement_allocation.sql` (90 → 96 total across the whole Section 2 effort).
+* New tests: `tests/db/section2-subscription-entitlements.test.mjs` (7), plus `S2-015` in
+  `section2-money-integrity.test.mjs` (1) — 8 new tests this session.
+* Updated tests: two signature references in `section2-money-integrity.test.mjs`, one in
+  `online-payments.test.mjs` (old 8-arg `sync_gateway_order`).
+* Docs: this ledger (S2-014, S2-015, activity log, matrices).
+* Commits: `56065e4` (S2-014), `7d6632f` (S2-015).
