@@ -11,6 +11,7 @@ export const metadata = { title: "School fee payment", robots: { index: false, f
 const TONES: Record<string, string> = {
   paid: "badge-success", pending: "badge-warning", processing: "badge-warning",
   failed: "badge-danger", cancelled: "badge-danger", expired: "badge-danger",
+  refunded: "badge-warning",
 };
 
 /**
@@ -32,7 +33,8 @@ export default async function PublicPayPage({ params }: { params: Promise<{ toke
     order.status === "pending" ? t("ppay.pending") :
     order.status === "failed" ? t("ppay.failed") :
     order.status === "cancelled" ? t("ppay.cancelled") :
-    order.status === "expired" ? t("ppay.expired") : t("ppay.pending");
+    order.status === "expired" ? t("ppay.expired") :
+    order.status === "refunded" ? t("ppay.refunded") : t("ppay.pending");
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center px-4 py-10">
@@ -85,6 +87,11 @@ export default async function PublicPayPage({ params }: { params: Promise<{ toke
             <a href={order.payment_url} rel="noopener noreferrer" className="btn btn-primary w-full justify-center text-[15px]">{t("ppay.payNow")}</a>
             <p className="mt-2 text-center text-[13px] text-muted">{t("ppay.payNowHint")}</p>
           </div>
+        )}
+
+        {/* a refund is not a failure: explain it, do not show the danger panel */}
+        {order.status === "refunded" && (
+          <div className="mt-5 rounded-lg bg-warning-soft p-4 text-[14px] font-medium">{t("ppay.refunded")}</div>
         )}
 
         {["failed", "cancelled", "expired"].includes(order.status) && (

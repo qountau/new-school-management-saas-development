@@ -223,6 +223,58 @@ describe("S2-002 an idempotency key cannot be reused on a different invoice", ()
   });
 });
 
+describe("S2-007 a refunded online payment is never reported as paid", () => {
+  test("refund requires the provider reference and a reason, then closes the order", async () => {
+    const inv = await freshInvoice(12000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000020',null) o", [S, st, inv, 12000])).rows[0].o;
+    const settled = await verifiedSettle(order.order_id, 12000, `TID${id().slice(0, 8)}`);
+    assert.equal(settled.status, "paid");
+
+    // the provider refund reference is mandatory: money leaving the account must be traceable
+    await assert.rejects(as(U.owner, "select public.refund_payment($1,$2,'','Parent asked')", [S, settled.payment_id]),
+      /provider refund reference/i);
+    await assert.rejects(as(U.owner, "select public.refund_payment($1,$2,'AZRF-1','no')", [S, settled.payment_id]),
+      /reason of at least 5/i);
+
+    const r = (await as(U.owner, "select public.refund_payment($1,$2,'AZRF-9001','Parent requested a refund') r",
+      [S, settled.payment_id])).rows[0].r;
+    assert.deepEqual([r.payment_status, r.orders_refunded, r.provider_refund_reference], ["reversed", 1, "AZRF-9001"]);
+
+    // the order no longer reports 'paid' anywhere, including the public page
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "refunded");
+    assert.equal((await q1("select public.public_gateway_order($1)->>'status' s", [order.public_token])).s, "refunded");
+    assert.equal((await q1("select status from public.payments where id=$1", [settled.payment_id])).status, "reversed");
+    // the invoice is owed again
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv])).b, "12000.00");
+    // audit trail keeps the provider reference
+    const audit = await q1("select metadata from public.audit_logs where school_id=$1 and action='payments.refunded' and entity_id=$2", [S, settled.payment_id]);
+    assert.equal(audit.metadata.provider_refund_reference, "AZRF-9001");
+    const rev = await q1("select kind, reason from public.payment_reversals where payment_id=$1", [settled.payment_id]);
+    assert.equal(rev.kind, "refund");
+    assert.match(rev.reason, /AZRF-9001/);
+  });
+
+  test("a refunded order cannot be settled again (no false success)", async () => {
+    const inv = await freshInvoice(6000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000021',null) o", [S, st, inv, 6000])).rows[0].o;
+    const settled = await verifiedSettle(order.order_id, 6000, `TID${id().slice(0, 8)}`);
+    await as(U.owner, "select public.refund_payment($1,$2,'AZRF-9002','Duplicate charge refunded')", [S, settled.payment_id]);
+    const again = await verifiedSettle(order.order_id, 6000, `TID${id().slice(0, 8)}`);
+    // An explicit refusal, never "paid" — a caller must not be able to think it settled.
+    assert.equal(again.status, "rejected");
+    assert.deepEqual([again.reason, again.terminal], ["payment_refunded", true]);
+    // the attempt is durably recorded (returned, not raised, so the row commits)
+    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and result='rejected_after_refund'", [order.order_id])).n, 1);
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and status='confirmed' and student_id=$2 and amount=6000", [S, st])).n, 0);
+  });
+
+  test("only finance.approve_refund holders may refund", async () => {
+    const plain = await newUser("plain");
+    await assert.rejects(as(plain, "select public.refund_payment($1,$2,'AZRF-1','attempting a refund')", [S, id()]),
+      /Permission denied/);
+  });
+});
+
 describe("S2-004/S2-005 webhook route hardening", () => {
   const schoolRoute = readFileSync("src/app/api/payments/azampay/webhook/route.ts", "utf8");
   const platformRoute = readFileSync("src/app/api/payments/platform/webhook/route.ts", "utf8");

@@ -6,7 +6,7 @@ import { PAGE_SIZE } from "@/lib/validation";
 import { need } from "./guard";
 import type { GatewayRow } from "@/lib/payments/gateway";
 
-export const ORDER_STATUSES = ["pending", "processing", "paid", "failed", "cancelled", "expired"] as const;
+export const ORDER_STATUSES = ["pending", "processing", "paid", "failed", "cancelled", "expired", "refunded"] as const;
 
 /** Gateway credentials for server-side use only — never pass to a page. */
 export async function gatewayConfig(ctx: SchoolCtx): Promise<GatewayRow | null> {

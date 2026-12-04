@@ -198,6 +198,12 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         )).rows[0]?.r;
         await client.query("commit");
 
+        // S2-007: the money for this order was already refunded to the payer. Never
+        // report success — finance would believe the invoice was credited.
+        if (r?.status === "rejected") {
+          await log(client, config.school_id, orderId, "error", { reason: "payment_refunded" }, "rejected_after_refund");
+          return { ok: false, status: 409, message: "This payment was refunded; it cannot be settled again" };
+        }
         if (r?.status === "unmatched") {
           await log(client, config.school_id, orderId, "sync", { order_status: (r as { order_status?: string }).order_status }, "unmatched-late-payment");
           return { ok: true, status: 200, message: "Late payment held for staff review" };

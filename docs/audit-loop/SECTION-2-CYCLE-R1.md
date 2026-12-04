@@ -4,7 +4,7 @@
 - **Baseline SHA (start of Section 2):** `53e3936` (0-line diff vs `master` `8e520fc`, Section 1 merged at PR #32)
 - **Baseline schema:** 89 migrations
 - **End of cycle:** 90 migrations, `HEAD` = the commit containing this document
-- **Gate status at end of cycle:** `test:db` 343/343 · `npm test` 243/243 · `test:migrations` 39+51 ·
+- **Gate status at end of cycle:** `test:db` 346/346 · `npm test` 243/243 · `test:migrations` 39+51 ·
   `test:migrations:populated` 2/13/8 · `typecheck` clean · `lint` clean · `build` clean
 - **Production / real-provider acceptance: NOT VERIFIED** (deliberately out of scope for this phase)
 
@@ -107,6 +107,7 @@ recorded (confirmed) ──allocate──> payment_allocations ──> invoice_b
 | S2-004 | **Low/Medium** | Fixed + regression test | School webhook secret silently fell back to `CRON_SECRET` (shared secret across two trust boundaries) |
 | S2-005 | **Low** | Fixed + regression test | Webhook body cap compared UTF-16 code units, so up to 2× the intended bytes were accepted |
 | S2-006 | **Low** | Fixed + regression test | `create_gateway_order()` accepted fractional amounts that the provider checkout must then reject |
+| S2-007 | **Medium** | Fixed + regression test | A refunded online payment kept reporting `paid`, and re-settling it returned success while crediting nothing |
 
 ### S2-001 — genuine over-payment was lost (High)
 
@@ -227,6 +228,45 @@ caught it immediately (`finance integrity → payment is idempotent`). The guard
 `record_payment()`; only `create_gateway_order()` keeps it. This is exactly why a behaviour-changing
 fix must ship with the full positive-path suite, not just its own new test.
 
+### S2-007 — a refunded order still reported `paid` (Medium)
+
+**Defect.** There was no refund state on `gateway_orders` and `payment_reversals` carries no provider
+columns. After `reverse_payment(..., 'refund', ...)`:
+
+| Observation | Value |
+|---|---|
+| `payments.status` | `reversed` |
+| `gateway_orders.status` | **`paid`** (unchanged) |
+| parent's `/pay/<token>` page | **"Payment received"** |
+| `payments.public_gateway_order(token)->>'status'` | **`paid`** |
+| a later verified settlement of the same order | **`{"status":"paid"}` — success, invoice not credited** |
+
+So the school was shown as paid for money that had been returned, and a repeat provider notification
+was reported as a successful settlement while `invoice_balances.balance` went back to the full amount.
+Neither the reversal nor the order carried the provider's refund reference, so the refund could not be
+reconciled against a provider statement.
+
+**Fix.**
+- `gateway_orders_status_check` gains `refunded`; the public page, the order list filter and both
+  languages (`en`/`sw`) understand it.
+- `refund_payment(p_school, p_payment, p_provider_reference, p_reason)` — requires
+  `finance.approve_refund`, a provider refund reference (>= 4 chars) and a reason (>= 5 chars);
+  reuses the audited `reverse_payment(..., 'refund', ...)` path (so `payment_reversals` stays
+  append-only, with the provider reference folded into its reason), moves every order settled by that
+  payment to `refunded`, and writes an audit row carrying the provider reference.
+- `settle_verified_gateway_order()` now **returns** `{status:'rejected', reason:'payment_refunded',
+  terminal:true}` for a `refunded` order and records a `gateway_events` row.
+
+**Why a return, not `raise`.** A raised exception rolls the `gateway_events` row back with it, so the
+anomaly left **no trace** — the first attempt at this fix failed its own test for exactly that reason
+(`rejected_after_refund` count 0). Returning a typed refusal lets the evidence commit, and the caller
+(`src/lib/payments/webhook.ts`) maps it to an explicit `409` instead of a success.
+
+**Verified.** `refund_payment` refuses a missing provider reference (`22023`) and a short reason,
+refuses a caller without `finance.approve_refund` (`42501`); after a refund the order, the public page
+and the payment all report the refund, the invoice is owed again, the audit row holds `AZRF-9001`;
+re-settling returns the typed refusal and writes exactly one `rejected_after_refund` event.
+
 ---
 
 ## 3. Required regression scenarios (12) — evidence
@@ -274,9 +314,11 @@ fix must ship with the full positive-path suite, not just its own new test.
 | File | Change |
 |---|---|
 | `db/migrations/20261203000046_money_integrity_overpayment_and_idempotency.sql` | new: S2-001 index + `create_gateway_order` / `settle_verified_gateway_order` rewrites + `unmatched_payments_reason_check` extension; S2-002 `record_payment` idempotency |
-| `tests/db/section2-money-integrity.test.mjs` | new: 9 permanent regressions (S2-001 ×3, S2-002 ×2, S2-004, S2-005, S2-006, reason vocabulary) |
+| `tests/db/section2-money-integrity.test.mjs` | new: 12 permanent regressions (S2-001 ×3, S2-002 ×2, S2-004, S2-005, S2-006, reason vocabulary) |
 | `src/app/api/payments/azampay/webhook/route.ts` | S2-004 secret fallback removed; S2-005 byte-size guard |
 | `src/app/api/payments/platform/webhook/route.ts` | S2-005 byte-size guard |
+| `src/lib/payments/webhook.ts` | S2-007: maps the typed `rejected` settlement answer to `409`, never success |
+| `src/app/pay/[token]/page.tsx`, `src/dal/payments.ts`, `src/lib/i18n/payments.ts` | S2-007: `refunded` state in the public page, the order filter and `en`/`sw` copy |
 | `.env.example` | documents that the school webhook secret has no fallback |
 
 ## 6. Outstanding (deferred, non-blocking for the code phase)

@@ -46,6 +46,17 @@ create unique index if not exists gateway_orders_one_active_per_invoice
 comment on index public.gateway_orders_one_active_per_invoice is
   'S2-001: at most one open online order per invoice. Prevents two settlement tokens racing for the same invoice.';
 
+-- ---------------------------------------------------------------------------
+-- S2-007: a refunded online payment must not keep reporting 'paid'.
+-- The order only ever reached 'paid'; reversing the payment left the parent's
+-- /pay/<token> page showing "paid" while the money had been returned, and a later
+-- verified settlement of the same order returned success while the invoice stayed
+-- unpaid. 'refunded' is the terminal, provider-settled state for returned money.
+-- ---------------------------------------------------------------------------
+alter table public.gateway_orders drop constraint if exists gateway_orders_status_check;
+alter table public.gateway_orders add constraint gateway_orders_status_check
+  check (status in ('pending', 'processing', 'paid', 'failed', 'cancelled', 'expired', 'refunded'));
+
 -- S2-001: the review queue needs a reason that describes what actually happened.
 -- The original vocabulary could only express provider disagreements, so an
 -- over-payment had no legal label and the insert failed with 23514 — the money
@@ -233,6 +244,23 @@ begin
     return jsonb_build_object('status', 'paid', 'payment_id', v_o.payment_id);
   end if;
 
+  -- S2-007: the money for this order was already returned to the payer. A repeat
+  -- notification must NOT report success: that would tell finance the invoice was
+  -- credited when nothing was. It is refused explicitly.
+  -- The refusal is RETURNED rather than raised: a raised exception rolls back the
+  -- audit row with it, so the anomaly would leave no trace. Returning lets the
+  -- event commit and gives the caller an honest, typed answer.
+  if v_o.status = 'refunded' then
+    insert into public.gateway_events (school_id, order_id, kind, payload, result)
+    values (v_o.school_id, v_o.order_id, 'error',
+            jsonb_build_object('reason', 'settlement_after_refund',
+                               'current_status', 'refunded',
+                               'transid', left(coalesce(v_tok.verified_transid, ''), 64)),
+            'rejected_after_refund');
+    return jsonb_build_object('status', 'rejected', 'reason', 'payment_refunded',
+                              'terminal', true);
+  end if;
+
   -- Closed order => the documented late-payment review path (unchanged).
   if v_o.status in ('cancelled', 'expired', 'failed') then
     perform public.record_unmatched_payment('school_fee', v_o.school_id, v_o.order_id,
@@ -276,6 +304,73 @@ begin
     v_o.school_id, v_o.order_id, 'paid', v_tok.verified_reference, v_tok.verified_transid,
     v_tok.verified_amount, null, null);
 end $function$;
+
+-- ---------------------------------------------------------------------------
+-- S2-007: a refund must be recorded against the PROVIDER transaction and must
+-- move the order out of 'paid' in the SAME transaction. payment_reversals has no
+-- provider columns, so the money trail previously stopped at the internal payment
+-- id: an operator resolving a 'refund_required' review item had no field to keep
+-- the provider refund reference in.
+-- ---------------------------------------------------------------------------
+create or replace function public.refund_payment(
+  p_school uuid, p_payment uuid, p_provider_reference text, p_reason text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_status text;
+  v_ref text;
+  v_orders integer := 0;
+begin
+  if not public.has_permission(p_school, 'finance.approve_refund') then
+    raise exception 'Permission denied' using errcode = '42501';
+  end if;
+  v_ref := nullif(btrim(coalesce(p_provider_reference, '')), '');
+  if v_ref is null or char_length(v_ref) < 4 then
+    raise exception 'The provider refund reference is required (at least 4 characters)'
+      using errcode = '22023';
+  end if;
+  if char_length(btrim(coalesce(p_reason, ''))) < 5 then
+    raise exception 'A reason of at least 5 characters is required' using errcode = '22023';
+  end if;
+
+  select status into v_status from public.payments
+   where school_id = p_school and id = p_payment for update;
+  if v_status is null then
+    raise exception 'Payment not found' using errcode = 'P0002';
+  end if;
+  if v_status = 'reversed' then
+    raise exception 'Payment is already reversed' using errcode = '22023';
+  end if;
+
+  -- Reuse the audited reversal path (status + payment_reversals + permission).
+  -- payment_reversals is append-only, so the provider reference must be written in
+  -- the SAME insert: it is folded into the reversal reason.
+  perform public.reverse_payment(p_school, p_payment, 'refund',
+    left(btrim(p_reason) || ' [provider refund: ' || v_ref || ']', 300));
+
+  -- Move every order that was settled by this payment out of 'paid'. The provider
+  -- reference is kept on the reversal and on the order so the refund can be
+  -- reconciled against the provider statement.
+  update public.gateway_orders
+     set status = 'refunded',
+         last_checked_at = now(),
+         close_reason = left('refunded: ' || coalesce(v_ref, '') || ' — ' || btrim(p_reason), 300)
+   where school_id = p_school and payment_id = p_payment and status = 'paid';
+  get diagnostics v_orders = row_count;
+
+  perform public.write_audit(p_school, 'payments.refunded', 'payments', p_payment::text,
+    jsonb_build_object('provider_refund_reference', v_ref, 'orders_moved_to_refunded', v_orders));
+
+  return jsonb_build_object('payment_status', 'reversed', 'orders_refunded', v_orders,
+                            'provider_refund_reference', v_ref);
+end $function$;
+
+revoke execute on function public.refund_payment(uuid, uuid, text, text) from public;
+grant execute on function public.refund_payment(uuid, uuid, text, text) to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- S2-002: a reused idempotency key that points at a different invoice must fail.
