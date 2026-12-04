@@ -919,6 +919,10 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ## I. Final change record (Session 4 — latest)
 
+> **Deliverable summary:** `docs/audit-loop/SESSION-4-SUMMARY.md` — start/end SHAs, issue closure table,
+> protected-feature verification, 14-gate test matrix, classified remaining risks, and the change record.
+
+
 * New migrations: `20261203000051_inactive_subscription_capacity.sql`,
   `20261203000052_partial_settlement_allocation.sql` (90 → 96 total across the whole Section 2 effort).
 * New tests: `tests/db/section2-subscription-entitlements.test.mjs` (7), plus `S2-015` in
