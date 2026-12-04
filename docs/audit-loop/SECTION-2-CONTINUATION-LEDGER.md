@@ -554,6 +554,27 @@ would alter a protected, finance-sensitive calculation for no real-world benefit
 `NOT_A_DEFECT_WITH_EVIDENCE` on its money claim (exact sums, no drift, no negative), with the zero-installment
 edge now stated explicitly rather than denied.**
 
+### S2-024 — a housekeeping failure aborted the whole money-reconciliation run
+| Field | Detail |
+|---|---|
+| Severity | **High** (money path: pending settlements simply stop being reconciled, with no alert) |
+| Original problem | `src/app/api/cron/platform-sync/route.ts` begins each run by deleting expired settlement tokens. That cleanup was wrapped in `try/catch`, and the catch did `return NextResponse.json({error}, {status: 500})`. The catch was correct — it replaced an earlier `.catch(() => undefined)` that hid failures entirely — but it made housekeeping **fatal to the run**: a lock on `settlement_verifications` or one transient error stopped every pending platform settlement from being reconciled until the next hourly run, and the ledger would show an ordinary-looking 500. |
+| Affected files | `src/app/api/cron/platform-sync/route.ts` |
+| Root cause | Two independent concerns in one failure domain. The loop below is carefully per-order contained (`try/catch` around each `reconcilePlatformOrder`), so the *money* work was already isolated — only the housekeeping call could take the run down. This is the same class as **S2-021/S2-022** (one school's error aborting the sweep), one layer up: in the route rather than in the PL/pgSQL. |
+| Remediation | Cleanup failure is logged via `logWorkerFailure` and reported as `cleanup_failed: true` in the run tally, then reconciliation **proceeds**. Nothing is swallowed (the original defect) and nothing unrelated is fatal (this one). |
+| Regression test | `tests/unit/section2-worker-isolation.test.mjs` (3 tests): cleanup failure must not return a 5xx or return early; the failure must still be logged; and each per-order reconciliation must stay inside a `try` block so the property cannot silently regress. |
+| Bite evidence | Reverted the route to `HEAD`: **2 of 3 tests red**. Restored the fix: **3/3 green**. |
+| Verification | `unit` **245 → 248**, `test:db` 386, `test:concurrency` 3, `test:auth` 13, `test:storage` 9, `typecheck`, `lint`, `build` all exit 0. |
+| Status | **VERIFIED** |
+
+**Checked and found already correct (no change).** The other five cron routes (`invoices`, `reminders`, `sms`,
+`platform-renewals`, `late-fees`) wrap a *single* RPC and return 500 on failure — correct there, because the
+entire run is one unit and there is no later work to protect. `invoices`, `reminders` and `late-fees` are
+already school-isolated inside SQL by S2-021/S2-022.
+
+**Area G (logging/secrets) re-checked, no defect.** No payment path logs a token, secret, key, phone or email;
+the school webhook logs only `Buffer.byteLength` and explicitly documents why the payload is never logged.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -912,6 +933,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
 | **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by a later session | 2 new test files, `package.json` | section2-settlement-concurrency (5) + s8n concurrency (3) | **VERIFIED** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
