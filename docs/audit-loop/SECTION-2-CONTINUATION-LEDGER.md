@@ -17,7 +17,7 @@
 | Starting branch | `arena/d5b46d4e-new-school-management-saas-dev` |
 | Starting HEAD SHA | `f502147a0da7e51d1f4bb6cdb922301535fefe2e` |
 | Latest `origin/master` SHA | `cf6fa5ec6b7f29b4befb86131745c22d463ab0ef` (PR #33 merged) |
-| Relationship to master | At session start `git diff --stat HEAD origin/master` was **empty** (tree identical; extra commits were merges). **At session end this is no longer true** — see "Divergence from `origin/master`" below. |
+| Relationship to master | `git diff --stat HEAD origin/master` was **empty** at session start and `tree(f502147) == tree(origin/master)` at session end, i.e. master's content is still fully contained in this branch; the 10 master commits are merges. See the measured table further down for the check that confirms it. |
 | Node / npm | `v22.22.3` / `10.9.8` (`package.json` engines: `22.x`) |
 | Database | Disposable local **PostgreSQL 16.16** on `127.0.0.1:55432`, owner `postgres`, app role `authenticated`, runtime login `shuledesk_app_test` (LOGIN, NOINHERIT, `SET`-only memberships, no superuser/BYPASSRLS) |
 | Migrations | **90** at session start → **94** at session end (S2-010 `…000047`, S2-011 `…000048`, S2-012 `…000049`, S2-013 `…000050`) |
@@ -251,14 +251,30 @@ should run through `withWorkerRole()` like the worker contracts already do. That
 worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
 bundled into this fix.
 
-### Divergence from `origin/master` (recorded at the end of this session)
-`git merge-base --is-ancestor origin/master HEAD` → **false**. `origin/master` (`cf6fa5e`) and this branch are
-**mutually exclusive trees**, not a fast-forward: the 6 commits below are not on master, and master's 349
-Section-1/2 rows are not on this branch (its only overlap is the fixture commit). This differs from the
-Cycle-2 reconcile in §A, where the tree diff was empty — the branch has moved on since.
-Consequence, stated plainly: **merging this branch as-is would delete the other Section-2 work**, so it
-must be merged as a review, not a fast-forward. Nothing has been pushed to master or merged.
+### Relationship to `origin/master` (measured, corrected)
+An earlier version of this section claimed the branch and master were **mutually exclusive trees** and that
+merging would delete other work. **That was wrong**, and it came from reading a two-dot
+`git diff HEAD origin/master` as though it meant "master has work this branch lacks".
 
+The measured facts:
+
+| Check | Result |
+|---|---|
+| `git merge-base HEAD origin/master` | `f502147` |
+| `tree(f502147)` vs `tree(origin/master)` (`cf6fa5e`) | **identical (YES)** |
+| `git diff --stat origin/master...HEAD` | 12 files, **1157 insertions, 11 deletions** — the 11 deletions are lines replaced inside `webhook.ts`, `platform-admin.ts`, `payments.ts`, the renewals route and `Form.tsx`; **no file is removed** |
+| files present in master and missing here | **none** |
+| `git merge-tree --write-tree HEAD origin/master` | clean, no conflicts |
+| commits in master not in HEAD | 10, all merge commits carrying a tree already present here |
+
+So master's content **is** an ancestor of this branch: the 10 commits are merge commits whose tree equals
+`f502147`. A merge is an ordinary fast-forward-equivalent, adds only this branch's new work, and deletes
+nothing. `git merge-base --is-ancestor` returns false only because the *commits* differ, not the content.
+
+Lesson for the next session (worth keeping): **`git diff A B` is two-dot and symmetric; use
+`git diff A...B` for "what does this branch add", and compare trees before ever claiming divergence.**
+
+### S2-013 — the platform renewal sweep could never run from its cron route
 ### S2-013 — the platform renewal sweep could never run from its cron route
 | Field | Detail |
 |---|---|
