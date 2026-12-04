@@ -535,3 +535,87 @@ invariant rather than a snapshot of numbers.
 | Vercel deployment-pipeline verification | `OWNER_ACTION_REQUIRED` / deferred by instruction |
 | Outbound refunds | Operationally recorded with provider evidence; no automatic refund API exists. `NOT_A_DEFECT_WITH_EVIDENCE` |
 | Legacy plaintext gateway secrets | `OWNER_ACTION_REQUIRED` — rotation (`npm run secrets:reencrypt`) is deferred by instruction |
+
+## E. Test execution matrix (Session 3 final)
+
+| Command | Environment | Result | Evidence | Outstanding problem |
+|---|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 366/366 | +8 tests this session | — |
+| `npm run test:auth` | same | **PASS** 13/13 | — | — |
+| `npm run test:storage` | same | **PASS** 9/9 | — | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **96** | — |
+| `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
+| `npm run check:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run build` | Node 22.22.3 | **PASS** (exit 0) | — | — |
+| `npm run runtime:preflight` | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** `{ok:true,loginVerified:true}` | evaluates `session_user` | must be run with the runtime login, never the owner |
+| `npm run auth:preflight` | local | **PARTIAL** | schema/role checks pass | `DATABASE_TARGET_FINGERPRINT` **OWNER_ACTION_REQUIRED** |
+| `npm run verify:neon-runtime` | local | **BLOCKED** `unverified/not_a_hosted_neon_endpoint` | verifier refuses local evidence | needs a non-prod hosted Neon branch + runtime login |
+
+## F. Issue closure table (this session)
+
+| Issue | Severity | Root cause | Files changed | Regression test | Final status |
+|---|---|---|---|---|---|
+| **S2-009** | Medium | deleted eslint directive; evidence hidden by a piped tail | src/components/ui/Form.tsx | behaviour test re-run with guard removed | **VERIFIED** |
+| **S2-010** | Medium | settlement core lacked a refunded guard | db/migrations/…000047 | section2-money-integrity S2-010 (3) | **VERIFIED** |
+| **S2-011** | Medium | read-then-insert renewal dedup allowed double billing | db/migrations/…000048 | section2-money-integrity S2-011 (4) | **VERIFIED** |
+| **S2-012** | High | public page + gateway config unreachable by the runtime login | db/migrations/…000049, webhook.ts, dal/payments.ts | public-payment-reachability (5) | **VERIFIED** |
+| **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
+| **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
+| **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
+
+## G. Protected-feature verification (revalidated this session)
+
+Every previously repaired behaviour was re-exercised by the full `test:db` run (**366/366**) after each
+change, not assumed. Specific re-checks performed deliberately when the change touched shared code:
+
+* **S2-001 overpayment/one-active-order** — re-ran after S2-015: the fully-settled over-payment path and the
+  new partial path both hold the surplus in `unmatched_payments`. `gateway_orders_one_active_per_invoice`
+  confirmed present, which is what makes the two-orders-on-one-invoice race structurally impossible.
+* **S2-002 idempotency isolation** — `record_payment` was changed (new optional trailing parameter); the
+  idempotency-key tests still pass, including key reuse against a different invoice and identical retries.
+* **S2-003 / S2-004 / S2-005** — untouched; suites green.
+* **S2-006 whole-unit guard** — not applied to manual cash (no manual path was changed).
+* **S2-007 refund terminality** — re-asserted after the `settle_verified_gateway_order` rewrite: refunded
+  orders still return a typed refusal and record `rejected_after_refund`.
+* **S2-008 idempotency key from first render** — untouched; unit suite green.
+* **S2-009 lint suppression** — `eslint .` still exit 0 (the suppression is still in place).
+* **S2-010 refunded core** — re-ran after the signature extension; refusal + durable event + no app-role
+  EXECUTE all still hold.
+* **S2-011 renewal uniqueness** — re-ran; the index and idempotent worker behaviour are intact.
+* **S2-012/S2-013 grants** — re-queried after S2-015's drops: `public_gateway_order` reachable by the login,
+  `gateway_order_config` still denied to `authenticated`, `run_subscription_renewals` still
+  `maintenance_service` + `authenticated`.
+* **Section 1** — R10-01 proved its worth by catching an ACL reset I introduced; the whole Section-1 db
+  suite is green.
+
+## H. Remaining risks (classification)
+
+* **Unresolved code defects:** none known at Critical/High/Medium. Two latent items are documented and
+  tested rather than open: the gateway advisory lock is per-order (mitigated by the one-active-order index),
+  and `sync_gateway_order` remains owner-only by design.
+* **Infrastructure/environment blockers:** `verify:neon-runtime` (**BLOCKED_ENVIRONMENT** — needs a
+  non-production hosted Neon branch with the least-privilege runtime login; the verifier correctly refuses
+  to treat a local server as evidence).
+* **External provider limitations:** AzamPay callback/status acceptance and sandbox settlement cannot be
+  exercised here (**OWNER_ACTION_REQUIRED**); outbound refunds are operationally recorded only — no
+  automatic refund API exists, and this is `NOT_A_DEFECT_WITH_EVIDENCE`.
+* **Owner-only operational acceptance:** `DATABASE_TARGET_FINGERPRINT` for `auth:preflight`; production
+  deployment verification; rotation of any legacy plaintext gateway secrets (`secrets:reencrypt`), deferred
+  by instruction.
+* **Deliberately deferred:** nothing in Section 2 is deferred for convenience. **Production acceptance
+  remains NOT VERIFIED.**
+
+## I. Final change record (Session 3)
+
+* New migrations: `20261203000051_inactive_subscription_capacity.sql`,
+  `20261203000052_partial_settlement_allocation.sql` (90 → 96 total across the whole Section 2 effort).
+* New tests: `tests/db/section2-subscription-entitlements.test.mjs` (7), plus `S2-015` in
+  `section2-money-integrity.test.mjs` (1) — 8 new tests this session.
+* Updated tests: two signature references in `section2-money-integrity.test.mjs`, one in
+  `online-payments.test.mjs` (old 8-arg `sync_gateway_order`).
+* Docs: this ledger (S2-014, S2-015, activity log, matrices).
+* Commits: `56065e4` (S2-014), `7d6632f` (S2-015).
