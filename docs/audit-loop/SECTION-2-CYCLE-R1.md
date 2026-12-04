@@ -326,6 +326,13 @@ successful save, so it is present and stable from the first paint.
 | **G** Jobs, time, logging | **PASS (with noted gaps)** | workers claim with leases and bounded budgets; logs are structured and redacted (no tokens/phones/raw bodies); `provider-unreachable` never marks an order paid |
 
 ### Accepted, documented gaps (no code defect)
+- **Cash payments may omit a reference, so two identical cash entries are both accepted.** This is a
+  deliberate design allowance, not an oversight: `normalize_payment_reference('cash', null)` returns
+  NULL (cash is recorded from a receipt book, not a provider transaction), `receipts_payment_id_key`
+  and `receipts_school_id_receipt_number_key` still guarantee one receipt per payment and unique
+  receipt numbers, and the idempotency key still stops a *retry* from duplicating. Deciding whether two
+  identical cash amounts are one mistake or two real payments is a human judgement that the software
+  must not make silently. Recorded here so a future review does not re-raise it as a defect.
 - `decryptSecret()` passes through non-`enc:v1:` values as legacy plaintext. This is intentional
   migration compatibility, bounded by `scripts/secrets-reencrypt.mjs`; the residual risk is that a
   stored value is trusted as-is. Reducing it requires a rotation, which is explicitly deferred.
