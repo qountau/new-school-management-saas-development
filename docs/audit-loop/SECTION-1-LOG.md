@@ -277,6 +277,10 @@ Six new findings were reproduced across R2–R4 (S1-014 … S1-019 above) and mi
 
 Real non-production Neon role/ACL run (owner supplies `RUNTIME_DATABASE_URL` + `DATABASE_TARGET_FINGERPRINT` to `npm run verify:neon-runtime`), browser E2E (no Chromium in this sandbox and the download hosts are not allowlisted), complete object/route/DAL/action matrices, full SECURITY DEFINER sweep beyond the functions named in the catalog snapshot, deployed-definition drift for migrations 68–84, and two consecutive clean independent cycles. Section 1 remains **NOT CLOSED**.
 
+## PR #24 merged, R6 delivered as PR #25 — 2026-12-03
+
+PR #24 was merged to `master` (`3cc35d8`) while cycle R6 was being verified, so the R6 commit (`7d0b04a`) landed after that merge and carries its own review: **PR #25** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), 5 files, +702/−6, `MERGEABLE`/`CLEAN`, **9 of 9 checks green** (Quality, Database and identity, Production browser acceptance, Production build, Security and repository policy, Required checks, Vercel, Vercel Preview Comments, CodeRabbit). Migration numbering was re-listed against the new `master` first: it ends at `…040`, so `…041` does not collide. PR #25 is **not** merged by this session; it is left for review.
+
 ## PR #24 opened — 2026-12-03
 
 The user asked for the branch to be opened as a pull request. PR **#24** (`arena/d5b46d4e-new-school-management-saas-dev` → `master`), one commit, 33 files, +15 009/−35, is open at https://github.com/qountau/new-school-management-saas-development/pull/24. Section 1 remains **NOT CLOSED**; this is a review artefact, not a closure.
@@ -293,3 +297,60 @@ Because the gitleaks action scans `firstPRCommit^..head`, the first run's blob k
 The gitleaks binary could not be downloaded in this sandbox (the release host is not reachable), so verification used the action's own command line (`detect --redact -v --log-opts=--no-merges --first-parent <base>^..<head>`, read from `gitleaks-action/src/gitleaks.js`) combined with a re-implementation of the `generic-api-key` rule — regex, entropy threshold, per-rule allowlist and stopwords — fetched from the upstream `config/gitleaks.toml`. That evaluator reports **0** findings on `origin/master` (a tree whose pipeline passes, which calibrates it) and **0** on the branch tip with the new allowlist in force.
 
 Test evidence after the fixture change: `tests/db/section1-cycle-r4.test.mjs` still passes 7/7. No gate was weakened, skipped or removed.
+
+## Audit cycle R6 — 2026-12-03 (examination integrity)
+
+The user asked for another audit cycle that surfaces **new** critical/high-impact defects while keeping every previous fix in force. Nothing was committed to `master`, deployed or pointed at production; every probe ran inside a transaction that was rolled back against the local disposable PostgreSQL 16.16 cluster (`shuledesk_section1_test`), and the shipped proof is a fixture-based regression file plus a forward-only migration.
+
+### New confirmed finding
+
+| ID | Severity | Finding | Evidence |
+| --- | --- | --- | --- |
+| S1-020 | **Critical** | The entire examinations batch was enforced **only** inside `enter_exam_marks()` / `set_exam_status()`. `exam_results` and `exams` are INSERT/UPDATE-granted to `authenticated`, and their RLS policies only checked "holds `results.enter_marks`" and "the actor column is me" — no exam-status condition, no range check, no trigger. Any marks clerk could therefore bypass the RPCs with a direct PostgREST/Supabase call and **forge published results**. | Reproduced as a teacher holding only `results.enter_marks` + `results.view` on a `published` exam: (a) a direct `insert into public.exam_results` for a (student, subject) pair with no existing row **succeeded** (`is_current = true`, marks 99) and `report_card()` then counted it — overall **179/200 = 89.5 %**, subject position 1, rank affected; (b) `insert … marks 999` on a `max_marks 100` exam **succeeded**; (c) marks for a subject not taught in the student's class **succeeded**; (d) `update public.exams set status='approved'` then `'published'` **succeeded** with no `results.approve` permission (self-approval and self-publication of results); (e) the same clerk then rewound the published exam to `'draft'` and renamed/rescaled it (`name 'Edited After Publish'`, `max_marks 10`). The pre-existing guards (RPC `55006`, the `exam_results_current` unique index, `UPDATE` denial on `exam_results`) only stopped the narrowest case. Test written first: `tests/db/section1-cycle-r6.test.mjs` FAILED **6 of 8** against the pre-fix schema (`# pass 2 / # fail 6`), including a direct insert after publish and an approve/publish by direct UPDATE that "Missing expected rejection". |
+
+Severity is Critical rather than High because the writer is an ordinary member role, the artefact is the report card and class rank that guardians receive, and the write is invisible to the audit chain (the RPCs write `exam.status_changed`; a direct UPDATE writes only the generic row trigger). No cross-tenant read or write was possible — the tenant boundary itself held.
+
+### Fix — `db/migrations/20261203000041_examination_integrity_guards.sql`
+
+Forward-only, following the `expenses_guard` / attendance-correction pattern already used in the schema: the domain rule moves from "only the RPC does this" to "the table cannot do otherwise".
+
+- `exams_guard` (BEFORE UPDATE/DELETE): a client session may not change `status` at all — transitions belong to `set_exam_status()`, which also writes the audit row; may not move an exam to another school/year/author; may not modify a **published** exam; may not change the paper (name/kind/date/max_marks/term) once marks exist; may not delete a published exam.
+- `exam_results_guard` (BEFORE INSERT): the exam must still be `draft`, the mark must be within `max_marks`, the subject must be taught in **every** class the student is currently enrolled in (a second enrolment can no longer be used to smuggle an off-timetable subject in), and a correction **supersedes** the previous current row instead of dying on the partial unique index.
+- `exam_results_write_guard` (BEFORE UPDATE/DELETE): marks are insert-only history; only the supersede flag may move, and only downwards.
+- Trust: the guards are SECURITY INVOKER so `current_user` is the real caller; a SECURITY DEFINER RPC, the schema owner and a cascade are trusted. The two privileged operations they need are isolated in narrow SECURITY DEFINER helpers (`_exam_guard_state`, `_exam_result_supersede`) that re-check `results.enter_marks` themselves, so calling a helper directly can never exceed what entering marks already allows. Trigger bodies are `REVOKE`d from `anon`/`authenticated`.
+- The INSERT policy now states the draft-only rule too, so a direct insert is refused at the policy layer as well as by the trigger; `exams_select` gained `results.enter_marks` (nothing else — see the regression below) because the policy reads `exams` under the caller's own SELECT policy.
+
+The RPCs themselves are untouched: `enter_exam_marks()` and `set_exam_status()` keep their validation, locking and audit rows, and the legitimate draft path still works (proved by "the legitimate clerk path still works end to end" and "the approve permission still drives the RPC transitions"). Draft exam deletion with its marks still cascades and still writes the `delete` audit row (verified on a probe: 1 exam + 1 mark removed, audit row present).
+
+### A regression this cycle caused and caught
+
+The first version of the fix replaced migration 74's `exams_select` with `… or public.is_teacher()`. `is_teacher()` is **tenant-wide** (it answers "is a teacher somewhere"), so a teacher of another school could read the exam: `tests/db/section1-tenant-boundaries.test.mjs` failed 3 tests (`1 !== 0` on a cross-school exam read) and `npm run test:db` went to 269/273. The policy was restored to migration 74's deliberately school-scoped `my_role_keys(school_id) && array['teacher','academic_officer','headmaster']` form, and `tests/db/section1-cycle-r6.test.mjs` now pins both halves ("a marks clerk can read the exams they are entering marks for"). This is recorded because the failure is evidence that the isolation tests actually bite.
+
+### Dismissed in this cycle (probed, not findings)
+
+- `attendance_sessions` / `attendance_records` direct inserts: probes that failed were **probe artefacts**, not holes. `insert … returning id` re-checks the SELECT policy on the new row, so a clerk who may `attendance.record` but not `attendance.view` sees `42501`; the same insert without `RETURNING` succeeds. Ownership column, tenant scope and the `attendance_sessions_unique` constraint all behave.
+- Moving an attendance session to another school's class: `42501` (no UPDATE grant at all on `attendance_sessions`/`attendance_records`).
+- `gwo:` provenance replay through `record_payment()`: refused with `22023` (R4 fix holds); `verify_payment` still enforces maker–checker and `finance.approve_refund`.
+- Sweep of every `authenticated`-updatable table with a `status`/`state`/`is_current` column: `academic_years`, `terms`, `employees`, `announcements`, `support_tickets`, `student_scholarships`, `student_discount_eligibility`, `admissions`, `platform_subscription_invoices` all carry a status guard or a deliberately permission-gated state machine; `exams` was the only exception and is now closed.
+- `role_permissions_guard` cannot be used to grant a permission the actor lacks; `membership_roles_guard` blocks self-escalation (R5 result, re-confirmed by the escalation sweep).
+
+### Gates re-run after R6
+
+| Gate | Result |
+| --- | --- |
+| `tests/db/section1-cycle-r6.test.mjs` | **9 / 9** pass after the fix (6 of them failed before it) |
+| `npm run test:db` | **274 / 274** pass, 0 skipped (265 before this cycle) |
+| `tests/db/section1-acceptance.test.mjs` | **20 / 20** pass |
+| `npm run test:migrations` | PASS — 39 base + **46** upgrade, canonical contract, idempotent re-run |
+| `npm run test:migrations:populated` | PASS — 2 scenarios, 13 row classes, 8 post-upgrade invariants |
+| `npm run check:rls` / `npm run audit:rls` | PASS |
+| `npm test` (unit) | **243 / 243** |
+| `npm run typecheck` / `npm run lint` | clean |
+| `npm run build` | PASS (production build, 48/48 static pages) |
+| Catalog snapshot | refreshed — 6 new functions, 2 triggers, 2 policies |
+
+The populated/adversarial upgrade run matters here: migration 85 adds triggers to `exams`/`exam_results`, and the existing fixtures (including `section1-tenant-boundaries` which writes exam rows as `postgres` and as owners) still produce the same 13 row classes, so the guards did not make legitimate data unwritable.
+
+### What this cycle does not change
+
+Section 1 is still **NOT CLOSED**. The Neon runtime row is still **NOT MET** (no Neon endpoint or runtime login exists in this environment; `npm run verify:neon-runtime` continues to fail closed on a non-Neon target and no attempt was made to pretend otherwise). The clean-cycle criterion is still unmet: R6 is a cycle that found a Critical defect, so there are still no two consecutive cycles free of new Critical/High/Medium findings — R7 would need to be clean. Browser E2E remains unverified (no Chromium, download hosts not allowlisted). The `assertStudentOperation` lead (a `parent`/`student` role passes the `linked` branch for `view`/`attendance`/`documents` and per-student scoping then rests entirely on RLS) was reviewed this cycle and found **not exploitable**: `exam_results_select`, `attendance_records_select` and the document policies all bind the row to `is_guardian_of` / `is_own_student` / published+current state, and the `/my-children` page and DAL queries are `user_id`-scoped; it stays on the list as defence-in-depth debt, not a finding.
