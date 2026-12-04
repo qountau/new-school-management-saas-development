@@ -24,7 +24,7 @@
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
-| Session 4 end | Session 4 commits. **98 migrations**; `test:db` **375/375**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 4 end | Session 4 commits. **98 migrations**; `test:db` **376/376**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -644,6 +644,14 @@ are written from the worker path. `invoices.created_by` is nullable, so auto-inv
 Fixed in `20261203000054` with `coalesce(auth.uid(), platform_automation_actor())`, which preserves the human
 attribution as a protected behaviour. 4 new tests (2/4 on the pre-fix body). `test:db` **375/375**.
 
+**Pipeline contract (added after S2-019).** S2-018's value depends on the *other* half of the SMS pipeline,
+so I verified it end to end rather than assuming it: a reminder queued under `maintenance_service` is
+**claimable by `sms_service`** via `claim_sms_outbox()`, the claim returns a `claim_token`, and a second
+claim does not hand the same row out again. `claim_sms_outbox` uses `FOR UPDATE SKIP LOCKED` and moves the
+row to `processing`, so double-send prevention is correct by construction. This is now a permanent test
+(S2-018 suite, 6 tests) because the queue contract is what makes the reminder fix useful.
+`recover_stale_sms` also completes without error under `sms_service`.
+
 **Audit coverage note.** All seven cron routes were checked for the "no identity" shape; the remaining five
 either resolve an actor explicitly (`asPlatformAdmin` sets `request.jwt.claim.sub` to
 `platform_automation_actor()`) or write to tables with no `*_by` default. `run_late_fees_all` passes
@@ -707,7 +715,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 375/375 | +9 tests this session (S2-018 ×5, S2-019 ×4) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 376/376 | +10 tests this session (S2-018 ×6, S2-019 ×4) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
 | `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **98**; canonical contract + idempotent re-run | — |
@@ -731,7 +739,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
 | **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
 | **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
-| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (5) | **VERIFIED** |
+| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (6) | **VERIFIED** |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
 
@@ -821,7 +829,7 @@ change, not assumed. Specific re-checks performed deliberately when the change t
   migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
   grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
   migration header: reverting would restore a job that never queues, so it is not a safe rollback.
-* New tests: `tests/db/section2-reminder-generation.test.mjs` (**5**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **375** db tests. Verified to
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**6**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **376** db tests. Verified to
   bite (pre-fix body → 2/5) and to pass with the fix (5/5).
 * Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
   `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),

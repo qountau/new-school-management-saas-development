@@ -176,6 +176,28 @@ describe("S2-018 reminder generation", () => {
     assert.equal(log, 1, "the dedup key still has exactly one row");
   });
 
+  test("a queued reminder is claimable by the sms worker (queue contract)", async () => {
+    // S2-018's value depends on the other half of the pipeline: a reminder queued
+    // under maintenance_service must be a first-class citizen of the sms queue.
+    await c.query("savepoint sms");
+    try {
+      await c.query("set local role sms_service");
+      const rows = (await c.query("select * from public.claim_sms_outbox(50)")).rows
+        .filter((r) => r.school_id === school);
+      assert.equal(rows.length >= 1, true, "the reminder is claimable by sms_service");
+      assert.ok(rows[0].body, "the claim returns the message body");
+      assert.ok(rows[0].claim_token, "the claim issues a token (prevents double-send)");
+
+      // Claiming moves the row to 'processing', so a second claim cannot pick it up.
+      const again = (await c.query("select * from public.claim_sms_outbox(50)")).rows
+        .filter((r) => r.school_id === school);
+      assert.equal(again.length, 0, "a claimed reminder is not handed out twice");
+    } finally {
+      await c.query("rollback to savepoint sms");
+      await c.query("reset role");
+    }
+  });
+
   test("the function stays SECURITY DEFINER and is not executable by anon", async () => {
     const r = (await root(
       `select p.prosecdef,
