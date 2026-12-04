@@ -609,6 +609,56 @@ the school webhook logs only `Buffer.byteLength` and explicitly documents why th
 
 Production/provider acceptance remains **NOT VERIFIED** (no deploy, no real provider call performed).
 
+### Areas re-audited with no defect found (evidence recorded so it is not re-litigated)
+
+**A — payment/provider trust.** Re-walked both webhook routes. Secret handling fails closed (503 when
+unconfigured), the school secret can never fall back to `CRON_SECRET`, bodies are measured in **bytes**, and
+the school callback is deliberately *non-authoritative* — the body is never persisted or acted on, and never
+logged (only `byteLength`), because it may carry phone numbers and transaction ids. Server-side polling is the
+only settlement path. Unchanged from Sessions 3-4; no drift.
+
+**F — entitlements/quotas.** Both capacity counters are guarded **atomically** at the SQL level, not by
+read-then-write:
+
+| counter | guard |
+|---|---|
+| students | `insert … on conflict do update … where active_students + p_delta <= max_students returning school_id into v_ok` |
+| staff | same shape |
+| sms | same shape, keyed `(school_id, usage_month)` |
+
+The plpgsql variables are read **after** the locking upsert, so a concurrent request cannot pass on a stale
+count (consistent with `quota-integrity.test.mjs`'s real two-session `Promise.allSettled`). Quota release on
+failure was re-probed: a `failed` SMS returns the reservation to 0, while `ambiguous` **stays counted** —
+correct, because the provider may already have been paid. Both directions already pinned by
+`quota-integrity.test.mjs:19`, so no new test was needed.
+
+**C — state machines (gateway orders).** `gateway_orders_status_check` allows
+`pending|processing|paid|failed|cancelled|expired|refunded`. One latent gap: the `provider` check still permits
+the **retired** `'selcom'`, because `20261130000001` migrated rows and switched `create_gateway_order()` to a
+hardcoded `'azampay'` literal but did not tighten the constraint. Probed for reachability and found **none**:
+`authenticated` holds only `SELECT` on the table (a direct insert is refused `42501`), every order is created by
+the SECURITY DEFINER function with the literal, and `payment_gateways_provider_check` is `provider = 'azampay'`,
+so a school cannot even configure the retired provider. Recorded as a documented latent constraint gap,
+**not** a live defect — tightening it is a one-line forward migration with no behavioural change, deferred
+rather than smuggled into this cycle.
+
+### S2-026 — late fees evaluate "today" in UTC, not the school's timezone
+| Field | Detail |
+|---|---|
+| Severity | **Low-Medium** — off-by-one-day penalty timing, no money is lost or duplicated, self-correcting (the sweep runs daily) |
+| Found by | area **G** (background jobs / time) sweep, which was the least-exercised area in R1 |
+| Original problem | `run_late_fees_all(p_on date default current_date)` runs from the 03:30 **UTC** cron with no argument, so `p_on` is the server's `current_date`. The server default is `Etc/UTC`, verified by `show timezone`. Dar es Salaam is **UTC+3**, so `current_date` at 03:30 UTC is the **previous** calendar date there. `_apply_late_fees` then compares `b.due_on + v_rule.grace_days < p_on`, so a penalty that should apply "today" in the school's own day is postponed by one day, and the penalty day-count (`v_start`) is computed one day early. |
+| Affected files | `public.run_late_fees_all(date)` / `public._apply_late_fees(uuid,uuid,date)`; contrast `invoice_balances`, which *does* use `(now() at time zone 'Africa/Dar_es_Salaam')::date` |
+| Root cause | Two different notions of "today" in one system: the balance/overdue machinery uses a **fixed** Dar es Salaam expression, while the late-fee sweep uses **session-dependent** `current_date`. Demonstrated directly: `set timezone='Pacific/Kiritimati'` moves `current_date` to 2026-12-05 while the fixed expression stays 2026-12-04. `school_settings.timezone` exists and the **UI** honours it (`todayIn(ctx.settings.timezone)`, `formatDateTime(..., timezone)`), but **no SQL** reads it — the finance SQL hardcodes `Africa/Dar_es_Salaam`. So the column is decorative for penalty timing. |
+| Why not repaired in this cycle | `20261203000057` (the S2-022 containment fix) rebuilds `run_late_fees_all` *including its signature and default*, so changing the default date expression is a **body change to a just-verified money function**. That must be done deliberately, with the S2-022 per-school containment preserved and the whole gate sweep re-run — not as a drive-by in an unrelated cycle. Also latent: `_apply_late_fees` is `revoke`d from `authenticated`, so no school can supply its own `p_on` and the exposure is bounded to the cron's own clock. |
+| Current status | **OPEN** (documented, bounded, not reachable on demand). Recorded rather than silently absorbed, per the "do not hide environment-vs-code gaps" rule. |
+| Planned fix | Forward migration: default `p_on` to the school's local date (`(now() at time zone coalesce(s.timezone,'Africa/Dar_es_Salaam'))::date`), or have the route pass it explicitly; preserve the S2-022 per-school containment and add a regression test pinning UTC-vs-Dar behaviour around the 21:00-23:59 UTC divergence window. |
+
+**Live exponent note.** The lag only bites for UTC hours **21:00-23:59**, where Dar has already rolled over to the
+next day. The cron fires at 03:30 UTC (06:30 Dar), when the two dates **agree** — so today's production
+behaviour is unaffected. The bug is real but currently dormant; it becomes live if the schedule moves earlier or
+the platform is offered to schools west of UTC+3.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -967,6 +1017,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-026** | Low-Medium | late fees evaluate "today" as UTC `current_date` instead of the school's timezone; dormant at the 03:30 UTC schedule | forward migration (planned) | — | **OPEN** |
 | **S2-025** | Medium | a reversed (refunded) invoice is re-payable; the balance view must exclude reversed payments — behaviour correct, contract unpinned | tests only | section2-money-integrity (+1) | **VERIFIED** |
 | **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
 | **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by a later session | 2 new test files, `package.json` | section2-settlement-concurrency (5) + s8n concurrency (3) | **VERIFIED** |
