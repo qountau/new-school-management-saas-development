@@ -20,9 +20,9 @@
 | Relationship to master | `git diff --stat HEAD origin/master` was **empty** at session start and `tree(f502147) == tree(origin/master)` at session end, i.e. master's content is still fully contained in this branch; the 10 master commits are merges. See the measured table further down for the check that confirms it. |
 | Node / npm | `v22.22.3` / `10.9.8` (`package.json` engines: `22.x`) |
 | Database | Disposable local **PostgreSQL 16.16** on `127.0.0.1:55432`, owner `postgres`, app role `authenticated`, runtime login `shuledesk_app_test` (LOGIN, NOINHERIT, `SET`-only memberships, no superuser/BYPASSRLS) |
-| Migrations | **90** at session start → **94** at session end (S2-010 `…000047`, S2-011 `…000048`, S2-012 `…000049`, S2-013 `…000050`) |
-| Test baseline | At session start: `test:db` 346/346, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations` 39+51, populated 2/13/8, `check:rls`/`audit:rls`/typecheck/build pass, **`lint` FAIL (1 error → S2-009)**. At session end: **`test:db` 358/358**, unit 245/245, auth 13/13, storage 9/9, everything else exit 0. |
-| Completed cycles | Section 1 Cycles R4–R12 (merged PR #32). Section 2 Cycle **R1** (S2-001…S2-008, merged PR #33). This session: **S2-009 … S2-013** (all VERIFIED, §B). |
+| Migrations | **90** at Cycle-2 start → **94** after S2-010…S2-013 (merged in PR #34) → **95** after S2-014 (`20261203000051_inactive_subscription_capacity.sql`) |
+| Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
+| Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -251,6 +251,36 @@ should run through `withWorkerRole()` like the worker contracts already do. That
 worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
 bundled into this fix.
 
+### S2-014 — a cancelled school silently regained full trial capacity
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (entitlement bypass; no payment is lost, but a non-paying school gains more capacity than the plan it stopped paying for) |
+| Original problem | `_plan_internal()` resolved capacity as `coalesce((select plan_key … status='active'), 'trial')`. The `'trial'` fallback was intended for a brand-new school with no subscription row, but it also fired for a school whose row **exists** and is `cancelled`/`expired`/`past_due`. Measured: subscription `active` on a 20-student plan → `_plan_internal()` = `qcaaabaaa, max_students=20`; after `status='cancelled'` → **`trial, max_students=150`**. A school that stopped paying for 20 students could admit 150 (7.5×), and the SMS allowance grew the same way. |
+| Affected files | `db/migrations/20261203000051_inactive_subscription_capacity.sql` (new), `tests/db/section2-subscription-entitlements.test.mjs` (new) |
+| Root cause | One lookup served two different questions — "does this school have a plan yet?" and "what is this school entitled to?". Migration 77 (`20261203000033`) hardened the *no plan resolved* case but left the `'trial'` coalesce in place, so an inactive row still resolved to a plan. Every enforcement path (`assert_student_limit`, `assert_staff_limit`, `assert_sms_limit`, `_adjust_capacity`, `_adjust_sms_reservation`) and the read path (`my_plan`) inherit it. |
+| Remediation | The trial fallback now applies **only when the school has no subscription row at all** (genuine onboarding). A row that exists but is not active resolves to **no plan**, which every caller already handles as `54000 Plan capacity limit reached` — the same refusal migration 77 introduced. Fail closed rather than "keep the paid plan": a school that stopped paying may add nothing new, while reads and all existing rows are untouched, and reactivation restores capacity immediately because the lookup is evaluated per call. |
+| Regression test | `tests/db/section2-subscription-entitlements.test.mjs` (7 tests): active plan used verbatim; `cancelled`/`expired`/`past_due` each resolve to no plan **and** the fixture asserts trial really is the larger allowance so the test means something; a school with **no row** still gets trial (onboarding preserved); reactivation is instant; and a behavioural test proves the guard refuses the insert with `54000` leaving no partial row. |
+| Verification | Fresh DB → **95 migrations**; upgrade path applied cleanly. New suite **7/7**. Load-bearing check: restoring the pre-fix `_plan_internal` body in a scratch DB → **5 of 7 fail**. Full sweep after the change: `test:db` **365/365**, `test:auth` 13/13, `test:storage` 9/9, `typecheck`/`lint` exit 0. |
+| Commit | see §C session entry 6 |
+| Status | **VERIFIED** |
+
+**Protected behaviour re-checked before changing this.** `my_plan` is called by `src/dal/subscription.ts` and
+asserted in two Section-1 suites (`section1-acceptance`, `section1-tenant-boundaries`) — but those assert
+only **cross-tenant denial**, not capacity values, so the change cannot break them (confirmed by the 365/365
+sweep). The onboarding case is explicitly preserved and now pinned by its own test, because that is the
+behaviour the `'trial'` fallback exists for.
+
+**Also audited this cycle and found sound (no defect):**
+* `late-fees` cron: `asPlatformAdmin` + `run_late_fees_all`, which carries its own `is_platform_admin()`
+  guard and is executable by `authenticated` — so unlike S2-013 the route's role sequence works. Verified
+  rather than assumed.
+* `r2-cleanup` cron: uses a bare `pool.connect` but wraps every statement in `maintenanceRows()` with
+  `set local role maintenance_service`; all nine functions it calls are `maintenance_service`-only and
+  correctly unreachable by the login.
+* `_adjust_capacity` / `_adjust_sms_reservation` enforcement itself is correct — the conditional `where`
+  on the upsert plus `54000` on a null return genuinely blocks over-capacity; the defect was only which
+  plan the limit came from.
+
 ### Relationship to `origin/master` (measured, corrected)
 An earlier version of this section claimed the branch and master were **mutually exclusive trees** and that
 merging would delete other work. **That was wrong**, and it came from reading a two-dot
@@ -400,6 +430,47 @@ renewal sweep was the exception → **S2-013**.
 
 **Cycle 18 — Verify.** Test replays the route's real role sequence on the runtime login; bites when the
 grant is removed, passes when restored. 94 migrations; `test:db` **358/358**; whole matrix exit 0.
+
+**Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
+
+---
+
+### Session 3 — Cycle 1..8 (post-merge of PR #34)
+
+**Reconcile.** `git fetch` moved `origin/master` to **`d4fb1c4`** (PR #34, which merged this branch).
+`git merge-base --is-ancestor HEAD origin/master` → **true** and `git diff --stat HEAD origin/master` →
+empty, so master now contains every S2-009…S2-013 fix; no reset, no rebase, nothing to integrate.
+Node 22.22.3 / npm 10.9.8. Database at **94** migrations with the S2-012/013 grants confirmed present
+(`public_gateway_order` reachable by the login, `gateway_order_config` **not** grantable to
+`authenticated`, `run_subscription_renewals` → `maintenance_service` + `authenticated`).
+Baseline gates: typecheck 0 · lint 0 · unit 245/245 · `test:db` 358/358 · auth 13/13 · storage 9/9.
+
+**Prioritize.** All 12 adversarial scenarios already have recorded evidence (Cycle R1 table), so the
+remaining value is in areas touched least: **F** (entitlements/quotas) and **G** (background jobs).
+
+**Investigate (G).** Audited every cron route's role path. `invoices`, `reminders`, `platform-sync`,
+`r2-cleanup` are sound (the last wraps a bare `pool.connect` in `set local role maintenance_service`).
+`late-fees` uses `asPlatformAdmin` + `run_late_fees_all`, which has its own `is_platform_admin()` guard and
+**is** executable by `authenticated` — so it works, unlike S2-013. Verified by privilege query, not assumed.
+
+**Investigate (F).** Traced plan resolution. `guard_*_limit` triggers only maintain counters; enforcement is
+in `_adjust_capacity`/`_adjust_sms_reservation`, which correctly block via a conditional upsert + `54000`.
+The defect was one layer up: **which plan** the limit came from → **S2-014**.
+
+**Protect.** Before editing `_plan_internal`: found its five callers, confirmed `my_plan` is asserted only
+for cross-tenant denial in two Section-1 suites, and pinned the onboarding path as its own test so the
+legitimate use of the trial fallback cannot be lost by a future "cleanup".
+
+**Repair.** New forward migration `20261203000051_inactive_subscription_capacity.sql` — trial only when no
+subscription row exists.
+
+**Verify.** Measured pre-fix 150 vs paid 20; post-fix `null`. New suite **7/7**; reverting the function in a
+scratch DB → **5/7 fail**, so the tests bite. Full sweep **365/365**, auth 13/13, storage 9/9.
+
+**Tooling lesson (recorded).** Two of my patches silently no-op'd because the `str.replace` anchor did not
+match the file (the helper had been renamed mid-edit). The same class of failure is already in §Errors
+("assert occurrence count"); this cycle it cost two debug rounds. All later patches in this session use
+`assert s.count(old) == 1` before replacing.
 
 **Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
 
