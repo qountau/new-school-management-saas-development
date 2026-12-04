@@ -157,6 +157,31 @@ Statuses: `OPEN` · `IN_PROGRESS` · `FIXED_UNVERIFIED` · `VERIFIED` · `BLOCKE
 | Commit | see §C entry for this session |
 | Status | **VERIFIED** |
 
+### S2-010 — the settlement core could resurrect a refunded order
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (latent today; direct child of the verified settlement path) |
+| Original problem | `sync_gateway_order()` short-circuits only on `paid`. Called with `'paid'` against a **refunded** order it flipped the order back to `paid`. Measured: order `refunded` → after the call `{status:'paid'}`, payment still `reversed`, and the parent's `/pay/<token>` page said **"paid"**. |
+| Affected files | `db/migrations/20261203000047_refunded_order_settlement_guard.sql` (new), `tests/db/section2-money-integrity.test.mjs` |
+| Root cause | S2-007 added the `refunded` state and guarded `settle_verified_gateway_order()`, but not its allocation **core** `sync_gateway_order()`. Every other order transition (`cancel_gateway_order`, `gateway_order_attach_checkout`, `record_gateway_checkout_rejection`, `record_gateway_verification_result`) is already scoped to `('pending','processing')` — I checked all of them; only this one lacked a guard. |
+| Remediation | New forward migration (000046 may already be applied elsewhere) recreating `sync_gateway_order` with a `refunded` branch placed before the `paid` replay branch. It **returns** `{status:'rejected', reason:'payment_refunded', terminal:true}` and writes a `rejected_after_refund` event (returning, not raising, so the evidence row commits). |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-010 …" (3 tests: refusal, positive control, provenance forge) |
+| Verification | Fresh DB `s2_fresh` → 91 migrations applied; upgrade path on the existing DB → applied. `test:db` **349/349**; `test:migrations` and `:populated` pass. Probe `​.cache/s2-sync-refund.mjs`: order stays `refunded`, page stays `refunded`. Grant check asserts `authenticated`/`anon` still hold no EXECUTE. |
+| Commit | see §C session entry 2 |
+| Status | **VERIFIED** |
+
+**Reachability note (recorded honestly).** `sync_gateway_order` is **not** executable by `authenticated` or
+`anon` (verified with `has_function_privilege`), and no definer except
+`settle_verified_gateway_order` calls it. So the resurrect behaviour was **not exploitable by an
+application user** at the time it was found — it was a latent hole immediately under the settlement
+path and would have gone live the moment that grant was restored. The regression test drives the core
+on the owner connection with an identity claim (the same effective context as the internal call) and
+separately asserts the grant stays revoked.
+
+Also confirmed while here: the `payments_gateway_provenance_only` trigger rejects a `gwo:` payment
+unless a **consumed** settlement token exists for that exact order/amount/currency, so the core cannot
+be used to forge a gateway payment. This is now pinned by its own test.
+
 All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
 
 ---
@@ -194,8 +219,37 @@ and no integration was required. No uncommitted changes, no foreign work in the 
 by passing tests; Section 1 regression tests (`section1-*`, RLS, worker lockdown) are part of the
 346 passing DB tests.
 
-**Outstanding.** Continue A–G with issues beyond S2-008 (see §D); Neon/Vercel/provider acceptance is
-owner-only.
+**Session 1 follow-on.** Moved into the next cycle (below).
+
+---
+
+### Session 2 — same day (continuation after S2-009)
+
+**Cycle 2 — Prioritize.** E (refunds/reversals) and D (state machines): the refund state added in
+S2-007 is the newest state and therefore the least covered by older guards.
+
+**Cycle 3 — Investigate.** Dumped every function that writes `gateway_orders` and read their guards.
+Four of five are correctly scoped to `('pending','processing')`. `sync_gateway_order` had no `refunded`
+guard → **S2-010**.
+
+**Cycle 4 — Protect.** Before touching it: `sync_gateway_order` has exactly one caller
+(`settle_verified_gateway_order`), no application-role EXECUTE, and `payments_gateway_provenance_only`
+guards payment provenance. Captured all three as assertions so a future change cannot silently weaken
+them.
+
+**Cycle 5 — Repair.** New forward migration `20261203000047_refunded_order_settlement_guard.sql`
+(SQL body copied verbatim from the live definition, only the guard added).
+
+**Cycle 6 — Verify.** Fresh DB + upgrade DB both reach 91 migrations. Probe shows the order and the
+parent's page stay `refunded`. `test:db` 349/349.
+
+**Cycle 7 — Regression sweep.** `typecheck` 0 · `lint` 0 · `test` 245/245 · `test:db` 349/349 ·
+`test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `test:migrations:populated` 0 ·
+`check:rls` 0 · `audit:rls` 0 · `build` 0. (All exit codes read directly.)
+
+**Cycle 8 — Record.** S2-010 added above; commit below.
+
+**Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
 
 ---
 

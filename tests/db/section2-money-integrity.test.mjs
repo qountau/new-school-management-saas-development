@@ -51,6 +51,24 @@ async function asSettlement(text, params = []) {
     await c.query("reset role");
   }
 }
+// sync_gateway_order is a definer core invoked internally by
+// settle_verified_gateway_order; no application role holds EXECUTE on it. To test
+// its logic we run it on the owner connection with an identity claim, which is the
+// same effective context as the internal call.
+async function asCore(user, text, params = []) {
+  await c.query("savepoint core");
+  try {
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [user]);
+    const r = await c.query(text, params);
+    await c.query("release savepoint core");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint core");
+    throw e;
+  } finally {
+    await c.query("select set_config('request.jwt.claim.sub', '', true)");
+  }
+}
 const verifiedSettle = async (orderId, amount, transid) => {
   const tok = (await asSettlement(
     "select public.issue_settlement_token($1,$2,$3,$4,$5,$6,'school_fee') t",
@@ -272,6 +290,67 @@ describe("S2-007 a refunded online payment is never reported as paid", () => {
     const plain = await newUser("plain");
     await assert.rejects(as(plain, "select public.refund_payment($1,$2,'AZRF-1','attempting a refund')", [S, id()]),
       /Permission denied/);
+  });
+});
+
+describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
+  test("sync_gateway_order refuses a refunded order and records the refusal", async () => {
+    const inv = await freshInvoice(9000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000030',null) o", [S, st, inv, 9000])).rows[0].o;
+    const settled = await verifiedSettle(order.order_id, 9000, `TID${id().slice(0, 8)}`);
+    assert.equal(settled.status, "paid");
+    await as(U.owner, "select public.refund_payment($1,$2,'AZRF-7710','Parent requested refund')", [S, settled.payment_id]);
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "refunded");
+
+    // The allocation core used to flip the order back to 'paid' here.
+    const r = (await asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,9000,'B',null) r",
+      [S, order.order_id, `REFX${tag}`, `TIDX${tag}`])).rows[0].r;
+    assert.equal(r.status, "rejected");
+    assert.deepEqual([r.reason, r.terminal], ["payment_refunded", true]);
+
+    // the order, the payment and the parent's page all still report the refund
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "refunded");
+    assert.equal((await q1("select public.public_gateway_order($1)->>'status' s", [order.public_token])).s, "refunded");
+    assert.equal((await q1("select status from public.payments where id=$1", [settled.payment_id])).status, "reversed");
+    // no second payment was produced
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=9000", [S, st])).n, 1);
+    // the refusal is durably recorded
+    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and result='rejected_after_refund'", [order.order_id])).n, 1);
+    // and application roles still have no direct handle on this core
+    const grants = await q1("select has_function_privilege('authenticated', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') a, has_function_privilege('anon', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') b");
+    assert.deepEqual([grants.a, grants.b], [false, false]);
+  });
+
+  test("a normal pending order still settles, and replays idempotently (positive control)", async () => {
+    const inv = await freshInvoice(7000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000031',null) o", [S, st, inv, 7000])).rows[0].o;
+    // The tokenised path is the only way a gateway payment may be recorded; the
+    // 'gwo:' provenance trigger rejects anything else (verified separately below).
+    const r = await verifiedSettle(order.order_id, 7000, `TIDO${tag}`);
+    assert.equal(r.status, "paid");
+    assert.ok(r.payment_id);
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv])).b, "0.00");
+    // an idempotent replay of a PAID order still returns the same payment, unchanged
+    const again = await verifiedSettle(order.order_id, 7000, `TIDO${tag}`);
+    assert.equal(again.payment_id, r.payment_id);
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=7000", [S, st])).n, 1);
+    // and the core still short-circuits a PAID order rather than writing again
+    const core = (await asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,7000,'B',null) r",
+      [S, order.order_id, `REFO${tag}`, `TIDO${tag}`])).rows[0].r;
+    assert.equal(core.payment_id, r.payment_id);
+  });
+
+  test("a gateway payment cannot be forged without a consumed settlement token", async () => {
+    // Protects the S2-010 fix from being bypassed: 'gwo:' provenance is required.
+    const inv = await freshInvoice(5000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000032',null) o", [S, st, inv, 5000])).rows[0].o;
+    await assert.rejects(
+      asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,5000,'B',null) r",
+        [S, order.order_id, `FORGE${tag}`, `TIDF${tag}`]),
+      /Unknown gateway settlement/,
+    );
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "pending");
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=5000", [S, st])).n, 0);
   });
 });
 
