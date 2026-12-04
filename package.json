@@ -17,6 +17,7 @@
     "verify:neon-runtime": "tsx scripts/verify-neon-runtime-acl.mts",
     "auth:target-fingerprint": "tsx scripts/auth-db-preflight.mts --print-target-fingerprint",
     "test:migrations": "node scripts/verify-migration-upgrade.mjs",
+    "test:concurrency": "tsx --test tests/s8n/*.test.mjs",
     "test:migrations:populated": "node scripts/verify-migration-populated-upgrade.mjs",
     "test": "tsx --test tests/unit/*.test.mjs",
     "test:db": "tsx --test tests/db/*.test.mjs",

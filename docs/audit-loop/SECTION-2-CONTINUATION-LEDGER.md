@@ -509,6 +509,51 @@ skipped for a day is not retried automatically for that period — `_apply_late_
 no gap. That is a money-path correctness issue, even though unlike S2-021 nothing is lost that was already
 committed.
 
+### S2-023 — the 12-scenario evidence could not outlive the sandbox (verification durability)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (process/integrity, not runtime: exit condition 4 was satisfiable only inside one agent session) |
+| Original problem | Section 2 exit condition 4 requires reproducible evidence for the 12 adversarial scenarios. The R1 evidence was recorded as eight probe scripts under `.cache/` — and `.cache/` is **git-excluded** (`.git/info/exclude:8`), so none of it is in the repository. A future session inherits a ledger claiming PASS with no way to re-run it. Re-running all eight against current `master` confirmed the results still hold, but that confirmation lived only in a terminal. |
+| Affected files | `tests/db/section2-settlement-concurrency.test.mjs` (new), `tests/s8n/section2-settlement-concurrency.test.mjs` (new), `package.json` (`test:concurrency`), this ledger |
+| Root cause | Evidence was captured as **transcripts** instead of **executable tests**. The `.cache/` probes were never promoted because every `tests/db/` suite runs in one rolled-back transaction, and a single-connection suite physically cannot observe a lock held by another session — so the hardest scenario had no home. |
+| Remediation | Two suites, split by what each can actually prove. (1) `tests/db/section2-settlement-concurrency.test.mjs` — single-session proofs that belong in the fast rolled-back suite: single-use token, allocation cap, replay idempotency, over-balance preservation, and a full rounding grid. (2) `tests/s8n/section2-settlement-concurrency.test.mjs` + `npm run test:concurrency` — the existing migration-harness pattern (create disposable DB, migrate, probe, drop) so fixtures can be **committed** and a genuine second session can observe a genuine lock. |
+| Regression test | 8 new permanent tests (5 + 3). Promoted from the git-excluded probes, so scenarios 7 and 10 are now reproducible from the repository alone. |
+| Verification | `test:db` **381 → 386**; `test:concurrency` **3/3**; `typecheck`, `lint`, `test` 245, `test:auth` 13, `test:storage` 9 all exit 0. |
+| Commit | see §C session entry 10 |
+| Status | **VERIFIED** |
+
+**A test I had to weaken, and why that is the honest outcome.** My first cross-session test asserted
+"an uncommitted settlement blocks a second session **on the invoice row**". I sabotaged the migration source
+(removing the invoice-level `FOR UPDATE` from `20261203000052`) and re-ran: the test **still passed**,
+because the settlement also updates `gateway_orders` and `payments`, whose row locks are held for the rest of
+the transaction. So that test proves *serialisation against an in-flight settlement*, not the invoice row
+specifically. I renamed it to match what it proves and added a **structural** test that does fail when the
+lock is deleted — verified both directions:
+
+| Saboteur | Structural test | Serialisation test |
+|---|---|---|
+| invoice `FOR UPDATE` deleted from the migration | **FAILS** (correct) | still passes (row locks elsewhere) |
+| migration restored | passes | passes |
+
+**A claim I had to correct in my own earlier record.** S2-016 was written up as "**no** zero or negative
+installment" on the strength of 15 hand-picked cases. Sweeping the full grid shows the algorithm splits in
+integer **cents**, so the **sum is always exact** and no part is ever negative — but it emits **zero-value**
+installments whenever `total_cents < count`:
+
+| count | smallest totals that produce a zero-value installment |
+|---|---|
+| 3 | 0.01, 0.02 |
+| 7 | 0.01 … 0.05 |
+| 11, 13 | 0.01 … 0.05, 0.10 |
+| 24 | 0.01 … 0.05, 0.10, 0.20 |
+
+The earlier "never zero" statement was **wrong** and is corrected in the test comment. It is recorded as a
+**documented limitation, not repaired**: such a plan is only reachable for economically negligible invoices
+(a sub-cent per installment) and `_invoice_engine` skips `total <= 0`, while changing the split algorithm
+would alter a protected, finance-sensitive calculation for no real-world benefit. **S2-016 stays
+`NOT_A_DEFECT_WITH_EVIDENCE` on its money claim (exact sums, no drift, no negative), with the zero-installment
+edge now stated explicitly rather than denied.**
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -740,6 +785,27 @@ handler, so one school's error denied penalties to every later school — with n
 already had the pattern, which is what made the omission visible. Fixed in `20261203000057`; the precedent
 is now itself protected by a test. `test:db` **381/381**.
 
+**Session 5 — 2026-12-03 (continuation; completion-condition audit)**
+
+**Cycle 1 — Reconcile.** `origin/master` had advanced to **`2e68c58`** (PR #36 merged). `HEAD` `985154d` is
+an ancestor of it and `git diff --stat HEAD origin/master` is empty, so the tree is identical to master and
+nothing needed integrating. 101 migrations on disk and applied. Node 22.22.3, PG 16.16 on :55432.
+
+**Cycle 2 — Baseline.** All exit 0: `typecheck`, `lint`, `test` 245/245, `test:db` 381/381, `test:auth` 13/13,
+`test:storage` 9/9.
+
+**Cycles 3-6 — Completion-condition audit, not another defect hunt.** I checked the 12 exit conditions against
+the repository rather than against my own notes. Every R1 probe still exists and still reproduces (all eight
+re-run against current master: settlement idempotency, concurrency, denial matrix, cron overlap, unmatched
+guards, arithmetic, subscription attack, quota race — all PASS; the "Already resolved" lines are the *intended*
+negative assertions at the end of that probe, not failures).
+
+**Cycles 7-12 — Repair/Verify → S2-023.** Found that the evidence for exit condition 4 lived entirely in
+`.cache/`, which is **git-excluded** — so the claim could not be re-verified by any future session. Promoted the
+hardest scenarios to permanent tests, splitting them by what each environment can actually prove: a fast
+single-session suite inside `test:db`, and a new `npm run test:concurrency` gate that owns a disposable
+migrated database so fixtures can be committed and two real sessions can race. 8 new tests.
+
 **Multi-tenant sweep audit — complete.** All three batch jobs that iterate schools have now been checked
 for per-tenant containment: `run_auto_invoicing` (already correct, now guarded by a test),
 `run_reminder_generation` (S2-018/S2-020/S2-021) and `run_late_fees_all` (S2-022). The remaining cron jobs
@@ -818,13 +884,14 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 381/381 | +15 tests this session (reminders ×9, attribution ×4, fee-engine ×2) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 386/386 | +20 tests across Session 4-5 | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
 | `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **101**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run test:concurrency` | **disposable PG 16 (creates/drops its own DB)** | **PASS** 3/3 | new gate: true cross-session settlement serialisation | must not be pointed at a hosted DB — it creates and drops a database |
 | `npm run build` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run runtime:preflight` (runtime login) | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** exit 0 `{ok:true,loginVerified:true,findings:[{code:"ok"}]}` | evaluates `session_user` | must be run with the runtime login, never the owner |
 | `npm run runtime:preflight` (owner login) | owner `DATABASE_URL` | **FAIL** exit 1 — recorded, not hidden | `inherit_enabled`, `elevated_privilege`, `missing_membership:authenticated`, `membership_inherit_enabled` ×3 | **not a regression**: the script inspects `session_user`, so the owner connection is the wrong subject. Running it as owner measures the owner, not the runtime role. |
@@ -845,6 +912,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by a later session | 2 new test files, `package.json` | section2-settlement-concurrency (5) + s8n concurrency (3) | **VERIFIED** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
