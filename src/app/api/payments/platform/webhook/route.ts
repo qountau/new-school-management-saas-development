@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
   try { rawText = await req.text(); } catch {
     return NextResponse.json({ result: "FAIL", message: "Could not read body" }, { status: 400 });
   }
-  if (rawText.length > MAX_BODY_BYTES) return NextResponse.json({ result: "FAIL", message: "Payload too large" }, { status: 413 });
+  // S2-005: measure BYTES, not UTF-16 code units.
+  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) return NextResponse.json({ result: "FAIL", message: "Payload too large" }, { status: 413 });
 
   let body: Record<string, unknown>;
   try { body = JSON.parse(rawText) as Record<string, unknown>; } catch {

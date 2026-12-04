@@ -52,14 +52,25 @@ export function SubmitButton({
   );
 }
 
-/** A per-render random key sent with the form so the server can ignore duplicate submissions. */
+/**
+ * A random key sent with the form so the server can ignore duplicate submissions.
+ *
+ * S2-008: the key must exist in the FIRST render. It previously started as "" and
+ * was filled in a useEffect, so a submit that beat the effect sent a blank key and
+ * the server rejected the payment with "Idempotency key is required" — a confusing
+ * failure on a form whose whole purpose is safe resubmission. Initialising eagerly
+ * keeps the key valid and stable from the very first paint.
+ */
 export function IdempotencyKey({ name = "idempotency_key" }: { name?: string }) {
-  const [key, setKey] = useState("");
+  const [key, setKey] = useState<string>(() => crypto.randomUUID());
   const state = useContext(StateCtx);
   const stamp = state?.ok ? state.ts : 0;
-  // A fresh idempotency key after each successful save, generated in the browser only.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { setKey(crypto.randomUUID()); }, [stamp]);
+  // Rotate to a fresh key only AFTER a successful save, so the same form cannot be
+  // replayed but a retry of the same logical submission keeps its key.
+  useEffect(() => {
+    if (!stamp) return;
+    setKey(crypto.randomUUID());
+  }, [stamp]);
   return <input type="hidden" name={name} value={key} />;
 }
 
