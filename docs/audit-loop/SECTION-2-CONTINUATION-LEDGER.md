@@ -1,0 +1,418 @@
+# SECTION 2 — CONTINUATION LEDGER
+### Payments, fees and financial integrity — permanent work record
+
+> This ledger is the **source of truth** for Section 2 across sessions, context resets and model
+> changes. The narrative evidence lives in `docs/audit-loop/SECTION-2-CYCLE-R1.md` (preserved, not
+> overwritten). An issue is only `VERIFIED` when a command was actually executed and its result
+> inspected — never because code was edited or a test was written.
+
+---
+
+## A. Execution baseline
+
+| Field | Value |
+|---|---|
+| Repository | `https://github.com/qountau/new-school-management-saas-development.git` |
+| Session date (UTC) | 2026-12-04 14:51 UTC |
+| Starting branch | `arena/d5b46d4e-new-school-management-saas-dev` |
+| Starting HEAD SHA | `f502147a0da7e51d1f4bb6cdb922301535fefe2e` |
+| Latest `origin/master` SHA | `cf6fa5ec6b7f29b4befb86131745c22d463ab0ef` (PR #33 merged) |
+| Relationship to master | `git diff --stat HEAD origin/master` was **empty** at session start and `tree(f502147) == tree(origin/master)` at session end, i.e. master's content is still fully contained in this branch; the 10 master commits are merges. See the measured table further down for the check that confirms it. |
+| Node / npm | `v22.22.3` / `10.9.8` (`package.json` engines: `22.x`) |
+| Database | Disposable local **PostgreSQL 16.16** on `127.0.0.1:55432`, owner `postgres`, app role `authenticated`, runtime login `shuledesk_app_test` (LOGIN, NOINHERIT, `SET`-only memberships, no superuser/BYPASSRLS) |
+| Migrations | **90** at session start → **94** at session end (S2-010 `…000047`, S2-011 `…000048`, S2-012 `…000049`, S2-013 `…000050`) |
+| Test baseline | At session start: `test:db` 346/346, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations` 39+51, populated 2/13/8, `check:rls`/`audit:rls`/typecheck/build pass, **`lint` FAIL (1 error → S2-009)**. At session end: **`test:db` 358/358**, unit 245/245, auth 13/13, storage 9/9, everything else exit 0. |
+| Completed cycles | Section 1 Cycles R4–R12 (merged PR #32). Section 2 Cycle **R1** (S2-001…S2-008, merged PR #33). This session: **S2-009 … S2-013** (all VERIFIED, §B). |
+
+### Session start-up routine (perform at the beginning of EVERY session)
+1. Read this ledger end-to-end.
+2. `git rev-parse HEAD`, `git rev-parse origin/master`, `git status --short --branch`, `git fetch origin`.
+3. Confirm each row below marked `VERIFIED` still has its fix present in the tree **and** its
+   regression test passing. If either is gone, set the status to `OPEN` and reopen it with evidence.
+4. Identify the first row whose status is not `VERIFIED` / `OWNER_ACTION_REQUIRED` /
+   `BLOCKED_ENVIRONMENT` / `NOT_A_DEFECT_WITH_EVIDENCE`, and resume there.
+5. Append a new entry to §C when the cycle ends.
+
+---
+
+## B. Issue register
+
+Statuses: `OPEN` · `IN_PROGRESS` · `FIXED_UNVERIFIED` · `VERIFIED` · `BLOCKED_ENVIRONMENT` ·
+`OWNER_ACTION_REQUIRED` · `NOT_A_DEFECT_WITH_EVIDENCE`
+
+### S2-001 — over-payment was destroyed instead of preserved
+| Field | Detail |
+|---|---|
+| Severity | **High** |
+| Original problem | Two online orders could compete for one invoice. The losing settlement raised `22023 exceeds the outstanding balance` **before** `record_unmatched_payment()` ran, so a genuine charge vanished: `unmatched_payments=0`, order stuck `pending`. A second trap: `unmatched_payments_reason_check` had no label for an over-payment, so it then failed `23514`. |
+| Affected files | `db/migrations/20261203000046_...sql`, `src/lib/payments/webhook.ts` |
+| Root cause | No one-open-order-per-invoice constraint; over-payment had no legal queue reason; the queue write was ordered after a raising allocation call. |
+| Remediation | Partial unique index `gateway_orders_one_active_per_invoice`; per-invoice advisory lock; idempotent reuse for an identical amount; explicit supersede (`expired` + `cancel` event) for a different amount; over-payment routed to `unmatched_payments` as `over_payment`; reason vocabulary extended. |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-001 …" (3 tests) |
+| Verification | `npm run test:db` → **346/346 pass** (2026-12-04). Harness `​.cache/s2-overpay2.mjs`: `unmatched=1 reason=over_payment`, `payments=1`, order `paid/over_payment_held_for_review`. |
+| Commit | `024e5a4` |
+| Status | **VERIFIED** |
+
+### S2-002 — idempotency key reuse across invoices reported success
+| Field | Detail |
+|---|---|
+| Severity | **Medium** |
+| Original problem | The replay branch matched student + amount but not the invoice, so reusing a key on a second invoice returned the first payment id while invoice #2 was never credited. |
+| Affected files | `db/migrations/20261203000046_...sql` (`record_payment`) |
+| Root cause | Incomplete replay identity: allocation target not part of the comparison. |
+| Remediation | Replay requires the existing payment to be allocated to the requested invoice, else `22023`. Legitimate identical retries still return the original id. |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-002 …" (2 tests, incl. positive control) |
+| Verification | `npm run test:db` 346/346. `​.cache/s2-idem-late.mjs`: second invoice → `REJECTED 22023`; partial 40 000 + 60 000 exact; balance 0.00. |
+| Commit | `024e5a4` |
+| Status | **VERIFIED** |
+
+### S2-003 — invoice status design decision
+| Field | Detail |
+|---|---|
+| Severity | — |
+| Original problem | A candidate "invoice never becomes paid" finding. |
+| Affected files | `db/migrations/*` (`invoices_status_check`) |
+| Root cause | `invoices.status ∈ {issued, void}` by design; settlement is **derived** from `invoice_balances`. Writing `'paid'` raises `23514` and breaks the settlement path. |
+| Remediation | None — the speculative trigger was removed and replaced with an explanatory block. |
+| Regression test | Positive-path settlement tests (a regression would fail immediately) |
+| Verification | `SELECT pg_get_constraintdef` on `invoices_status_check` = `CHECK (status = ANY (ARRAY['issued','void']))`. |
+| Commit | `024e5a4` |
+| Status | **NOT_A_DEFECT_WITH_EVIDENCE** — do not re-fix |
+
+### S2-004 — school webhook secret fell back to `CRON_SECRET`
+| Field | Detail |
+|---|---|
+| Severity | **Low/Medium** |
+| Original problem | One shared secret authorised two trust boundaries (scheduled maintenance + provider-facing callback); neither could be rotated alone. |
+| Affected files | `src/app/api/payments/azampay/webhook/route.ts`, `.env.example` |
+| Root cause | `process.env.SCHOOL_WEBHOOK_SECRET ?? process.env.CRON_SECRET` |
+| Remediation | Only `SCHOOL_WEBHOOK_SECRET`; unset → 503 (fail closed). |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-004/S2-005 …" |
+| Verification | `npm run test:db` 346/346; route source inspected (`??` fallback absent). |
+| Commit | `25d36e7` |
+| Status | **VERIFIED** |
+
+### S2-005 — webhook body cap compared UTF-16 units
+| Field | Detail |
+|---|---|
+| Severity | **Low** |
+| Original problem | `rawText.length` counts code units, accepting up to ~2× the 64 KB byte cap. |
+| Affected files | `src/app/api/payments/azampay/webhook/route.ts`, `src/app/api/payments/platform/webhook/route.ts` |
+| Root cause | Wrong unit of measure for a byte limit. |
+| Remediation | `Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES` in both routes. |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → byte-length assertions on both files |
+| Verification | `npm run test:db` 346/346. |
+| Commit | `25d36e7` |
+| Status | **VERIFIED** |
+
+### S2-006 — fractional online order amounts
+| Field | Detail |
+|---|---|
+| Severity | **Low** |
+| Original problem | `create_gateway_order()` accepted `0.01`; the provider checkout requires whole units, so the order could only fail later as a 500. |
+| Affected files | `db/migrations/20261203000046_...sql` (`create_gateway_order` only) |
+| Root cause | Whole-unit invariant enforced in TypeScript but not at the DB boundary. |
+| Remediation | `p_amount <> trunc(p_amount)` → `22023`, **only** in `create_gateway_order`. Manual cash/bank payments keep fractional support (a first attempt wrongly added the guard to `record_payment`; the existing finance suite caught it and it was reverted). |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-006 …" (incl. positive control) |
+| Verification | `npm run test:db` 346/346; `finance integrity → payment is idempotent` (50000.10) passes, proving manual minor units still work. |
+| Commit | `9f6b1c2` |
+| Status | **VERIFIED** |
+
+### S2-007 — a refunded payment still reported `paid`
+| Field | Detail |
+|---|---|
+| Severity | **Medium** |
+| Original problem | After a refund the order and the parent's `/pay/<token>` page still said "paid"; re-settling returned `{status:paid}` while crediting nothing; nothing recorded the provider's refund reference. |
+| Affected files | `db/migrations/20261203000046_...sql` (`gateway_orders_status_check`, `settle_verified_gateway_order`, new `refund_payment`), `src/lib/payments/webhook.ts`, `src/app/pay/[token]/page.tsx`, `src/dal/payments.ts`, `src/lib/i18n/payments.ts` |
+| Root cause | No refund state on the order; reversal not tied to the provider transaction; the settlement path treated any non-`paid` order as still settleable. |
+| Remediation | `refunded` terminal state; `refund_payment(school, payment, provider_reference, reason)` requires `finance.approve_refund` + provider ref + reason, reuses the audited reversal path, moves settled orders to `refunded`, audits the reference; `settle_verified_gateway_order` **returns** `{status:'rejected', reason:'payment_refunded'}` (a `raise` would roll back its own evidence row) and `webhook.ts` maps it to 409; `refunded` added to the public page, order filter and en/sw copy. |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-007 …" (3 tests) |
+| Verification | `npm run test:db` 346/346. `​.cache/s2-refund-13.mjs`: order + public page `refunded`, audit `AZRF-9001`, re-settle → `{"status":"rejected","reason":"payment_refunded","terminal":true}`. |
+| Commit | `cb58276`, `1af8df8` |
+| Status | **VERIFIED** |
+
+### S2-008 — manual-payment idempotency key rendered empty
+| Field | Detail |
+|---|---|
+| Severity | **Low** |
+| Original problem | `IdempotencyKey` started as `""` and was filled in `useEffect`; a submit that beat the effect posted `idempotency_key=""` and the server rejected the payment (`22023 Idempotency key is required`). **Measured: 0 payments created — not a duplicate hole.** |
+| Affected files | `src/components/ui/Form.tsx` |
+| Root cause | State initialised empty instead of eagerly. |
+| Remediation | Lazy `useState(() => crypto.randomUUID())`; rotation only after a successful save (`stamp`). |
+| Regression test | `tests/unit/idempotency-key-render.test.mjs` (2 tests, verified to fail when the guard is removed) |
+| Verification | `npm test` 245/245; `​.cache/s2-dup-submit.mjs`: two blank-key submissions → 2 × `22023`, `payments created: 0`. |
+| Commit | `03e9c7d` |
+| Status | **VERIFIED** |
+
+### S2-009 — lint red on `master` from the S2-008 edit
+| Field | Detail |
+|---|---|
+| Severity | **Medium (change control)** |
+| Original problem | While fixing S2-008 I removed the `eslint-disable-next-line react-hooks/set-state-in-effect` directive, so `npm run lint` failed with 1 error on `master` (`cf6fa5e`). The previous session's evidence step used `npm run lint 2>&1 \| tail -1`, which discards the exit status — a red gate was reported as clean. |
+| Affected files | `src/components/ui/Form.tsx` |
+| Root cause | (a) The suppression was deleted as "cleanup"; (b) evidence was gathered with a pipeline whose exit code came from `tail`, not `eslint`. |
+| Remediation | Restore the directive directly above the offending `setKey` line (not above `useEffect`, which ESlint does not associate), with a comment stating why the effect is legitimate. |
+| Regression test | `tests/unit/idempotency-key-render.test.mjs` still enforces the behaviour contract (eager init + guarded rotation); re-verified it fails when the guard is removed. |
+| Verification | `npx eslint .` → **exit 0**, zero problems (checked the real exit code, not `tail`). |
+| Commit | see §C entry for this session |
+| Status | **VERIFIED** |
+
+### S2-010 — the settlement core could resurrect a refunded order
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (latent today; direct child of the verified settlement path) |
+| Original problem | `sync_gateway_order()` short-circuits only on `paid`. Called with `'paid'` against a **refunded** order it flipped the order back to `paid`. Measured: order `refunded` → after the call `{status:'paid'}`, payment still `reversed`, and the parent's `/pay/<token>` page said **"paid"**. |
+| Affected files | `db/migrations/20261203000047_refunded_order_settlement_guard.sql` (new), `tests/db/section2-money-integrity.test.mjs` |
+| Root cause | S2-007 added the `refunded` state and guarded `settle_verified_gateway_order()`, but not its allocation **core** `sync_gateway_order()`. Every other order transition (`cancel_gateway_order`, `gateway_order_attach_checkout`, `record_gateway_checkout_rejection`, `record_gateway_verification_result`) is already scoped to `('pending','processing')` — I checked all of them; only this one lacked a guard. |
+| Remediation | New forward migration (000046 may already be applied elsewhere) recreating `sync_gateway_order` with a `refunded` branch placed before the `paid` replay branch. It **returns** `{status:'rejected', reason:'payment_refunded', terminal:true}` and writes a `rejected_after_refund` event (returning, not raising, so the evidence row commits). |
+| Regression test | `tests/db/section2-money-integrity.test.mjs` → "S2-010 …" (3 tests: refusal, positive control, provenance forge) |
+| Verification | Fresh DB `s2_fresh` → 91 migrations applied; upgrade path on the existing DB → applied. `test:db` **349/349**; `test:migrations` and `:populated` pass. Probe `​.cache/s2-sync-refund.mjs`: order stays `refunded`, page stays `refunded`. Grant check asserts `authenticated`/`anon` still hold no EXECUTE. |
+| Commit | see §C session entry 2 |
+| Status | **VERIFIED** |
+
+**Reachability note (recorded honestly).** `sync_gateway_order` is **not** executable by `authenticated` or
+`anon` (verified with `has_function_privilege`), and no definer except
+`settle_verified_gateway_order` calls it. So the resurrect behaviour was **not exploitable by an
+application user** at the time it was found — it was a latent hole immediately under the settlement
+path and would have gone live the moment that grant was restored. The regression test drives the core
+on the owner connection with an identity claim (the same effective context as the internal call) and
+separately asserts the grant stays revoked.
+
+Also confirmed while here: the `payments_gateway_provenance_only` trigger rejects a `gwo:` payment
+unless a **consumed** settlement token exists for that exact order/amount/currency, so the core cannot
+be used to forge a gateway payment. This is now pinned by its own test.
+
+### S2-011 — two renewal runs billed the same school twice for one period
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (live: the renewal worker is money-moving and is meant to be safe to retry) |
+| Original problem | `run_subscription_renewals()` deduplicates with `not exists (select 1 … status in ('issued','paid') and period_start >= renews_on)`. Under READ COMMITTED two overlapping runs both evaluate it before either commits. Measured with two real connections: both returned `{renewals_created:1, failed:0}` and the school ended with **2 renewal invoices for period 2026-12-06**. |
+| Affected files | `db/migrations/20261203000048_platform_renewal_period_uniqueness.sql` (new), `tests/db/section2-money-integrity.test.mjs` |
+| Root cause | Read-then-insert dedup with no write-side constraint. `create_platform_invoice()` had no uniqueness of its own, and there was no index on `(school_id, plan_key, period_start)`. |
+| Remediation | Two layers. (1) Partial unique index `platform_subscription_invoices_live_period` on `(school_id, plan_key, period_start)` where `plan_key is not null and status <> 'void'` — the database refuses the duplicate. (2) `create_platform_invoice()` takes `pg_advisory_xact_lock(hashtextextended('platform-invoice:…', 0))` per (school, plan, period) and returns the existing live invoice instead of minting a second one, so retries stay idempotent and the worker's `failed` counter stays honest. |
+| Regression test | 4 tests: the index rejects a raw duplicate (`23505`), the worker is idempotent across repeated runs with `failed = 0`, a new period is still billable at the plan price, a **void** invoice does not block a correction, and a non-admin cannot mint. |
+| Verification | Deterministic cross-session proof `.cache/s2-011-deterministic.mjs`: A holds an uncommitted invoice, B asks for the same period — **pre-fix** B minted its own in 4 ms → 2 live invoices; **post-fix** B blocks on the lock (57014 at a 1.5 s timeout) → 1 live invoice. Fresh DB reached **92 migrations**; `test:db` **353/353**. |
+| Commit | see §C session entry 3 |
+| Status | **VERIFIED** |
+
+**Note on historical duplicates.** The index is created without cleaning up existing rows. If a production
+database already holds duplicate renewal invoices, this migration fails loudly rather than silently
+deleting money rows — the operator must void the surplus invoice deliberately. That is the intended
+behaviour and is stated in the migration header.
+
+**Honest note on flakiness.** My first two-connection reproduction matched only ~50% of the time (the
+window is small), so it is **not** used as proof; the deterministic uncommitted-row probe above is. Worth
+recording because "raced once" is not evidence.
+
+### S2-012 — the public payment page and gateway verification could not run in production
+| Field | Detail |
+|---|---|
+| Severity | **High** (the parent-facing payment surface was entirely dead; every gateway verification stopped before settlement) |
+| Original problem | The app connects as the **runtime login** (`NOINHERIT`, member of `authenticated`). Three functions it calls were reachable only by the owner. Measured **as the runtime login**, no role drop: `public_gateway_order` → `42501`, `gateway_order_config` → `42501`, `log_gateway_event` → `42501`. `/pay/<token>` therefore threw instead of rendering (a parent following the SMS link got a 500, not even a 404), `/api/payments/status/<token>` returned nothing, and `verifyAndSettleOrder()` aborted at the config read. |
+| Affected files | `db/migrations/20261203000049_public_payment_page_reachability.sql` (new), `src/lib/payments/webhook.ts`, `src/dal/payments.ts`, `tests/db/public-payment-reachability.test.mjs` (new) |
+| Root cause | Two independent mistakes compounding. (a) **Reachability:** `20260101000015` revokes these from PUBLIC and nothing ever grants them back; the call sites run *unqualified* on the pool, so they execute as the login, which is NOINHERIT and gains nothing from a grant to `authenticated`. Owner-scoped tests and `withUser()` paths never exercised that context. (b) **Not fixable by granting:** `gateway_order_config()` returns the school's raw `api_key`/`api_secret`/`webhook_secret`, so granting it to an application role would hand provider credentials to any signed-in user who can guess an order id. Same shape for `log_gateway_event()`, which has no school check of its own. |
+| Remediation | Split by consumer instead of widening. `public_gateway_order` (masked payload, token is the capability) → `authenticated` + the runtime login by name. `gateway_order_config` (secrets) → `settlement_service` + the runtime login only; the webhook now reads it through `withWorkerRole("settlement_service", …)`. `log_gateway_event` → `settlement_service` only; `log()` now writes inside the worker role rather than inheriting the caller's. The login is discovered by name in SQL (no CI or hosted login name hard-coded). |
+| Regression test | `tests/db/public-payment-reachability.test.mjs` (4 tests) runs on the **real runtime login**: page readable, payload exposes no `api_key`/`api_secret`/`webhook_secret`, config readable by login + worker but `42501` for `authenticated`/`anon`, audit log not an application capability. |
+| Verification | Against the pre-fix ACL the new suite is **0/4**; after the migration **4/4**. Fresh DB → **93 migrations**; upgrade path applied cleanly. `test:db` **357/357**, `test:auth` 13/13, `test:storage` 9/9, unit 245/245, `typecheck`/`lint`/`build`/`test:migrations(+populated)`/`check:rls`/`audit:rls` all exit 0. |
+| Commit | see §C session entry 4 |
+| Status | **VERIFIED** |
+
+**Section-1 boundary respected (a correction I made to my own fix).** My first version also granted
+`public_gateway_order` to `anon`. `tests/db/section1-cycle-r10-structural.test.mjs` failed: R10-01
+deliberately forbids **any** SECURITY DEFINER being executable by `anon`, because it would run with the
+owner's RLS bypass and no identity at all. That is the correct invariant, so I removed the `anon` grant and
+the page is served by the trusted runtime login instead. I did not touch the Section-1 test.
+
+Also **rejected** as part of this fix, deliberately:
+* granting `log_gateway_event` to `authenticated` — it has no school check, so any signed-in user could
+  forge audit rows for any school. The webhook uses the worker role instead.
+* `set local role anon` in `publicOrder()` — the runtime login is not a member of `anon`, so that fails
+  with `42501` too (measured). The by-name grant is the correct mechanism.
+* a blanket `grant … to authenticated` to "make it work" — it would have re-opened the credential leak.
+
+**Runtime confirmation (not just unit evidence).** I ran the built app (`next start`) on the runtime login
+and fetched the real routes with a created order token:
+
+| route | before the grant | after the migration |
+|---|---|---|
+| `/pay/<token>` | **HTTP 500** | **HTTP 200** (12 KB page, renders `TZS 1,500`) |
+| `/api/payments/status/<token>` | **HTTP 500** | **HTTP 200** `{"status":"pending","payment_url":null}` |
+| `/pay/<unknown-token>` | — | **HTTP 404** (not a 500) |
+
+The server log for the failing case is `42501 permission denied for function public_gateway_order` inside
+`src/dal/payments.ts` — the exact defect, from the app, not from a probe. Grant restored afterwards; the
+probe order was deleted.
+
+**Scope note (recorded, not fixed).** The same reachability gap exists for six *cron/worker* functions
+called unqualified on the pool (`run_auto_invoicing_tracked`, `run_reminder_generation`,
+`cleanup_settlement_tokens`, `platform_overview`, `platform_settlement_actor`,
+`platform_automation_actor`). They are unreachable by the runtime login for the same NOINHERIT reason and
+should run through `withWorkerRole()` like the worker contracts already do. That is a separate change to
+worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
+bundled into this fix.
+
+### Relationship to `origin/master` (measured, corrected)
+An earlier version of this section claimed the branch and master were **mutually exclusive trees** and that
+merging would delete other work. **That was wrong**, and it came from reading a two-dot
+`git diff HEAD origin/master` as though it meant "master has work this branch lacks".
+
+The measured facts:
+
+| Check | Result |
+|---|---|
+| `git merge-base HEAD origin/master` | `f502147` |
+| `tree(f502147)` vs `tree(origin/master)` (`cf6fa5e`) | **identical (YES)** |
+| `git diff --stat origin/master...HEAD` | 12 files, **1157 insertions, 11 deletions** — the 11 deletions are lines replaced inside `webhook.ts`, `platform-admin.ts`, `payments.ts`, the renewals route and `Form.tsx`; **no file is removed** |
+| files present in master and missing here | **none** |
+| `git merge-tree --write-tree HEAD origin/master` | clean, no conflicts |
+| commits in master not in HEAD | 10, all merge commits carrying a tree already present here |
+
+So master's content **is** an ancestor of this branch: the 10 commits are merge commits whose tree equals
+`f502147`. A merge is an ordinary fast-forward-equivalent, adds only this branch's new work, and deletes
+nothing. `git merge-base --is-ancestor` returns false only because the *commits* differ, not the content.
+
+Lesson for the next session (worth keeping): **`git diff A B` is two-dot and symmetric; use
+`git diff A...B` for "what does this branch add", and compare trees before ever claiming divergence.**
+
+### S2-013 — the platform renewal sweep could never run from its cron route
+### S2-013 — the platform renewal sweep could never run from its cron route
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (live: no school was ever renewed automatically) |
+| Original problem | `/api/cron/platform-renewals` resolves the automation actor under `maintenance_service`, switches to the application role, then calls `mark_lapsed_subscriptions_past_due()` and `run_subscription_renewals()`. Measured on the runtime login: `mark_lapsed…` reachable, `run_subscription_renewals()` → **42501** in every role the route can assume (`maintenance_service`, `authenticated`, login). The sweep raised on every scheduled run and the route's `try/catch` turned it into a generic 500, so nothing looked broken from the outside. |
+| Affected files | `db/migrations/20261203000050_renewal_sweep_worker_grant.sql` (new), `src/lib/cron/platform-admin.ts`, `src/app/api/cron/platform-renewals/route.ts`, `tests/db/public-payment-reachability.test.mjs` |
+| Root cause | Same shape as S2-012, one layer over: a **worker contract** invoked from the application role. The worker roles are NOLOGIN and not members of `authenticated`, so switching to the app role does not make a worker function callable. |
+| Remediation | Grant EXECUTE to `maintenance_service` (keeping the existing `authenticated` grant for the platform-admin UI path) **and** teach `asPlatformAdmin()` an `asWorker(role, fn)` helper that switches to an allowlisted worker role on the same connection — identity claim intact — then restores the application role. The route now calls the sweep through it. |
+| Regression test | New test in `tests/db/public-payment-reachability.test.mjs` replays the route's exact sequence on the **real runtime login**: actor resolves, sweep executes with `failed = 0`, dunning sweep runs, and a caller without a platform-admin identity is still refused. Verified it bites: revoking the grant → that test fails (4/5); restoring it → 5/5. |
+| Verification | Fresh DB → **94 migrations**; upgrade path applied cleanly. `test:db` **358/358**, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations(+populated)`/`check:rls`/`audit:rls`/`typecheck`/`lint`/`build` all exit 0. |
+| Commit | see §C session entry 5 |
+| Status | **VERIFIED** |
+
+**A wrong assumption I corrected mid-fix.** My first version of the regression test asserted that
+`authenticated` must get `42501` on the sweep. It came back `OK` — because `authenticated` *does* hold the
+grant by design, for the platform-admin UI path where the admin's own identity satisfies the guard. The
+grant is not the protection; `is_platform_admin()` is. The test now asserts that a caller without a
+platform-admin identity is refused, which is the real contract. Deleting the `authenticated` grant would
+have broken the working UI path.
+
+All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
+
+---
+
+## C. Session-by-session activity log
+
+### Session 1 — 2026-12-04 14:51 UTC (continuation)
+
+**Reconcile.** Remote verified. `origin/master` advanced `8e520fc → cf6fa5e` (PR #33, my own Cycle R1).
+`git diff --stat HEAD origin/master` is **empty** — the branch tree equals master, so no work is missing
+and no integration was required. No uncommitted changes, no foreign work in the tree. 90 migrations,
+`SECTION-2-CYCLE-R1.md` preserved, S2-001…S2-008 fixes all present.
+
+**Investigated / discovered.** Ran the full gate matrix that the previous session had never executed:
+`test:auth`, `test:storage`, `runtime:preflight`, `auth:preflight`, `verify:neon-runtime`, `check:rls`,
+`audit:rls`. Discovered **S2-009**: `lint` was failing on master.
+
+**Environment findings (not defects).**
+- `runtime:preflight` fails when handed the **owner** connection (it inspects `session_user`), and passes
+  with `{"ok":true,"findings":[{"code":"ok"}]}` when pointed at `RUNTIME_DATABASE_URL`. The runtime login
+  `shuledesk_app_test` was independently verified: LOGIN, NOINHERIT, no superuser/BYPASSRLS, and four
+  `SET`-only, `inherit=false` role memberships. The earlier "findings" were a wrong-target invocation.
+- `verify:neon-runtime` → `status:"unverified"`, `not_a_hosted_neon_endpoint` — the verifier correctly
+  refuses to accept a local server as Neon evidence. Classified `BLOCKED_ENVIRONMENT`.
+- `auth:preflight` → partial: endpoint/database match and schema/role checks pass; provider
+  project/branch cannot be independently confirmed without `DATABASE_TARGET_FINGERPRINT`.
+
+**Commands executed (real exit codes).**
+`typecheck` 0 · `eslint .` 0 (after S2-009) · `npm test` 245/245 · `test:db` 346/346 ·
+`test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 (39+51) · `test:migrations:populated` 0
+(2/13/8) · `check:rls` 0 · `audit:rls` 0 · `build` 0 · `runtime:preflight` (runtime login) 0 ·
+`verify:neon-runtime` unverified-by-design · `auth:preflight` partial.
+
+**Rechecked protected features.** All eight S2-00x corrections confirmed present in the tree and covered
+by passing tests; Section 1 regression tests (`section1-*`, RLS, worker lockdown) are part of the
+346 passing DB tests.
+
+**Session 1 follow-on.** Moved into the next cycle (below).
+
+---
+
+### Session 2 — same day (continuation after S2-009)
+
+**Cycle 2 — Prioritize.** E (refunds/reversals) and D (state machines): the refund state added in
+S2-007 is the newest state and therefore the least covered by older guards.
+
+**Cycle 3 — Investigate.** Dumped every function that writes `gateway_orders` and read their guards.
+Four of five are correctly scoped to `('pending','processing')`. `sync_gateway_order` had no `refunded`
+guard → **S2-010**.
+
+**Cycle 4 — Protect.** Before touching it: `sync_gateway_order` has exactly one caller
+(`settle_verified_gateway_order`), no application-role EXECUTE, and `payments_gateway_provenance_only`
+guards payment provenance. Captured all three as assertions so a future change cannot silently weaken
+them.
+
+**Cycle 5 — Repair.** New forward migration `20261203000047_refunded_order_settlement_guard.sql`
+(SQL body copied verbatim from the live definition, only the guard added).
+
+**Cycle 6 — Verify.** Fresh DB + upgrade DB both reach 91 migrations. Probe shows the order and the
+parent's page stay `refunded`. `test:db` 349/349.
+
+**Cycle 7 — Regression sweep.** `typecheck` 0 · `lint` 0 · `test` 245/245 · `test:db` 349/349 ·
+`test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `test:migrations:populated` 0 ·
+`check:rls` 0 · `audit:rls` 0 · `build` 0. (All exit codes read directly.)
+
+**Cycle 8 — Record.** S2-010 added above; commit `5ce360d`, pushed.
+
+**Cycle 9 — Prioritize/Investigate (F + B).** Read `run_subscription_renewals()` in full — a money-moving
+job I had only ever seen pass. Its dedup is `not exists`. Found **S2-011**.
+
+**Cycle 10 — Reproduce.** Two-connection race matched only intermittently, so I replaced it with a
+deterministic cross-session probe (hold an uncommitted invoice, contend from a second session). That
+fails 100% pre-fix and passes 100% post-fix.
+
+**Cycle 11 — Protect + Repair.** Before changing `create_platform_invoice()`: checked its only callers
+(`run_subscription_renewals` and the platform-admin UI paths), confirmed nothing depended on
+duplicate-minting, and pinned the non-admin refusal and the plan-derived price as assertions.
+
+**Cycle 12 — Verify.** Fresh DB → 92 migrations; upgrade path → 92. `test:db` **353/353**; section-2 file
+**19/19**. Full matrix re-run with real exit codes: `typecheck` 0 · `lint` 0 · `test` 245/245 ·
+`test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `:populated` 0 · `check:rls` 0 ·
+`audit:rls` 0 · `build` 0.
+
+**Cycle 13 — Investigate (D, discharge).** Resolved the open `public_gateway_order` / `42501` candidate
+from §D. Confirmed on the real runtime login, then found it was not a page-only problem but a family:
+`gateway_order_config` (gateway verification) and `log_gateway_event` were denied too. **S2-012**.
+
+**Cycle 14 — Protect.** Enumerated every definer the app calls and asked the database which ones the
+runtime login cannot execute; checked the existing runtime-role contract suite and the R10 structural
+invariants *before* choosing a fix, because `gateway_order_config` returns provider secrets.
+
+**Cycle 15 — Repair.** Grants split by consumer; webhook reads the secret config and writes audit rows
+through the worker role; page served by the trusted login.
+
+**Cycle 16 — Verify.** Pre-fix ACL → **0/4**; post-fix → **4/4**. Fresh DB 93 migrations; upgrade path
+clean; `test:db` **357/357**. My own first attempt (granting `anon`) was caught by the Section-1 R10-01
+test and reverted; the test stayed untouched.
+
+**Cycle 17 — Follow the thread from S2-012 (scope note discharged).** Enumerated the worker contracts the
+cron routes call. `invoices`, `reminders` and `platform-sync` already use `withWorkerRole`, and
+`platform_overview` / `platform_settlement_actor` are correctly called inside their trusted scopes. The
+renewal sweep was the exception → **S2-013**.
+
+**Cycle 18 — Verify.** Test replays the route's real role sequence on the runtime login; bites when the
+grant is removed, passes when restored. 94 migrations; `test:db` **358/358**; whole matrix exit 0.
+
+**Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
+
+---
+
+## D. Outstanding work
+
+| Item | Classification |
+|---|---|
+| Continue A–G audit beyond S2-001…S2-009 | `OPEN` — next cycles |
+| `verify:neon-runtime` | `BLOCKED_ENVIRONMENT` — needs a non-production hosted Neon test branch + `RUNTIME_DATABASE_URL`; the verifier is correct to refuse local evidence |
+| `auth:preflight` provider/branch identity | `OWNER_ACTION_REQUIRED` — set `DATABASE_TARGET_FINGERPRINT` |
+| AzamPay callback/status acceptance, sandbox settlement | `OWNER_ACTION_REQUIRED` — real provider, Production acceptance stays `NOT VERIFIED` |
+| Vercel deployment-pipeline verification | `OWNER_ACTION_REQUIRED` / deferred by instruction |
+| Outbound refunds | Operationally recorded with provider evidence; no automatic refund API exists. `NOT_A_DEFECT_WITH_EVIDENCE` |
+| Legacy plaintext gateway secrets | `OWNER_ACTION_REQUIRED` — rotation (`npm run secrets:reencrypt`) is deferred by instruction |

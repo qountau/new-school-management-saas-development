@@ -35,6 +35,19 @@ async function as(user, text, params = []) {
   }
 }
 const root = (t, p = []) => c.query(t, p);
+// The whole suite runs inside one transaction, so a statement that raises would
+// abort every later test. Use this to prove that something is REFUSED.
+const rootRefused = async (t, p = []) => {
+  await c.query("savepoint rr");
+  try {
+    const r = await c.query(t, p);
+    await c.query("release savepoint rr");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint rr");
+    throw e;
+  }
+};
 const q1 = async (t, p = []) => (await root(t, p)).rows[0];
 
 async function asSettlement(text, params = []) {
@@ -49,6 +62,24 @@ async function asSettlement(text, params = []) {
     throw e;
   } finally {
     await c.query("reset role");
+  }
+}
+// sync_gateway_order is a definer core invoked internally by
+// settle_verified_gateway_order; no application role holds EXECUTE on it. To test
+// its logic we run it on the owner connection with an identity claim, which is the
+// same effective context as the internal call.
+async function asCore(user, text, params = []) {
+  await c.query("savepoint core");
+  try {
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [user]);
+    const r = await c.query(text, params);
+    await c.query("release savepoint core");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint core");
+    throw e;
+  } finally {
+    await c.query("select set_config('request.jwt.claim.sub', '', true)");
   }
 }
 const verifiedSettle = async (orderId, amount, transid) => {
@@ -272,6 +303,141 @@ describe("S2-007 a refunded online payment is never reported as paid", () => {
     const plain = await newUser("plain");
     await assert.rejects(as(plain, "select public.refund_payment($1,$2,'AZRF-1','attempting a refund')", [S, id()]),
       /Permission denied/);
+  });
+});
+
+describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
+  test("sync_gateway_order refuses a refunded order and records the refusal", async () => {
+    const inv = await freshInvoice(9000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000030',null) o", [S, st, inv, 9000])).rows[0].o;
+    const settled = await verifiedSettle(order.order_id, 9000, `TID${id().slice(0, 8)}`);
+    assert.equal(settled.status, "paid");
+    await as(U.owner, "select public.refund_payment($1,$2,'AZRF-7710','Parent requested refund')", [S, settled.payment_id]);
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "refunded");
+
+    // The allocation core used to flip the order back to 'paid' here.
+    const r = (await asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,9000,'B',null) r",
+      [S, order.order_id, `REFX${tag}`, `TIDX${tag}`])).rows[0].r;
+    assert.equal(r.status, "rejected");
+    assert.deepEqual([r.reason, r.terminal], ["payment_refunded", true]);
+
+    // the order, the payment and the parent's page all still report the refund
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "refunded");
+    assert.equal((await q1("select public.public_gateway_order($1)->>'status' s", [order.public_token])).s, "refunded");
+    assert.equal((await q1("select status from public.payments where id=$1", [settled.payment_id])).status, "reversed");
+    // no second payment was produced
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=9000", [S, st])).n, 1);
+    // the refusal is durably recorded
+    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and result='rejected_after_refund'", [order.order_id])).n, 1);
+    // and application roles still have no direct handle on this core
+    const grants = await q1("select has_function_privilege('authenticated', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') a, has_function_privilege('anon', 'public.sync_gateway_order(uuid,text,text,text,text,numeric,text,text)', 'execute') b");
+    assert.deepEqual([grants.a, grants.b], [false, false]);
+  });
+
+  test("a normal pending order still settles, and replays idempotently (positive control)", async () => {
+    const inv = await freshInvoice(7000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000031',null) o", [S, st, inv, 7000])).rows[0].o;
+    // The tokenised path is the only way a gateway payment may be recorded; the
+    // 'gwo:' provenance trigger rejects anything else (verified separately below).
+    const r = await verifiedSettle(order.order_id, 7000, `TIDO${tag}`);
+    assert.equal(r.status, "paid");
+    assert.ok(r.payment_id);
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv])).b, "0.00");
+    // an idempotent replay of a PAID order still returns the same payment, unchanged
+    const again = await verifiedSettle(order.order_id, 7000, `TIDO${tag}`);
+    assert.equal(again.payment_id, r.payment_id);
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=7000", [S, st])).n, 1);
+    // and the core still short-circuits a PAID order rather than writing again
+    const core = (await asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,7000,'B',null) r",
+      [S, order.order_id, `REFO${tag}`, `TIDO${tag}`])).rows[0].r;
+    assert.equal(core.payment_id, r.payment_id);
+  });
+
+  test("a gateway payment cannot be forged without a consumed settlement token", async () => {
+    // Protects the S2-010 fix from being bypassed: 'gwo:' provenance is required.
+    const inv = await freshInvoice(5000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000032',null) o", [S, st, inv, 5000])).rows[0].o;
+    await assert.rejects(
+      asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,5000,'B',null) r",
+        [S, order.order_id, `FORGE${tag}`, `TIDF${tag}`]),
+      /Unknown gateway settlement/,
+    );
+    assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "pending");
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=5000", [S, st])).n, 0);
+  });
+});
+
+describe("S2-011 concurrent renewals cannot bill a school twice", () => {
+  // The worker deduplicated with a read-then-insert guard, so two overlapping
+  // runs both passed the check and both inserted. The end-to-end two-connection
+  // reproduction lives in .cache/s2-renewal-race.mjs (it needs committed
+  // fixtures, which this suite deliberately does not use — everything here is
+  // rolled back). These tests pin the invariant that closes the window and the
+  // idempotent behaviour that keeps the worker's counters honest.
+  const mkSchool = async (label) => {
+    const owner = await newUser(`r${label}`);
+    const s2 = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
+      [owner, `Renew ${label} ${tag}`, `renew-${label}-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+    await as(U.platform, "select public.platform_change_plan($1,'standard','monthly','renewal fixture')", [s2]);
+    return s2;
+  };
+
+  test("the database refuses a second live invoice for the same plan and period", async () => {
+    const s2 = await mkSchool("uniq");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    // A concurrent worker that got past the read-then-insert guard would land here.
+    await assert.rejects(
+      rootRefused(`insert into public.platform_subscription_invoices
+              (school_id, invoice_number, plan_key, billing_cycle, plan_name, unit_price, subtotal, total_amount,
+               period_start, period_end, due_on, is_renewal)
+            values ($1, 'PSI-DUPE-${tag}', 'standard', 'monthly', 'Standard', 25000, 25000, 25000,
+                    current_date, current_date+29, current_date, true)`, [s2]),
+      (e) => e.code === "23505", "the unique index must reject the duplicate");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1 and status<>'void'", [s2])).n, 1);
+    // Re-running the worker is a no-op, not a second invoice and not a failure spike.
+    await root("update public.school_subscriptions set renews_on=current_date+2, status='active' where school_id=$1", [s2]);
+    const a = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
+    const b = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
+    for (const r of [a, b]) assert.equal(r.failed, 0, "no spurious failures");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1 and is_renewal", [s2])).n, 1,
+      "one renewal invoice for the period, no matter how often the job runs");
+    assert.ok(first);
+  });
+
+  test("create_platform_invoice is idempotent for the same period, and still bills a new one", async () => {
+    const s2 = await mkSchool("idem");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    const again = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    assert.equal(again, first, "the same period returns the existing invoice");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1", [s2])).n, 1);
+    // positive control: the NEXT period is still billable, at the plan's price
+    const next = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date+30,current_date+59,true,false,null) i", [s2])).rows[0].i;
+    assert.notEqual(next, first);
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1", [s2])).n, 2);
+    assert.equal((await q1("select total_amount::text a from public.platform_subscription_invoices where id=$1", [next])).a,
+      (await q1("select price_monthly::text p from public.subscription_plans where key='standard'")).p);
+  });
+
+  test("a voided invoice does not block a corrected invoice for the same period", async () => {
+    const s2 = await mkSchool("void");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    await root("update public.platform_subscription_invoices set status='void', void_reason='Issued in error' where id=$1", [first]);
+    const replacement = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    assert.notEqual(replacement, first, "a void invoice must not permanently block the period");
+  });
+
+  test("only a platform admin can mint a platform invoice", async () => {
+    const s2 = await mkSchool("perm");
+    const outsider = await newUser("outsider");
+    await assert.rejects(
+      as(outsider, "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null)", [s2]),
+      /Platform administrator/i);
   });
 });
 

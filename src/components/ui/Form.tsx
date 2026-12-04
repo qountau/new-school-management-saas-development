@@ -67,8 +67,12 @@ export function IdempotencyKey({ name = "idempotency_key" }: { name?: string }) 
   const stamp = state?.ok ? state.ts : 0;
   // Rotate to a fresh key only AFTER a successful save, so the same form cannot be
   // replayed but a retry of the same logical submission keeps its key.
+  // Intentional: the rotation is driven by a server result (an external system),
+  // not derivable during render, and it cannot loop because `stamp` only changes
+  // when a new save completes.
   useEffect(() => {
     if (!stamp) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setKey(crypto.randomUUID());
   }, [stamp]);
   return <input type="hidden" name={name} value={key} />;

@@ -20,6 +20,7 @@
 import { decryptSecret } from "./secret-box";
 import "server-only";
 import { pool } from "@/db";
+import { withWorkerRole } from "@/lib/worker-db";
 import { toAzamPayConfig } from "./gateway";
 import {
   transactionStatus,
@@ -53,9 +54,13 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
   const client = await pool.connect();
   try {
-    const cfg = (await client.query<{ cfg: unknown }>(
-      "select public.gateway_order_config($1) as cfg", [orderId],
-    )).rows[0]?.cfg;
+    // S2-012: the credential-bearing config must be read through the trusted
+    // worker role. Called unqualified on a bare pool connection it was denied for
+    // every caller (the runtime login is NOINHERIT), so verification never ran;
+    // granting it to an application role instead would expose provider secrets.
+    const cfg = (await withWorkerRole("settlement_service", async (db) =>
+      (await db.query<{ cfg: unknown }>("select public.gateway_order_config($1) as cfg", [orderId])).rows[0]?.cfg,
+    )) ?? null;
 
     if (typeof cfg !== "object" || cfg === null) {
       return { ok: false, status: 404, message: "Order not found" };
@@ -267,9 +272,14 @@ async function log(
   schoolId: string, orderId: string, kind: string, payload: unknown, result: string,
 ) {
   try {
-    await client.query("select public.log_gateway_event($1,$2,$3,$4,$5)", [
-      schoolId, orderId, kind, JSON.stringify(payload), result,
-    ]);
+    // S2-012: log_gateway_event has no school check of its own, so it stays a
+    // service-boundary function (never granted to an application role). Audit
+    // logging must never break verification, hence the swallow.
+    await withWorkerRole("settlement_service", (db) =>
+      db.query("select public.log_gateway_event($1,$2,$3,$4,$5)", [
+        schoolId, orderId, kind, JSON.stringify(payload), result,
+      ]),
+    );
   } catch {
     // Event logging must never break verification.
   }
