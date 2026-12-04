@@ -485,3 +485,35 @@ recreated and migrated from empty (88 migrations).
   RPC is `sms_service`-only (`42501`), so defence-in-depth only.
 - **Gates:** `test:db` **296/296**, r9 suite **5/5**, auth 13/13, storage 9/9, migrations 39 + **49**,
   populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean (48/48).
+
+---
+
+## Cycle R10 — 2026-12-03 — full Section 1 re-execution
+
+Full report: `docs/audit-loop/SECTION-1-CYCLE-R10.md`. **No new Critical/High/Medium.** First cycle in the
+audit to end without one. Section 1 is still **NOT CLOSED**: the exit condition is two consecutive clean
+cycles and this is one. Baseline `29bcfcf` (PR #28 merged); database recreated and migrated from empty.
+
+- **Added value without a vulnerability to fix — structural tests.** `tests/db/section1-cycle-r10-structural.test.mjs`
+  (6 tests) makes permanent two properties that were previously hand-verified once per audit:
+  every `SECURITY DEFINER` pins `search_path` / is not reachable by `anon` / carries no PUBLIC grant, and
+  every view is `security_invoker`. Plus: no worker role holds a grant on a `school_id` table, and
+  `authenticated` is a member of no other role. Proven to bite by injecting an unpinned definer, an
+  owner-mode view and a default-ACL definer (each flipped 0 → 1 → 0 after rollback).
+- **Two of my own assertions were wrong and were corrected, not loosened:** `proacl::text LIKE '%=X/%'`
+  matched the healthy owner grant `{postgres=X/postgres}` (181 false positives) — replaced with the
+  accurate pair `proacl IS NULL` / explicit `{=X/`; and a missing `FROM` alias.
+- **New dimensions attacked (all clean):** un-revocation by the parent itself (5 vectors, all blocked);
+  quota bypass via direct table write (`students_plan_limit` → `guard_student_limit` → `_adjust_capacity`
+  enforces at the table, not just in `assert_student_limit`); `system_settings` is SELECT-only and holds
+  three non-secret flags; object-key forging via `safeFileName` (the server UUID precedes the name, so the
+  `uploads/<schoolId>/` prefix cannot be moved); asymmetric dual-role (owner of A, teacher of B) in both
+  directions; 45 id-taking RPCs all bind or re-derive `school_id`; `anon` cannot execute any definer;
+  all four `platform_*owner_activation*` RPCs gate on `platform_assert_admin()`; money RPCs
+  (`reverse_payment`, `adjust_invoice`) check `finance.approve_refund`/`finance.manage_fees` with waivers
+  additionally requiring approval, and the money tables are SELECT-only to `authenticated`.
+- **Per-command policy coverage** now enumerated for every (table, granted command) pair: **0 gaps**.
+- **One hypothesis tested and disproved:** definer hijack via a shadowing `search_path` — all 179 definers
+  pin it and policy expressions are stored pre-parsed. Recorded so it is not re-tested.
+- **Gates:** `test:db` **302/302**, r10 structural **6/6**, auth 13/13, storage 9/9, migrations 39 + 49,
+  populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean (48/48).
