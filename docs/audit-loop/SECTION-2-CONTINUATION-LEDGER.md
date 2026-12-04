@@ -24,7 +24,7 @@
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
-| Session 4 end | HEAD `e51e2df` + Session 4 commits. **97 migrations**. `test:db` **371/371**. New: S2-018 VERIFIED; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 4 end | Session 4 commits. **98 migrations**; `test:db` **375/375**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -414,6 +414,23 @@ DB now reports **0 active school+stage pairs**.
 
 ---
 
+### S2-019 — every automatically generated invoice had no author
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (auditability: "who billed this family?" unanswerable for all automated billing) |
+| Original problem | `_invoice_engine()` is reached from **two** callers: the human path (`generate_invoices` / `generate_term_invoices`, where `auth.uid()` is the acting user) and the cron path (`run_auto_invoicing` → `generate_term_invoices_core` → `generate_invoices_core`, invoked by `/api/cron/invoices` under `maintenance_service` with **no** identity). `invoices.created_by` is **nullable** and defaults to `auth.uid()`; the insert did not name the column. The human path therefore worked, but the cron path silently wrote **NULL**. Measured on a real fixture: the cron created `INV-2026-000001` with `created_by IS NULL`, while the *same* school billed through `generate_invoices` as an authenticated owner recorded that owner. Nothing raised — the invoice simply had no author. |
+| Affected files | `db/migrations/20261203000054_invoice_engine_actor_attribution.sql` (new), `tests/db/section2-invoice-attribution.test.mjs` (new) |
+| Root cause | Same shape as S2-018, one layer down: a nullable `default auth.uid()` column is an implicit assertion that an identity exists, and the cron path does not satisfy it. Because the column is nullable the failure is **silent** (S2-018's sibling was loud only because `message_outbox.created_by` is NOT NULL). |
+| Remediation | `v_actor := coalesce(auth.uid(), public.platform_automation_actor())`, resolved once, and pass it explicitly on the invoice insert. The human path is untouched (it keeps the real user) — that is the protected behaviour, asserted first in the test. |
+| Regression test | `tests/db/section2-invoice-attribution.test.mjs` — 4 tests: human path records the acting user; **cron path records the automation actor, not NULL**; no invoice is left without an author; and `auth.uid()` still takes precedence when present. **Verified it bites:** restoring the pre-fix body → **2/4 pass, 2 fail**; with the fix, 4/4. |
+| Verification | `test:migrations` fresh + upgrade (39 base + 59 upgrade, canonical contract, idempotent re-run) exit 0. Applied on the dev DB → **98** migrations. Live cron probe: `created_by` went from `null` to `00000000-0000-4000-8000-000000000102`. `test:db` **375/375** (371 + 4 new). |
+| Commit | see §C session entry 6 |
+| Status | **VERIFIED** |
+
+**Two fixture lessons (recorded so they are not relearned).** (1) The cron path's fixture must be inserted **on the same connection** as the job invocation: the fixture lives in an uncommitted transaction, and a second connection at READ COMMITTED cannot see it, so the job reports `{"invoices":0}` and looks like it "has nothing to do". (2) `generate_invoices_core` is **not** granted to `maintenance_service` — testing the cron path means calling `run_auto_invoicing_tracked()` (the real entry point), not the inner engine. Both mistakes initially looked like "the defect does not reproduce".
+
+**Migration-integrity note.** `20261203000053` had been applied and then edited while I was still iterating; the runner correctly refused with `Migration integrity failure: … checksum changed after application` rather than silently re-running it. I verified the **live function body was byte-identical to the file** and corrected only the stale checksum row, then let the runner proceed — I did not disable the check. Committed code from now on is immutable once applied.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -618,7 +635,21 @@ because `<> NULL` is NULL. Fixed in `20261203000053` (one forward migration: aut
 execute the function as `maintenance_service` with no identity.
 
 **Cycle 15 — Regression sweep.** `test:db` **371/371** (366 + 5). Confirmed the new tests *bite*: with the
-pre-fix body restored they go **2/5**; with the fix, 5/5. Unit 245/245, `test:auth` 13/13,
+pre-fix body restored they go **2/5**; with the fix, 5/5.
+
+**Cycles 16-20 — Continue (F/G), Investigate, Repair, Verify → S2-019.** Following the S2-018 pattern
+deliberately: enumerate every table whose `*_by` column defaults to `auth.uid()`, then find which of those
+are written from the worker path. `invoices.created_by` is nullable, so auto-invoicing lost attribution
+**silently** — the cron created invoices with `created_by IS NULL` while the human path recorded the user.
+Fixed in `20261203000054` with `coalesce(auth.uid(), platform_automation_actor())`, which preserves the human
+attribution as a protected behaviour. 4 new tests (2/4 on the pre-fix body). `test:db` **375/375**.
+
+**Audit coverage note.** All seven cron routes were checked for the "no identity" shape; the remaining five
+either resolve an actor explicitly (`asPlatformAdmin` sets `request.jwt.claim.sub` to
+`platform_automation_actor()`) or write to tables with no `*_by` default. `run_late_fees_all` passes
+`auth.uid()` as `p_actor` and is reachable only by a platform admin, so it is identity-bearing by
+construction. The worker-path attribution surface is therefore closed at S2-019 for the tables enumerated in
+§H. Unit 245/245, `test:auth` 13/13,
 `test:storage` 9/9, `test:migrations` + `test:migrations:populated`, `check:rls`, `audit:rls`,
 `runtime:preflight` (under the runtime login — see below), `auth:preflight` PARTIAL, `build` — all exit 0 as
 classified. `verify:neon-runtime` remains BLOCKED_ENVIRONMENT (`not_a_hosted_neon_endpoint`).
@@ -676,10 +707,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 371/371 | +5 tests this session (S2-018) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 375/375 | +9 tests this session (S2-018 ×5, S2-019 ×4) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
-| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **97**; canonical contract + idempotent re-run | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **98**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
@@ -700,7 +731,8 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
 | **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
 | **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
-| **S2-018** | High | reminders never queued (no identity → `created_by` NULL); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (5) | **VERIFIED** |
+| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (5) | **VERIFIED** |
+| **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
 
 ## G. Protected-feature verification (revalidated this session)
@@ -731,6 +763,9 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 * **S2-015 partial settlement + invoice lock** — re-ran; the `for update` on invoice rows is still present
   and S2-017's blocking probe still reproduces, which is why it stays a protected contract rather than a
   one-off fix.
+* **S2-019 human attribution** — re-ran after the fix: billing a school as an authenticated owner still
+  records that owner's id, not the automation actor. Written as the *first* assertion in the new test file
+  because the fallback must never override a real identity.
 * **S2-018 worker contract** — `runtime-role-contract` still asserts `maintenance_service` can execute the
   job and `settlement_service` cannot; the ACL query after the `CREATE OR REPLACE` shows the grant set
   unchanged (`postgres`, `maintenance_service` only — `anon` still refused).
@@ -740,14 +775,18 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ## H. Remaining risks (classification)
 
-* **Unresolved code defects:** none known at Critical/High/Medium after S2-018. Latent items are documented
+* **Unresolved code defects:** none known at Critical/High/Medium after S2-019. Latent items are documented
   and tested rather than open: the gateway advisory lock is per-order (mitigated by the one-active-order
   index *and* the S2-015 invoice `for update`), and `sync_gateway_order` remains owner-only by design.
-* **Newly surfaced this session (S2-018) — fixed, but worth naming as a pattern:** a background job whose
-  table defaults to `auth.uid()` cannot work, and the failure is silent whenever the caller swallows it into
-  a generic 500. **Any further cron/worker entry point should be audited for the same shape** — `created_by`
-  / `updated_by` / `*_by` defaults on tables the job writes, plus `<>` comparisons against variables that
-  start NULL. Section 3 territory; recorded here, not acted on.
+* **Newly surfaced this session (S2-018, S2-019) — fixed, and now swept:** a background job writing to a
+  column that defaults to `auth.uid()` records NULL (if nullable → silent) or fails (if NOT NULL → loud).
+  Both variants were found and fixed. The surface was then enumerated exhaustively rather than by memory:
+  25 columns default to `auth.uid()`; 17 are NOT NULL (loud) and 8 nullable (silent). Of these, the ones
+  written from a worker path were `message_outbox.created_by` (S2-018) and `invoices.created_by`
+  (S2-019) — both fixed. `financial_adjustments.created_by`, `payments.recorded_by`,
+  `receipts.issued_by`, `payment_reversals.reversed_by` and `platform_subscription_payments.recorded_by` are
+  all reached only from identity-bearing paths (`_apply_late_fees` takes an explicit `p_actor`; the payment
+  RPCs require an authenticated actor). **No open instance of this pattern is known.**
 * **Dev-DB hygiene:** the shared disposable instance carries fixture schools from earlier probes that cannot
   be removed (`audit_logs` is append-only and FK-references them). They are neutralised
   (`status='suspended'`, stages inactive) and the DB reports **0 active school+stage pairs**, so they cannot
@@ -778,11 +817,11 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ### Session 4 additions
 
-* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql` (96 → **97**). One forward
+* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql` (96 → **98**). One forward
   migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
   grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
   migration header: reverting would restore a job that never queues, so it is not a safe rollback.
-* New tests: `tests/db/section2-reminder-generation.test.mjs` (**5**) — 366 → **371** db tests. Verified to
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**5**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **375** db tests. Verified to
   bite (pre-fix body → 2/5) and to pass with the fix (5/5).
 * Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
   `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),
