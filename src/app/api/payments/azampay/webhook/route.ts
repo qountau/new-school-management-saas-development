@@ -20,16 +20,19 @@ const MAX_BODY_BYTES = 64 * 1024;
  * verification logic in lib/payments/webhook.ts will process the callback.
  *
  * SECURITY:
- *   - Bearer auth with SCHOOL_WEBHOOK_SECRET is REQUIRED (falls back to
- *     CRON_SECRET if SCHOOL_WEBHOOK_SECRET is not set separately).
- *   - If neither secret is configured, the endpoint returns 503.
- *   - Body size is capped at 64 KB.
+ *   - Bearer auth with SCHOOL_WEBHOOK_SECRET is REQUIRED.
+ *   - There is NO fallback to CRON_SECRET (S2-004): one secret must never
+ *     authorise two different trust boundaries.
+ *   - If the secret is not configured the endpoint returns 503 (fail closed).
+ *   - Body size is capped at 64 KB, measured in BYTES.
  *   - Received payloads are logged (truncated) for future callback integration.
  */
 export async function POST(req: NextRequest) {
-  // --- Auth: require a shared secret ---
-  // Prefer a dedicated SCHOOL_WEBHOOK_SECRET; fall back to CRON_SECRET.
-  const secret = process.env.SCHOOL_WEBHOOK_SECRET ?? process.env.CRON_SECRET;
+  // --- Auth: require the dedicated school-webhook secret ---
+  // S2-004: no fallback to CRON_SECRET. Sharing one secret between the cron
+  // trust boundary and a provider-facing boundary means a leak of either one
+  // grants both, and it makes rotation of one impossible without the other.
+  const secret = process.env.SCHOOL_WEBHOOK_SECRET;
   if (!secret) {
     console.error("[school-webhook] No webhook secret configured; refusing request");
     return NextResponse.json({ result: "FAIL", message: "Webhook not configured" }, { status: 503 });
@@ -50,7 +53,9 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ result: "FAIL", message: "Could not read body" }, { status: 400 });
   }
-  if (rawText.length > MAX_BODY_BYTES) {
+  // Measure BYTES: `.length` counts UTF-16 code units, so a multi-byte body can
+  // pass this check at up to twice the intended cap.
+  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
     return NextResponse.json({ result: "FAIL", message: "Payload too large" }, { status: 413 });
   }
 

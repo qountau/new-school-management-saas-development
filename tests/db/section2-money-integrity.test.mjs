@@ -1,0 +1,225 @@
+// SECTION 2 — payments and financial integrity regressions.
+// Covers the defects found in the Section 2 audit so they cannot come back:
+//   S2-001  a genuine charge that cannot be credited to an invoice is preserved
+//           in unmatched_payments instead of being destroyed
+//   S2-002  an idempotency key reused on a DIFFERENT invoice is rejected
+//   S2-004  the school webhook secret does not fall back to the cron secret
+//   S2-005  webhook bodies are size-checked in bytes, not UTF-16 code units
+import "dotenv/config";
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const id = () => randomUUID();
+const tag = id().slice(0, 8);
+const U = {};
+let S, year, term, st, invoiceId, secondInvoiceId;
+
+async function as(user, text, params = []) {
+  await c.query("savepoint t");
+  try {
+    await c.query("set local role authenticated");
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [user ?? ""]);
+    const r = await c.query(text, params);
+    await c.query("release savepoint t");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint t");
+    throw e;
+  } finally {
+    await c.query("reset role");
+    await c.query("select set_config('request.jwt.claim.sub', '', true)");
+  }
+}
+const root = (t, p = []) => c.query(t, p);
+const q1 = async (t, p = []) => (await root(t, p)).rows[0];
+
+async function asSettlement(text, params = []) {
+  await c.query("savepoint s");
+  try {
+    await c.query("set local role settlement_service");
+    const r = await c.query(text, params);
+    await c.query("release savepoint s");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint s");
+    throw e;
+  } finally {
+    await c.query("reset role");
+  }
+}
+const verifiedSettle = async (orderId, amount, transid) => {
+  const tok = (await asSettlement(
+    "select public.issue_settlement_token($1,$2,$3,$4,$5,$6,'school_fee') t",
+    [S, orderId, amount, "TZS", transid, transid])).rows[0].t;
+  return (await as(U.owner, "select public.settle_verified_gateway_order($1) r", [tok])).rows[0].r;
+};
+// A fresh, unpaid invoice so one case cannot consume another's balance.
+const freshInvoice = async (amount) => {
+  // Each case gets its own academic year so term numbering can never collide.
+  const sfx = id().slice(0, 6);
+  const y = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,$2,'2026-01-01','2026-12-31',false) returning id",
+    [S, `Y-${sfx}`])).rows[0].id;
+  const t = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'T1',1,'2026-01-05','2026-04-01') returning id",
+    [S, y])).rows[0].id;
+  const fs = (await as(U.owner, "insert into public.fee_structures (school_id,academic_year_id,name) values ($1,$2,$3) returning id",
+    [S, y, `inv-${tag}-${sfx}`])).rows[0].id;
+  const cat = (await root("select id from public.fee_categories where school_id=$1 limit 1", [S])).rows[0].id;
+  await as(U.owner, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,is_compulsory,billing_cycle,effective_from) values ($1,$2,$3,$4,true,'one_time','2020-01-01')", [S, fs, cat, String(amount)]);
+  // the student must be enrolled in that year before it can be billed
+  const klass = (await root("select id from public.classes where school_id=$1 limit 1", [S])).rows[0].id;
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, st, y, klass]);
+  await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date)", [S, fs, t, st, "2026-02-01", 1, 30, "2026-02-01"]);
+  const row = (await root("select id from public.invoices where school_id=$1 and student_id=$2 and status='issued' and fee_structure_id=$3", [S, st, fs])).rows[0];
+  if (!row) throw new Error("fixture: invoice was not generated");
+  return row.id;
+};
+const newUser = async (n) => {
+  const uid = id();
+  await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${n}.${tag}@test.local`]);
+  return uid;
+};
+
+before(async () => {
+  await c.connect();
+  await c.query("begin");
+  for (const n of ["platform", "owner"]) U[n] = await newUser(n);
+  await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
+  S = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
+    [U.owner, `Money ${tag}`, `money-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+  await root("update public.school_settings set auto_invoicing=false where school_id=$1", [S]);
+  year = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,'2026','2026-01-01','2026-12-31',true) returning id", [S])).rows[0].id;
+  term = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'T1',1,'2026-01-05','2026-04-01') returning id", [S, year])).rows[0].id;
+  const cls = (await as(U.owner, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Std 1','primary',1) returning id", [S])).rows[0].id;
+  const cat = (await as(U.owner, "insert into public.fee_categories (school_id,name) values ($1,'Tuition') returning id", [S])).rows[0].id;
+  const fs = (await as(U.owner, "insert into public.fee_structures (school_id,academic_year_id,name) values ($1,$2,'Std 1') returning id", [S, year])).rows[0].id;
+  await as(U.owner, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,is_compulsory,billing_cycle,effective_from) values ($1,$2,$3,100000,true,'term','2020-01-01')", [S, fs, cat]);
+  st = (await as(U.owner, "insert into public.students (school_id,first_name,last_name,gender,date_of_birth) values ($1,'Money','Integrity','female','2018-05-05') returning id", [S])).rows[0].id;
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, st, year, cls]);
+  // Two REAL invoices: the idempotency-key defect needs a second one.
+  const y2 = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,'2027','2027-01-01','2027-12-31',false) returning id", [S])).rows[0].id;
+  const t2 = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'T2',1,'2027-01-05','2027-04-01') returning id", [S, y2])).rows[0].id;
+  const fs2 = (await as(U.owner, "insert into public.fee_structures (school_id,academic_year_id,name) values ($1,$2,'Std 1 2027') returning id", [S, y2])).rows[0].id;
+  await as(U.owner, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,is_compulsory,billing_cycle,effective_from) values ($1,$2,$3,80000,true,'term','2020-01-01')", [S, fs2, cat]);
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, st, y2, cls]);
+  await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date)", [S, fs, term, st, "2026-02-01", 1, 30, "2026-02-01"]);
+  await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date)", [S, fs2, t2, st, "2027-01-05", 1, 30, "2027-01-05"]);
+  const invs = (await root("select id, total_amount::text a from public.invoices where school_id=$1 and status='issued' order by total_amount desc", [S])).rows;
+  invoiceId = invs[0].id;
+  secondInvoiceId = invs[1].id;
+  await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+});
+after(async () => {
+  await c.query("rollback");
+  await c.end();
+});
+
+describe("S2-001 over-payment is preserved, never destroyed", () => {
+  test("a charge arriving on an already-settled invoice becomes an unmatched review row", async () => {
+    const inv = await freshInvoice(100000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000',null) o", [S, st, inv, 100000])).rows[0].o;
+    // The parent also pays cash at the office: the invoice is settled while the order is still open.
+    // Target the invoice explicitly: without p_invoice the cash would be spread
+    // over the student's other open invoices and this invoice would stay unpaid.
+    await as(U.owner, "select public.record_payment($1,$2,100000,'cash',$3,current_date,'Office',$4,$5)", [S, st, `RC-${tag}-cash`, `k-${tag}-cash`, inv]);
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv])).b, "0.00");
+
+    const r = await verifiedSettle(order.order_id, 100000, `TID${id().slice(0, 8)}`);
+    assert.equal(r.status, "unmatched", "the genuine second charge must be held for review");
+    assert.equal(r.reason, "over_payment");
+    const um = await q1("select status, reason, amount::text a from public.unmatched_payments where school_id=$1 and order_id=$2", [S, order.order_id]);
+    assert.deepEqual([um.status, um.reason, um.a], ["pending_review", "over_payment", "100000.00"]);
+    // Exactly ONE payment exists; the second charge never silently inflated it.
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).n, 1);
+    const o = await q1("select status, close_reason from public.gateway_orders where order_id=$1", [order.order_id]);
+    assert.equal(o.status, "paid");
+    assert.match(o.close_reason, /over_payment/);
+  });
+
+  test("the review queue accepts the over_payment reason", async () => {
+    const def = (await q1("select pg_get_constraintdef(oid) d from pg_constraint where conname='unmatched_payments_reason_check'")).d;
+    assert.match(def, /over_payment/);
+    assert.match(def, /duplicate_payment/);
+    // the original vocabulary still works
+    assert.match(def, /late_after_closure/);
+    assert.match(def, /invoice_not_open/);
+  });
+});
+
+describe("S2-001 order creation cannot produce two competing open orders", () => {
+  test("an identical request returns the SAME order instead of minting a second one", async () => {
+    const inv = await freshInvoice(20000);
+    const a = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000001',null) o", [S, st, inv, 5000])).rows[0].o;
+    const b = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000001',null) o", [S, st, inv, 5000])).rows[0].o;
+    assert.equal(b.order_id, a.order_id);
+    assert.equal(b.reused, true);
+    const live = await q1("select count(*)::int n from public.gateway_orders where school_id=$1 and invoice_id=$2 and status in ('pending','processing')", [S, inv]);
+    assert.ok(live.n <= 1, "at most one open online order per invoice");
+  });
+
+  test("a different amount supersedes the old order instead of blocking checkout forever", async () => {
+    const inv = await freshInvoice(30000);
+    const a = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, st, inv, 7000])).rows[0].o;
+    const b = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, st, inv, 9000])).rows[0].o;
+    assert.notEqual(b.order_id, a.order_id);
+    const old = await q1("select status, close_reason from public.gateway_orders where order_id=$1", [a.order_id]);
+    assert.equal(old.status, "expired");
+    assert.match(old.close_reason, /superseded/);
+    // the supersede is auditable
+    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and kind='cancel' and result='expired_superseded'", [a.order_id])).n, 1);
+    // a real charge on the superseded order is still preserved for review
+    const r = await verifiedSettle(a.order_id, 7000, `TID${id().slice(0, 8)}`);
+    assert.equal(r.status, "unmatched");
+  });
+});
+
+describe("S2-002 an idempotency key cannot be reused on a different invoice", () => {
+  test("the same key on a second invoice is rejected, and the first invoice keeps its allocation", async () => {
+    const key = `idem-${tag}`;
+    const inv2 = await freshInvoice(15000);
+    const inv3 = await freshInvoice(15000);
+    const p1 = (await as(U.owner, "select public.record_payment($1,$2,15000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-i1`, key, inv2])).rows[0].p;
+    const before = await q1("select count(*)::int n from public.payment_allocations where school_id=$1 and payment_id=$2", [S, p1]);
+    // Same key, same student, same amount, but a DIFFERENT invoice: this used to
+    // return the first payment id while the second invoice was never credited.
+    await assert.rejects(
+      as(U.owner, "select public.record_payment($1,$2,15000,'cash',$3,current_date,'Office',$4,$5)", [S, st, `RC-${tag}-i2`, key, inv3]),
+      /Idempotency key/i,
+    );
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [inv3])).b, "15000.00",
+      "the second invoice must not be credited by a replayed key");
+    assert.equal((await q1("select count(*)::int n from public.payment_allocations where school_id=$1 and payment_id=$2", [S, p1])).n, before.n);
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and idempotency_key=$2", [S, key])).n, 1);
+  });
+
+  test("replaying the SAME payment is still idempotent (positive control)", async () => {
+    const key = `idem-ok-${tag}`;
+    const target = await freshInvoice(4000);
+    const a = (await as(U.owner, "select public.record_payment($1,$2,4000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-ok`, key, target])).rows[0].p;
+    const b = (await as(U.owner, "select public.record_payment($1,$2,4000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-ok`, key, target])).rows[0].p;
+    assert.equal(b, a, "an identical replay returns the original payment");
+    assert.equal((await q1("select count(*)::int n from public.payment_allocations where school_id=$1 and payment_id=$2", [S, a])).n, 1);
+    assert.equal((await q1("select balance::text b from public.invoice_balances where invoice_id=$1", [target])).b, "0.00");
+  });
+});
+
+describe("S2-004/S2-005 webhook route hardening", () => {
+  const schoolRoute = readFileSync("src/app/api/payments/azampay/webhook/route.ts", "utf8");
+  const platformRoute = readFileSync("src/app/api/payments/platform/webhook/route.ts", "utf8");
+
+  test("the school webhook secret does not fall back to CRON_SECRET", () => {
+    assert.match(schoolRoute, /process\.env\.SCHOOL_WEBHOOK_SECRET\b/);
+    assert.doesNotMatch(schoolRoute, /SCHOOL_WEBHOOK_SECRET\s*\?\?\s*process\.env\.CRON_SECRET/,
+      "a cron secret must never authorise a provider-facing boundary");
+    assert.match(schoolRoute, /status: 503/, "an unconfigured secret must fail closed");
+  });
+
+  test("body size limits are measured in bytes on both webhooks", () => {
+    for (const src of [schoolRoute, platformRoute]) {
+      assert.match(src, /Buffer\.byteLength\(rawText, "utf8"\) > MAX_BODY_BYTES/);
+    }
+  });
+});

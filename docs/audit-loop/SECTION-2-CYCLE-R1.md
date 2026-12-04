@@ -1,0 +1,266 @@
+# SECTION 2 — PAYMENTS, FEES AND FINANCIAL INTEGRITY
+## Cycle R1 — code defects, fixes and evidence
+
+- **Baseline SHA (start of Section 2):** `53e3936` (0-line diff vs `master` `8e520fc`, Section 1 merged at PR #32)
+- **Baseline schema:** 89 migrations
+- **End of cycle:** 90 migrations, `HEAD` = the commit containing this document
+- **Gate status at end of cycle:** `test:db` 342/342 · `npm test` 243/243 · `test:migrations` 39+51 ·
+  `test:migrations:populated` 2/13/8 · `typecheck` clean · `lint` clean · `build` clean
+- **Production / real-provider acceptance: NOT VERIFIED** (deliberately out of scope for this phase)
+
+All findings were reproduced against a **local disposable PostgreSQL** with synthetic fixtures.
+No production system, no Neon branch, and no real AzamPay call was contacted.
+
+---
+
+## 1. Payment and order state machines
+
+### 1.1 School-fee gateway order (`public.gateway_orders`)
+
+```
+                        create_gateway_order()          [advisory lock per invoice]
+                                   |
+                                   v
+                              +---------+
+              cancel/expire   | pending |<------------------+
+         +------------------->+---------+                   |
+         |                         |                         |
+         |                         | provider reachable,     | same amount requested
+         |                         | status = processing     | again -> SAME order
+         |                         v                         | returned (reused=true)
+         |                   +------------+                  |
+         |                   | processing |------------------+
+         |                   +------------+
+         |                         |
+         |   verified settle       |  verified settle, but the invoice
+         +-----------+-------------+  is already fully credited
+         |           |                           |
+         v           v                           v
+   +-----------+  +------+              unmatched_payments (pending_review,
+   | cancelled |  | paid |               reason = over_payment);
+   | / expired |  +------+              order -> paid (evidence kept)
+   +-----------+      |
+         ^            | provider confirms failure
+         |            v
+         |        +--------+
+         +--------| failed |
+                  +--------+
+```
+
+Rules enforced in the database:
+
+| Transition | Actor | Evidence required |
+|---|---|---|
+| `pending → paid` | `settle_verified_gateway_order(token)` | single-use token from `issue_settlement_token()` (provider-verified amount + currency + transaction id) |
+| `pending → processing` | `record_gateway_verification_result()` (`settlement_service`) | provider status response |
+| `pending/processing → failed` | `record_gateway_verification_result()` | provider status `failed` |
+| `pending/processing → cancelled` | school member with the online-payment permission | explicit cancel |
+| `pending/processing → expired` | cron / `create_gateway_order()` supersede | provider confirmed no payment, or superseded by a new order |
+| `cancelled/expired → paid` | **forbidden** (DB trigger + function guard) | a real charge is diverted to `unmatched_payments` instead |
+| `paid → *` | **forbidden** | settled money is immutable; corrections are reversals |
+
+**Invariants**
+1. A closed order (`cancelled` / `expired` / `failed`) can never become `paid` (trigger-guarded, cycle R1 test `database invariant: a closed order can never become paid`).
+2. At most ONE open (`pending` / `processing`) order exists per invoice — `gateway_orders_one_active_per_invoice` (S2-001 fix).
+3. `paid` implies exactly one `payments` row, one `receipts` row and one `payment_allocations` row for that order's invoice, **or** exactly one `unmatched_payments` row when the money could not be credited.
+4. `gateway_orders.amount/currency` is snapshotted at creation and re-checked at settlement; the client never supplies the settled amount.
+
+### 1.2 Platform subscription order (`public.platform_checkout_orders`)
+
+```
+pending ──claim(FOR UPDATE SKIP LOCKED + lease)──> processing ──verified──> paid
+   │                                                  │
+   │ poll/webhook/cron                                ├── provider "not paid" after window ──> expired
+   └── cancelled (admin)                              └── real charge after close ──────────> unmatched_payments
+```
+
+**Invariants**
+5. Entitlement (`school_subscriptions.status/renews_on`) changes only from `_platform_apply_payment()` (verified settlement) or an explicit platform-admin action (`platform_change_plan`, `record_platform_payment` restricted to `bank_transfer` / `manual`).
+6. `record_platform_payment()` refuses `mobile_money` — mobile money must travel the verified path.
+7. A platform invoice is payable only while `status = 'issued'`; the amount must equal `total_amount` exactly.
+8. Overlapping workers cannot process the same order: claim is `FOR UPDATE SKIP LOCKED` with a lease; a second worker gets the remainder.
+
+### 1.3 Payment / allocation / receipt
+
+```
+recorded (confirmed) ──allocate──> payment_allocations ──> invoice_balances.balance
+        │
+        ├── reversal (reversals are separate rows; the original is never mutated)
+        └── unmatched resolution (`resolve_unmatched_payment`, one use per row)
+```
+
+**Invariants**
+9. `payment_allocations` sum per invoice never exceeds the invoice total (enforced at `record_payment`/settlement).
+10. An idempotency key identifies exactly one (school, student, amount, invoice) payment. Reuse across invoices is rejected (S2-002 fix).
+11. A payment used to resolve one unmatched row cannot resolve another.
+12. Cash may omit a provider reference; non-cash methods require a unique normalised reference.
+
+---
+
+## 2. Findings, fixes and reproductions
+
+| ID | Severity | Status | Summary |
+|---|---|---|---|
+| S2-001 | **High** | Fixed + regression test | A genuine over-payment was destroyed instead of preserved for review |
+| S2-002 | **Medium** | Fixed + regression test | Idempotency key reuse across invoices reported success for money never applied |
+| S2-003 | — | **Withdrawn (not a defect)** | `invoices.status ∈ {issued,void}`; settlement is derived from `invoice_balances` |
+| S2-004 | **Low/Medium** | Fixed + regression test | School webhook secret silently fell back to `CRON_SECRET` (shared secret across two trust boundaries) |
+| S2-005 | **Low** | Fixed + regression test | Webhook body cap compared UTF-16 code units, so up to 2× the intended bytes were accepted |
+
+### S2-001 — genuine over-payment was lost (High)
+
+**Defect.** `gateway_orders` had no one-open-order-per-invoice constraint, so two orders (and two
+settlement tokens) could compete for one invoice. The losing settlement called `record_payment`,
+which raised `22023 Online order exceeds the outstanding balance`, aborting the transaction
+**before** `record_unmatched_payment()` could run. The real charge disappeared: `unmatched_payments = 0`,
+the order stayed `pending`, and the customer's money was unreconciled and invisible to finance —
+directly contradicting `docs/finance/LATE_PAYMENT_POLICY.md` ("a genuine successful charge is NEVER
+discarded").
+
+**Measured before the fix** (`.cache/s2-overpay.mjs`):
+```
+two active orders created for ONE invoice: pay261204-dcd6b624 + pay261204-dcd6b624
+settle #1: paid      settle #2: DENIED 22023
+unmatched_payments rows: 0     second order status: pending     payments recorded: 1
+```
+
+**A second, independent trap.** Even after routing to the review queue, the insert failed with
+`23514 unmatched_payments_reason_check`: the vocabulary could only express provider disagreements
+(`late_after_closure`, `amount_mismatch`, `currency_mismatch`, `invoice_not_open`), so an over-payment
+had no legal reason code. The money was still lost — only the error changed.
+
+**Fix** (`db/migrations/20261203000046_money_integrity_overpayment_and_idempotency.sql`)
+- `gateway_orders_one_active_per_invoice` — partial unique index on `(school_id, invoice_id)` for
+  `status in ('pending','processing')`.
+- `create_gateway_order()` — advisory lock per invoice; an identical request returns the **same**
+  order (`reused: true`, idempotent checkout); a **different** amount supersedes the previous order
+  (`expired` + `close_reason = superseded_by_new_order_for_<amount>` + a `cancel` `gateway_events` row)
+  instead of blocking every future checkout on that invoice.
+- `settle_verified_gateway_order()` — credit the invoice when possible; when the invoice is already
+  settled, route the genuine charge to `unmatched_payments` (`reason = over_payment`) and close the
+  order as `paid` with `close_reason = over_payment_held_for_review`.
+- `unmatched_payments_reason_check` — added `over_payment` and `duplicate_payment`.
+
+**Verified after the fix** (`.cache/s2-overpay2.mjs`):
+```
+invoice balance after cash payment: 0.00 (order still open)
+settle the open online order against a fully-paid invoice:
+  {"policy":"duplicate_or_over_payment","reason":"over_payment","status":"unmatched"}
+unmatched=1 reason=over_payment amount=100000.00 | payments=1 sum=100000.00
+order2=paid/over_payment_held_for_review
+PASS: over-payment preserved for review
+```
+
+**Positive-path control.** The first version of the fix returned any open order regardless of the
+requested amount; the *existing* suite caught it (`amount mismatch on settle is rejected` expected
+25 000 but received the open 100 000 order). That is the silent-mis-charge case, so the reuse branch
+now requires an identical amount and supersedes otherwise. Re-verified: same amount → same order id;
+different amount → new order, old one `expired` + auditable.
+
+### S2-002 — idempotency key reuse across invoices (Medium)
+
+**Defect.** `record_payment()`'s replay branch matched `student_id` and `amount` but **not** the
+invoice. Reusing a key on a second invoice returned the first payment id — the caller saw success
+while invoice #2 was never credited.
+
+**Measured before the fix** (`.cache/s2-idem-late.mjs`):
+```
+payment against invoice #1: 0da0af6b
+SAME key, invoice #2 -> SILENTLY RETURNED EXISTING PAYMENT 0da0af6b
+allocations: 1
+```
+
+**Fix.** The replay branch now also requires the existing payment to be allocated to the requested
+invoice; otherwise `22023 Idempotency key was already used for a payment against a different invoice`.
+
+**Verified after the fix:**
+```
+SAME key, invoice #2 -> REJECTED 22023 Idempotency key was already used for a payment aga...
+invoice total=100000.00; after 40000 partial -> balance=60000.00 status=issued
+after remaining 60000 -> balance=0.00
+```
+Partial payment still behaves correctly (positive control), and re-sending the **same** key for the
+**same** invoice still returns the original payment id.
+
+### S2-003 — withdrawn, not a defect
+
+A settlement attempt raised `23514 invoices_status_check` after I added a trigger that promoted an
+invoice to `paid`. Inspection showed `invoices_status_check`: `CHECK (status = ANY (ARRAY['issued','void']))` —
+settlement is **derived** from `invoice_balances`, and `'paid'` is not a legal invoice status. The
+trigger was removed; inventing a status would have broken every settlement. **Do not re-fix.**
+
+### S2-004 — school webhook secret fell back to `CRON_SECRET` (Low/Medium)
+
+`src/app/api/payments/azampay/webhook/route.ts` used
+`process.env.SCHOOL_WEBHOOK_SECRET ?? process.env.CRON_SECRET`. One secret then authorised two
+different trust boundaries (scheduled maintenance and a provider-facing callback), so a leak of
+either granted both and neither could be rotated alone.
+
+**Fix.** Only `SCHOOL_WEBHOOK_SECRET` is accepted; if it is unset the route fails closed with 503.
+`.env.example` and the route documentation were updated to state that there is no fallback.
+Behaviour is unchanged in the failure direction (the route still does not settle anything — it
+returns `202 IGNORED` because MNO checkout has no verified callback contract).
+
+### S2-005 — body size cap compared UTF-16 units (Low)
+
+Both webhooks compared `rawText.length > MAX_BODY_BYTES`; `.length` counts UTF-16 code units, so a
+multi-byte body could reach roughly twice the 64 KB cap. Now both compare
+`Buffer.byteLength(rawText, "utf8")`.
+
+---
+
+## 3. Required regression scenarios (12) — evidence
+
+| # | Scenario | Result | Evidence |
+|---|---|---|---|
+| 1 | duplicate valid webhook → exactly one payment/receipt/allocation | **PASS** | `.cache/s2-settle.mjs`; `tests/db/online-payments.test.mjs` "replaying a verified settlement is idempotent"; `tests/db/section2-money-integrity.test.mjs` |
+| 2 | concurrent duplicate webhook + poll → one settlement | **PASS** | `.cache/s2-race.mjs` — two different tokens, same order, concurrent → identical `payment_id`; `platform_poll_allowed` 8 s cooldown per order |
+| 3 | invalid/missing signature or bearer → no state change | **PASS** | `bearerMatches()` constant-time compare; platform webhook 503/401 before any DB write; `.cache/s2-probe.mjs` 21/21 denial checks |
+| 4 | valid auth but wrong amount/currency/order/school/invoice → no settlement | **PASS** | `.cache/s2-settle.mjs`: wrong amount/currency rejected at mint (`22023`), platform token on a school order → `P0002`; `settlement_service`-only token issuance |
+| 5 | over/under/partial/late each follow defined behaviour | **PASS** | over → `over_payment` review row (S2-001); partial 40 000 + 60 000 exact; under-payment cannot exceed balance (`22023`); late-after-cancel → `late_payment_review` / `late_after_closure` |
+| 6 | same idempotency key across different school/invoice rejected | **PASS** | S2-002 fix; key is scoped to `(school, key)` and now also to the invoice |
+| 7 | two concurrent settlements on one invoice cannot double-pay | **PASS** | `.cache/s2-race.mjs`: same order → identical payment id; two orders → second denied `22023 exceeds the outstanding balance by 100000`; `invoice total=300000 allocated=200000` |
+| 8 | duplicate/overlapping cron runs do not duplicate invoices, late fees, reminders, renewals | **PASS** | `.cache/s2-cron-race.mjs`: overlapping invoice generation → 1 invoice; overlapping late-fee runs → 1 application; later weekly run adds only the new period; `late_fee_applications(invoice_id, rule_id, period_key)` unique + `invoices_one_per_structure_term` unique; renewal idempotency covered in `tests/db/platform-settlement.test.mjs` |
+| 9 | unmatched resolution cannot credit another school's or a closed/paid invoice | **PASS** | `.cache/s2-unmatched-9.mjs`: cross-school → `42501`; wrong payment → `22023`; reused payment → `22023`; already-resolved → `55000`; only `provider_confirmed` evidence may be applied |
+| 10 | fee calc and installment sums exact across rounding edges | **PASS** | `.cache/s2-math-10.mjs`: 8 splits (incl. `0.03/3`, `1000000.01/24`, `77.77/11`) sum exactly in both JS and SQL and are byte-identical; 6 percentage edges match `round(numeric,2)` |
+| 11 | subscription entitlement only after trusted settlement or authorised platform action | **PASS** | `.cache/s2-sub-11.mjs`: owner cannot call `record_platform_payment` (`42501`), cannot execute `_platform_apply_payment` (`42501`), cannot update `school_subscriptions` (`42501`), direct invoice mark-paid affects **0 rows** (RLS); `mobile_money` via the manual path → `22023` |
+| 12 | quota races cannot exceed capacity | **PASS** | `.cache/s2-quota-race.mjs`: two real concurrent sessions, one student slot → `fulfilled=1 actual_students=1`, loser `54000 Plan capacity limit reached` |
+
+---
+
+## 4. Check matrix A–G — outcome
+
+| Check | Outcome | Notes |
+|---|---|---|
+| **A** Payment trust boundary | **PASS** | `settlement_service`-only token issuance; `settle_verified_*` re-validates amount + currency + domain; browser redirect/poll never settles without provider confirmation; wrong domain → `P0002`; body caps in bytes (S2-005) |
+| **B** Idempotency / replay / concurrency | **PASS after S2-001/S2-002** | unique `(school, invoice)` open-order index; advisory locks on order creation and `record_payment`; `FOR UPDATE SKIP LOCKED` + lease for workers; single-use tokens |
+| **C** Amount / currency / fee math | **PASS** | BigInt cents in TS, `numeric(14,2)` in SQL, no float money; installments exact; `toSafeWholeAmount()` rejects fractional minor units |
+| **D** State machines and invariants | **PASS** | §1 above; `invoices.status` correctly limited to `{issued, void}` |
+| **E** Reconciliation and unmatched | **PASS** | evidence-preserving queue; `provider_confirmed` required to apply; one use per row; `provider_conflict` escalation; late-payment retention |
+| **F** Subscription and quota integrity | **PASS** | §3 scenario 11/12; quota enforced inside a definer trigger, not in the router |
+| **G** Jobs, time, logging | **PASS (with noted gaps)** | workers claim with leases and bounded budgets; logs are structured and redacted (no tokens/phones/raw bodies); `provider-unreachable` never marks an order paid |
+
+### Accepted, documented gaps (no code defect)
+- `decryptSecret()` passes through non-`enc:v1:` values as legacy plaintext. This is intentional
+  migration compatibility, bounded by `scripts/secrets-reencrypt.mjs`; the residual risk is that a
+  stored value is trusted as-is. Reducing it requires a rotation, which is explicitly deferred.
+- Production acceptance for the real AzamPay contract (signature/callback format) remains
+  **NOT VERIFIED** and must be conducted by the owner against a sandbox account.
+
+---
+
+## 5. Files changed in this cycle
+
+| File | Change |
+|---|---|
+| `db/migrations/20261203000046_money_integrity_overpayment_and_idempotency.sql` | new: S2-001 index + `create_gateway_order` / `settle_verified_gateway_order` rewrites + `unmatched_payments_reason_check` extension; S2-002 `record_payment` idempotency |
+| `tests/db/section2-money-integrity.test.mjs` | new: 8 permanent regressions (S2-001 ×3, S2-002 ×2, S2-004, S2-005, reason vocabulary) |
+| `src/app/api/payments/azampay/webhook/route.ts` | S2-004 secret fallback removed; S2-005 byte-size guard |
+| `src/app/api/payments/platform/webhook/route.ts` | S2-005 byte-size guard |
+| `.env.example` | documents that the school webhook secret has no fallback |
+
+## 6. Outstanding (deferred, non-blocking for the code phase)
+
+1. Production/sandbox acceptance of the real AzamPay callback + status contract — owner-run.
+2. Neon runtime and Vercel deployment verification — deferred per the user's instruction.
+3. Optional secret rotation to eliminate legacy plaintext gateway credentials.
