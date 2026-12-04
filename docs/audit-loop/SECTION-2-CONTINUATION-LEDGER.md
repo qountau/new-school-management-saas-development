@@ -670,6 +670,34 @@ the platform is offered to schools west of UTC+3.
 | Why one date per school, not one date per run | The sweep spans schools that may sit in different zones. A single run-level date would apply the same calendar day everywhere and re-introduce the bug for any school not in the operator's zone. |
 | Status | **VERIFIED** |
 
+**Session 5 outcome — 5 findings, 4 defects fixed, 1 coverage gap closed**
+
+| Issue | Severity | Finding | Outcome | Commit |
+|---|---|---|---|---|
+| **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by any later session | two permanent suites + a new `test:concurrency` gate; 8 tests | `45c0632` |
+| **S2-024** | High | a settlement-token **cleanup** failure returned 500 and skipped the whole platform reconciliation run | cleanup failure logged + reported in the tally, reconciliation proceeds; 3 tests, verified red when reverted | `c98e97e` |
+| **S2-025** | Medium | a reversed (refunded) invoice must be re-payable — behaviour already correct, but **nothing pinned it** | 1 test covering both directions; verified red when the balance view's confirmed-filter is removed | `d79da90` |
+| **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` (UTC), not the school's timezone | forward migration `…000058`, per-school local date; 1 test comparing old vs new expression | `96343b2` |
+| **S2-027** | — | *test hygiene*: the new concurrency suite passed only because an earlier file had enabled online payments | suite now declares its own gateway fixtures; passes from a freshly migrated DB | `96343b2` |
+
+**Numbers.** Migrations **101 → 102**. `test:db` **381 → 388**. `test` **245 → 248**. New gate
+`test:concurrency` **3/3**. Every one of the 14 declared gates re-run at final `HEAD`: 13 PASS,
+`verify:neon-runtime` BLOCKED_ENVIRONMENT (no hosted endpoint in the sandbox) — unchanged and owner-only.
+
+**Three corrections to my own earlier record**, all now in the ledger rather than quietly fixed:
+the "blocks on the invoice row" test claim (it proves serialisation, not that row), S2-016's "no zero
+installment" (zero-value installments do occur when `total_cents < count`; sums remain exact), and the
+concurrency suite's hidden dependency on ambient DB state.
+
+**Two places where a protected contract corrected my fix, not the reverse.** The S2-022 regression test went
+red when I widened the late-fee loop header, so I restored the loop shape and looked the timezone up inside it;
+and the runner's checksum guard refused my post-application edit of the new migration, so I rebuilt the
+database instead of bypassing it.
+
+**Still open / not verifiable here:** production and provider acceptance (real AzamPay sandbox contract,
+signature and callback format) remain **NOT VERIFIED** — owner-only. `auth:preflight`'s
+`DATABASE_TARGET_FINGERPRINT` check remains OWNER_ACTION_REQUIRED.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
