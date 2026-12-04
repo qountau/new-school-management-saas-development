@@ -24,7 +24,7 @@
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
-| Session 4 end | Session 4 commits. **99 migrations**; `test:db` **377/377**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 4 end | Session 4 commits. **100 migrations**; `test:db` **379/379**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -467,6 +467,21 @@ produces two SMS. Flagged, not changed.
 the change into a new forward migration `20261203000055`. The committed 053 was restored byte-identical to
 its applied state.
 
+### S2-021 — one school's SMS quota aborted fee reminders for every school
+| Field | Detail |
+|---|---|
+| Severity | **High** (cross-tenant availability: a single tenant at quota stopped reminders for all others) |
+| Original problem | `guard_sms_limit()` is a trigger on `message_outbox`; it raises **54000 'Monthly message limit reached'** when a school has consumed its plan's monthly allowance. `run_reminder_generation()` had **no handler**, so the first school at quota terminated the entire function call — **every remaining stage for every remaining school was lost**, behind a generic 500 from the cron route. Measured with two fixture schools (one at `max_sms_per_month`, one healthy): `{"ok":false,"code":"54000","msg":"Monthly message limit reached","where":"… _adjust_sms_reservation … guard_sms_limit … run_reminder_generation() line 114"}` and the healthy school received **nothing**. Same failure class as S2-018 (one tenant's condition destroying a whole multi-tenant job), but triggered by normal, expected quota exhaustion rather than a race. |
+| Affected files | `db/migrations/20261203000056_reminder_sms_quota_isolation.sql` (new), `tests/db/section2-reminder-generation.test.mjs` |
+| Root cause | A multi-tenant batch job written without per-tenant error containment. The quota is a **legitimate per-school condition**, so it must degrade that school only — not the run. |
+| Remediation | Two layers. (1) New helper `_sms_quota_available(school)` lets the job check the allowance **before claiming** a reminder: a suppressed reminder is recorded (`status 'suppressed'`, `dedup_key ':<quota>'`, reason "Monthly message limit reached for this school") and no claim is taken, so it can still be sent later the same day once allowance appears. (2) The enqueue is wrapped in a `begin … exception when sqlstate '54000'` block so a concurrent run consuming the last unit cannot abort the rest of the sweep. Helper is `SECURITY DEFINER`, restricted to `maintenance_service` (`anon` and `authenticated` both refused — asserted). |
+| Regression test | 2 new tests (suite now **9**): a capped school plus an independent healthy school in one run yields `{queued, suppressed ≥ 1}` with **the healthy school still served** (the regression), the capped school queues nothing and records its suppression, and the helper's ACLs are worker-only. **Verified it bites:** reverting to the pre-fix function and dropping the helper → 4 tests red (the quota test, the helper test, and two downstream that cannot run because the aborted transaction poisons the suite). |
+| Verification | `test:migrations` fresh + upgrade (39 base + 61 upgrade) exit 0; applied → **100** migrations. Live probe: `{"ok":true,"queued":1,"suppressed":1,"schools":2}`, healthy school served. `test:db` **379/379**. |
+| Commit | see §C session entry 8 |
+| Status | **VERIFIED** |
+
+**Why this was worth finding.** It needed no attacker and no race: a school that had a busy SMS month (statements, announcements, receipts) would hit its allowance, and from that moment **no school on the platform received fee reminders** until the quota reset. The cron route catches the exception, logs `logWorkerFailure("reminders", …)` and returns 500, so the only symptom would have been a failing cron with no product-visible signal.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -686,6 +701,12 @@ Tracing the reminder job's unused `v_suppressed` counter found that a withheld r
 all**, so "nothing was due" and "a reminder was deliberately withheld" were indistinguishable. Restored the
 suppression record in `20261203000055` with a status-suffixed dedup key so it cannot shadow a real reminder.
 
+**Cycles 25-28 — Continue (G), Investigate, Repair, Verify → S2-021.** Chased the reminder path one step
+further: the enqueue fires `guard_sms_limit`, which raises 54000 at the school's monthly allowance. With no
+handler, **one tenant at quota aborted reminders for every tenant**. Fixed in `20261203000056` with a
+pre-claim quota check plus exception containment, so quota exhaustion degrades one school and is recorded
+rather than destroying the sweep. 2 new tests (4 red on the pre-fix body). `test:db` **379/379**.
+
 **Pipeline contract (added after S2-019).** S2-018's value depends on the *other* half of the SMS pipeline,
 so I verified it end to end rather than assuming it: a reminder queued under `maintenance_service` is
 **claimable by `sms_service`** via `claim_sms_outbox()`, the claim returns a `claim_token`, and a second
@@ -757,10 +778,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 377/377 | +11 tests this session (S2-018 ×7, S2-019 ×4) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 379/379 | +13 tests this session (S2-018 suite ×9, S2-019 ×4) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
-| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **99**; canonical contract + idempotent re-run | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **100**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
@@ -781,7 +802,8 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
 | **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
 | **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
-| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (7) | **VERIFIED** |
+| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
+| **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
@@ -868,11 +890,11 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ### Session 4 additions
 
-* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql`, `20261203000055_reminder_suppression_visibility.sql` (96 → **99**). One forward
+* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql`, `20261203000055_reminder_suppression_visibility.sql`, `20261203000056_reminder_sms_quota_isolation.sql` (96 → **100**). One forward
   migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
   grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
   migration header: reverting would restore a job that never queues, so it is not a safe rollback.
-* New tests: `tests/db/section2-reminder-generation.test.mjs` (**7**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **377** db tests. Verified to
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**9**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **379** db tests. Verified to
   bite (pre-fix body → 2/5) and to pass with the fix (5/5).
 * Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
   `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),

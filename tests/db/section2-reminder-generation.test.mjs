@@ -198,6 +198,118 @@ describe("S2-018 reminder generation", () => {
     }
   });
 
+  test("one school at its SMS quota does not abort reminders for others (S2-021)", async () => {
+    // guard_sms_limit() raises 54000 at the plan's monthly allowance. Before this
+    // fix that exception terminated the whole function call, so a single tenant at
+    // quota silently stopped fee reminders for every other school.
+    const sfx = randomUUID().slice(0, 6);
+    const capped = (await root(
+      `insert into public.schools (name, slug, school_type, status)
+       values ($1, $2, 'primary', 'active') returning id`,
+      [`Capped ${sfx}`, `cap-${sfx}`])).rows[0].id;
+    await root(
+      `insert into public.school_settings (school_id, currency, admission_number_prefix)
+       values ($1, 'TZS', 'ADM')`, [capped]);
+    await root(
+      `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
+       values ($1, '2026', '2026-01-01', '2026-12-31', true)`, [capped]);
+    const cs = (await root(
+      `insert into public.students (school_id, first_name, last_name, gender, date_of_birth)
+       values ($1, 'Capped', 'Pupil', 'male', '2018-01-01') returning id`, [capped])).rows[0].id;
+    const cg = (await root(
+      `insert into public.guardians (school_id, full_name, phone)
+       values ($1, 'Capped Guardian', '+255700000033') returning id`, [capped])).rows[0].id;
+    await root(
+      `insert into public.student_guardians (school_id, student_id, guardian_id, relationship, active)
+       values ($1, $2, $3, 'mother', true)`, [capped, cs, cg]);
+    const cy = (await root(
+      "select id from public.academic_years where school_id = $1", [capped])).rows[0].id;
+    await root(
+      `insert into public.invoices (school_id, student_id, academic_year_id, invoice_number,
+                                    currency, total_amount, issued_on, due_on, status)
+       values ($1, $2, $3, $4, 'TZS', 90000, current_date - 5, current_date, 'issued')`,
+      [capped, cs, cy, `CAP-${sfx}`]);
+    await root(
+      `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active)
+       values ($1, 'Due today', 0, 1, true)`, [capped]);
+
+    // Consume the whole monthly allowance for this one school.
+    const max = (await root("select (public._plan_internal($1)).max_sms_per_month m", [capped])).rows[0].m;
+    await root(
+      `insert into public.sms_monthly_usage (school_id, usage_month, reserved)
+       values ($1, date_trunc('month', current_date)::date, $2)`, [capped, max]);
+
+    // An independent healthy school: the suite's shared fixture already has a
+    // reminder queued by earlier tests, so its dedup key would suppress a new one.
+    const hs = (await root(
+      `insert into public.schools (name, slug, school_type, status)
+       values ($1, $2, 'primary', 'active') returning id`,
+      [`Healthy ${sfx}`, `hlth-${sfx}`])).rows[0].id;
+    await root(
+      `insert into public.school_settings (school_id, currency, admission_number_prefix)
+       values ($1, 'TZS', 'ADM')`, [hs]);
+    await root(
+      `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
+       values ($1, '2026', '2026-01-01', '2026-12-31', true)`, [hs]);
+    const hst = (await root(
+      `insert into public.students (school_id, first_name, last_name, gender, date_of_birth)
+       values ($1, 'Healthy', 'Pupil', 'female', '2018-01-01') returning id`, [hs])).rows[0].id;
+    const hg = (await root(
+      `insert into public.guardians (school_id, full_name, phone)
+       values ($1, 'Healthy Guardian', '+255700000034') returning id`, [hs])).rows[0].id;
+    await root(
+      `insert into public.student_guardians (school_id, student_id, guardian_id, relationship, active)
+       values ($1, $2, $3, 'mother', true)`, [hs, hst, hg]);
+    const hy = (await root(
+      "select id from public.academic_years where school_id = $1", [hs])).rows[0].id;
+    await root(
+      `insert into public.invoices (school_id, student_id, academic_year_id, invoice_number,
+                                    currency, total_amount, issued_on, due_on, status)
+       values ($1, $2, $3, $4, 'TZS', 60000, current_date - 5, current_date, 'issued')`,
+      [hs, hst, hy, `HLTH-${sfx}`]);
+    await root(
+      `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active)
+       values ($1, 'Due today', 0, 1, true)`, [hs]);
+
+    const healthyBefore = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [hs])).rows[0].n;
+
+    // Must complete rather than raise 54000.
+    const r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    assert.equal(typeof r, "object", "the job completed instead of aborting on 54000");
+    assert.equal(r.suppressed >= 1, true, "the quota-suppressed reminder is counted");
+
+    // The capped school queued nothing and recorded a suppression.
+    const cappedOutbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [capped])).rows[0].n;
+    assert.equal(cappedOutbox, 0, "no SMS was queued past the allowance");
+    const cappedLog = (await root(
+      `select status, suppress_reason from public.reminder_log
+        where school_id = $1 and dedup_key like '%:quota'`, [capped])).rows;
+    assert.equal(cappedLog.length, 1, "the suppression is recorded with its own key");
+    assert.match(cappedLog[0].suppress_reason, /message limit/i);
+
+    // The healthy school still got its reminder: this is the regression.
+    const healthyAfter = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [hs])).rows[0].n;
+    assert.equal(healthyAfter, healthyBefore + 1,
+      "a healthy school is served even though another school is at quota");
+  });
+
+  test("_sms_quota_available gates the allowance and is worker-only", async () => {
+    const open = (await root("select public._sms_quota_available($1) a", [school])).rows[0].a;
+    assert.equal(open, true, "a school within its allowance reports available");
+
+    const priv = (await root(
+      `select has_function_privilege('anon', p.oid, 'execute') anon_exec,
+              has_function_privilege('authenticated', p.oid, 'execute') auth_exec,
+              has_function_privilege('maintenance_service', p.oid, 'execute') maint_exec
+         from pg_proc p where p.oid = 'public._sms_quota_available(uuid)'::regprocedure`)).rows[0];
+    assert.equal(priv.anon_exec, false, "anon must not execute the quota helper");
+    assert.equal(priv.auth_exec, false, "authenticated must not execute the quota helper");
+    assert.equal(priv.maint_exec, true, "the reminder worker keeps its grant");
+  });
+
   test("a suppressed record can coexist with a queued one for the same key (S2-020)", async () => {
     // The suppression branch is reachable only when a payment commits BETWEEN two
     // statements of the same function call, which cannot be forced without a test
