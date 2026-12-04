@@ -107,36 +107,41 @@ npm run verify:neon-runtime             # prints {"status":"verified"} + exit 0
 
 If that now passes on your side, paste the JSON verdict and I will record it and flip the row — the verifier refuses non-Neon hosts by design, so a passing verdict is trustworthy evidence.
 
-### 1.4 Vercel production deployment — **currently FAILING (regression since my R10 merge)**
+### 1.4 Vercel deployment — **regressed during this session; diagnosis updated**
 
-`gh api .../commits/d8b819a/status`:
+**Update (after R12): this is not a clean production-only pattern.** The evidence is now:
 
-```
-Vercel: failure  "Deployment has failed — npx vercel inspect dpl_B7SnipXS738cnvKdGnsge1nfgBA6 --logs"
-```
+| UTC | Commit | Vercel |
+| --- | --- | --- |
+| 07:13 | `29bcfcf` | success |
+| 07:22 | `01605c8` (R10) | success |
+| 07:29 | `f480a47` (PR #29 merge) | success |
+| 10:33 | `60bc6a8` (PR #30 content) | success |
+| 10:44 | `d8b819a` (PR #30 merge) | **failure** |
+| 10:54 | `6724f7e` (R11) | success |
+| 12:03 | `3a6caff` (R12) | **failure** |
 
-State by commit:
+The pattern is **intermittent, not content-driven**: successes and failures alternate across commits whose
+trees are nearly identical, and `git diff --stat 60bc6a8 d8b819a` is empty while one succeeded and the other
+failed. My earlier "production-only, probably the Hobby 2-cron limit" explanation does **not** survive this
+timeline — `3a6caff` failed as a *branch preview*, which has no cron constraint. That explanation is withdrawn.
 
-| Commit | Vercel |
-| --- | --- |
-| `29bcfcf` | success |
-| `01605c8` (R10) | success |
-| `f480a47` (PR #29 merge) | success |
-| `60bc6a8` (PR #30 content) | success |
-| **`d8b819a` (PR #30 merge)** | **failure** |
+What the timeline supports: a non-deterministic failure, most consistent with a plan/quota or build-resource
+limit being hit intermittently, or an incomplete Vercel environment configuration on some builds. It is **not**
+caused by repository content — several byte-identical trees built differently.
 
-`git diff --stat 60bc6a8 d8b819a` is **empty** — the merge changed no file content at all. So this is not caused by my code; a byte-identical tree deployed successfully as a branch build 11 minutes earlier. I ruled out the app-level causes I could check locally:
+Ruled out locally: all 7 cron paths resolve to real `route.ts` files; `next.config.ts` unchanged; `vercel.json`
+unchanged across the last three commits; `package.json`↔`package-lock.json` 0 missing / 0 extra / 0 drift.
 
-- all **7** cron paths in `vercel.json` resolve to real `route.ts` files;
-- `next.config.ts` unchanged;
-- no `vercel.json` change (7 crons at every one of the last three commits);
-- `package.json` dependencies vs `package-lock.json` root: **0 missing, 0 extra, 0 version drift**.
+I cannot reach `vercel.com` from this environment. **Action for you:** `npx vercel inspect dpl_AT1m6MpUTs8qU8eHBCMDK7QwHEjw --logs`
+(the latest failure) and the same for `dpl_B7SnipXS738cnvKdGnsge1nfgBA6`. I will fix whatever those show in the
+next cycle. I am not willing to call Section 1 CLOSED while production deployment fails intermittently.
 
-Remaining causes are outside what I can see: Vercel needs the commit author to have project access, or the Hobby-plan limit of **2 cron jobs** (this project declares 7) is being enforced on the *production* deployment only. Both are plausible given that branch builds pass and production fails, and the cron-limit theory fits the pattern exactly because it is a production-only constraint.
-
-I cannot open `vercel.com` from this environment. **Action for you:** run `npx vercel inspect dpl_B7SnipXS738cnvKdGnsge1nfgBA6 --logs` and paste the error. I will fix it in the next cycle. I am not willing to call Section 1 CLOSED with production undeployable.
-
-*A second, unrelated pre-existing failure:* the hourly `Reconcile platform payments` workflow has failed for every run since R10 (`47289215455`, `43f50af`), in step "Invoke authenticated reconciliation worker". Its logs are unretrievable (`EOF` from the Actions blob store), so I am recording it as **unverified, not passed**. It is operational rather than a tenant-isolation control, but "cron jobs must keep working" was an explicit constraint, so it does not get to stay silent.
+*A second, unrelated pre-existing failure:* the hourly `Reconcile platform payments` workflow has failed for
+every observed run (`47289215455`, `43f50af`) in step "Invoke authenticated reconciliation worker". Its logs are
+unretrievable (`EOF` from the Actions blob store), so it is recorded as **unverified, not passed**. It is
+operational rather than a tenant-isolation control, but "cron jobs must keep working" was an explicit constraint,
+so it does not get to stay silent.
 
 ---
 

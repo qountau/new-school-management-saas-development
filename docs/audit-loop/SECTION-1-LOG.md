@@ -528,10 +528,12 @@ the branch). Database recreated, 88 migrations from empty.
 **No new Critical/High/Medium.** R10 and R11 are both clean: **the two-consecutive-clean-cycle criterion is
 met**. Section 1 is nevertheless **NOT CLOSED** — two requested evidence rows are unmet and one has regressed:
 no committed evidence of a verified Neon run (`verify:neon-runtime` is never invoked in CI and the repo still
-declares it NOT MET), and Vercel production deployment of `master` `d8b819a` **fails** while the byte-identical
-branch build of `60bc6a8` succeeded (`git diff --stat 60bc6a8 d8b819a` is empty). Cron paths, `next.config.ts`,
-`vercel.json` and lockfile drift were all ruled out locally; the likely cause is the Vercel Hobby 2-cron limit
-against the 7 crons declared here, which applies to production only. Also recorded: the `Reconcile platform
+declares it NOT MET), and Vercel deployment fails on `master` `d8b819a`. **Superseded by R12:** the failure is intermittent, not
+production-only — `3a6caff` failed as a *branch preview*, and success/failure alternate across byte-identical
+trees (`60bc6a8` ok vs `d8b819a` fail, `git diff --stat` empty; `6724f7e` ok vs `3a6caff` fail). The earlier
+"production-only, probably the Hobby 2-cron limit" explanation is **withdrawn**. Cron paths, `next.config.ts`,
+`vercel.json` and lockfile drift were all ruled out locally; the pattern fits an intermittent plan/quota or
+build-resource limit. Both failing deployment logs are needed from someone who can reach vercel.com. Also recorded: the `Reconcile platform
 payments` workflow has failed on every run since R10, with logs unretrievable — **unverified, not passed**.
 
 - **"Migrations 66" resolved**: the 66th and 67th in order are exactly `20261203000022_..._revocation.sql` and
@@ -552,3 +554,39 @@ payments` workflow has failed on every run since R10, with logs unretrievable �
   `ALTER FUNCTION auth.uid()` probe is guarded by ownership, not by the JWT-body assertion.
 - **Gates:** 12/12 green, runtime contract 5/5, `runtime:preflight` ok, migrations 39+49, populated 2/13/8,
   `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean.
+
+---
+
+## Cycle R12 — 2026-12-03 — worker least-privilege lockdown (operator-supplied SQL reviewed)
+
+Full report: `docs/audit-loop/SECTION-1-CYCLE-R12-WORKER-LOCKDOWN.md`. An operator supplied a "Master Lockdown"
+block for the Neon SQL editor (worker NOINHERIT; REVOKE ALL ON ALL TABLES from workers and PUBLIC in public/auth;
+ALTER DEFAULT PRIVILEGES). Measured verbatim in one rolled-back transaction: **its entire net effect was dropping
+`maintenance_service`'s four grants on `storage_cleanup_cursors`.** NOINHERIT was already true (0 inheriting),
+tables carried 0 PUBLIC entries, and a new table already grants nothing — so the ALTER DEFAULT PRIVILEGES half
+recorded nothing.
+
+Adopted, because the revoke is a genuine improvement: the grant at
+`20261202000007_storage_reservations_and_lifecycle.sql:126` has **no in-code call site**, and
+`src/app/api/cron/r2-cleanup/route.ts` reaches the cursor only through SECURITY DEFINER functions. Verified
+before/after: direct select flips to `42501`, all definer calls and the worker lease still succeed — so the R2
+cleanup cron is unaffected and worker access now flows only through audited definers.
+
+Shipped as `db/migrations/20261203000045_worker_least_privilege_lockdown.sql` (89 migrations), idempotent and
+re-asserted on every migrate, which also closes three holes the block missed: **sequences** (REVOKE ON TABLES
+does not touch them), **functions defaulting to PUBLIC EXECUTE** (63 were `proacl IS NULL`; all SECURITY INVOKER,
+so not an escalation path, but a future one would be), and **schema CREATE** for the worker roles. The migration
+fails with `42501` if any invariant regresses, and explicitly asserts the two cursor functions the 04:00 cron
+needs.
+
+- **A fragility I hit and removed:** my first version hand-listed GRANT statements and broke on drift
+  (`record_storage_cleanup_run(text,...)` — the real signature is `(bigint, boolean, ...)`). Replaced with a
+  catalogue snapshot-then-restore, which cannot disagree with reality and also protects the `proacl IS NULL`
+  functions (`gen_random_uuid`, `count_siblings`, trigger helpers) from losing `authenticated` access.
+- **Measurement trap recorded:** my first probe reported "189 PUBLIC table grants" — it queried
+  `information_schema.role_table_grants` for `grantee='PUBLIC'` without filtering `table_schema`, so it counted
+  `pg_catalog` (127) and `information_schema` (62). Authoritative `pg_class.relacl ~ '\{='` over public/auth: **0**.
+- **Tests:** `tests/db/section1-cycle-r12-worker-lockdown.test.mjs`, 14 tests. `test:db` **334/334** (was 320);
+  migrations 39 + **50**.
+- **Recommendation:** run `npm run migrate`, not the SQL-editor block — the block is untracked drift that will not
+  survive a branch rebuild and misses sequences, functions and schema CREATE.
