@@ -528,10 +528,12 @@ the branch). Database recreated, 88 migrations from empty.
 **No new Critical/High/Medium.** R10 and R11 are both clean: **the two-consecutive-clean-cycle criterion is
 met**. Section 1 is nevertheless **NOT CLOSED** — two requested evidence rows are unmet and one has regressed:
 no committed evidence of a verified Neon run (`verify:neon-runtime` is never invoked in CI and the repo still
-declares it NOT MET), and Vercel production deployment of `master` `d8b819a` **fails** while the byte-identical
-branch build of `60bc6a8` succeeded (`git diff --stat 60bc6a8 d8b819a` is empty). Cron paths, `next.config.ts`,
-`vercel.json` and lockfile drift were all ruled out locally; the likely cause is the Vercel Hobby 2-cron limit
-against the 7 crons declared here, which applies to production only. Also recorded: the `Reconcile platform
+declares it NOT MET), and Vercel deployment fails on `master` `d8b819a`. **Superseded by R12:** the failure is intermittent, not
+production-only — `3a6caff` failed as a *branch preview*, and success/failure alternate across byte-identical
+trees (`60bc6a8` ok vs `d8b819a` fail, `git diff --stat` empty; `6724f7e` ok vs `3a6caff` fail). The earlier
+"production-only, probably the Hobby 2-cron limit" explanation is **withdrawn**. Cron paths, `next.config.ts`,
+`vercel.json` and lockfile drift were all ruled out locally; the pattern fits an intermittent plan/quota or
+build-resource limit. Both failing deployment logs are needed from someone who can reach vercel.com. Also recorded: the `Reconcile platform
 payments` workflow has failed on every run since R10, with logs unretrievable — **unverified, not passed**.
 
 - **"Migrations 66" resolved**: the 66th and 67th in order are exactly `20261203000022_..._revocation.sql` and
