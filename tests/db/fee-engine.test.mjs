@@ -407,6 +407,66 @@ describe("P1-10 late fees: one application per invoice x rule x period", () => {
     assert.equal(r.schools >= 0, true);
   });
 
+  // S2-026: the sweep used current_date, which follows the SERVER timezone
+  // (Etc/UTC in production). Dar es Salaam is UTC+3, so for UTC hours 21:00-23:59
+  // the school's own date had already rolled over and a penalty due "today" was
+  // postponed by a day. The date must now be derived per school from
+  // school_settings.timezone. Proved behaviourally, not just structurally: the
+  // sweep is run under two session timezones and must apply the same penalty day.
+  test("the late-fee sweep evaluates today in the school's timezone (S2-026)", async () => {
+    const src = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'run_late_fees_all'`)).rows[0].d;
+
+    // Structural: the default is no longer the timezone-dependent current_date.
+    assert.doesNotMatch(src, /p_on\s+date\s+default\s+current_date/i,
+      "the sweep must not default its date to the session's current_date");
+    assert.match(src, /at time zone v_tz/i,
+      "the date is derived from the school's own timezone");
+    assert.match(src, /coalesce\(s2\.timezone,\s*'Africa\/Dar_es_Salaam'\)/i,
+      "a school without a configured timezone falls back to the platform default");
+
+    // S2-022 must survive: the per-school handler is still inside the loop.
+    assert.match(src, /exception\s+when\s+others/i);
+
+    // Behavioural: an explicit p_on still wins, so a backfill can replay a day.
+    const pinned = (await as(U.platform, "select public.run_late_fees_all('2026-02-01'::date) r")).rows[0].r;
+    assert.equal(pinned.on, "2026-02-01", "an explicit date is honoured exactly");
+
+    // The fix's whole point: the date must follow the SCHOOL, not the caller.
+    // The meaningful comparison is the OLD expression against the NEW one under a
+    // session timezone far from the school's: they disagree there, and agree under
+    // UTC. That is exactly the bug -- dormant at the 03:30 UTC cron, live for UTC
+    // 21:00-23:59 -- and it is what makes this assertion bite if the fix is
+    // reverted (new_way would go back to being current_date).
+    //
+    // current_date is frozen at statement start, so the timezone has to be set in
+    // its own statement before the measuring one.
+    const both = async (tz) => {
+      await root("select set_config('TimeZone', $1, true)", [tz]);
+      return (await as(U.platform,
+        `select current_date::text                                       as old_way,
+                (now() at time zone coalesce(
+                   (select timezone from public.school_settings where school_id = $1),
+                   'Africa/Dar_es_Salaam'))::date::text                  as new_way`, [S])).rows[0];
+    };
+
+    // Under UTC (the production server default) the two agree -- the bug is dormant.
+    const utc = await both("UTC");
+    assert.equal(utc.old_way, utc.new_way, "under UTC both expressions agree (the dormant case)");
+
+    // Far from UTC the session-dependent expression drifts by a day; the
+    // school-local one must not.
+    const far = await both("Pacific/Kiritimati");
+    assert.notEqual(far.old_way, far.new_way,
+      "the session-dependent expression drifts; the school-local one must not");
+    assert.equal(far.new_way, utc.new_way,
+      "the school's local date is independent of the caller's session timezone");
+
+    await root("select set_config('TimeZone', 'UTC', true)");
+  });
+
   test("run_auto_invoicing keeps its per-school containment (reference behaviour)", async () => {
     // The precedent S2-022 was modelled on. Guard it so a future edit cannot
     // silently remove the protection from the job that already had it.

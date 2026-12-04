@@ -103,6 +103,19 @@ before(async () => {
   await root(
     `insert into public.fee_items (school_id, fee_structure_id, fee_category_id, amount, effective_from)
      values ($1, $2, $3, 20000, current_date - 30)`, [S, structure, cat]);
+
+  // Online payments are gated by a platform switch AND per-school gateway
+  // credentials. This suite must be self-sufficient: it previously passed only
+  // because an EARLIER file in the same `tsx --test` run happened to have enabled
+  // the switch, so running the file alone failed with "Online payments are
+  // switched off for this platform". Everything a test needs is declared here.
+  await root("update public.system_settings set value = 'on' where key = 'online_payments_enabled'");
+  await as(U.owner,
+    `insert into public.payment_gateways
+       (school_id, provider, base_url, vendor_id, api_key, api_secret, webhook_secret, is_active, updated_by)
+     values ($1, 'azampay', 'https://sandbox.azampay.co.tz', 'V-123',
+             'enc:v1:x:y:z', 'enc:v1:x:y:z', 'enc:v1:x:y:z', true, auth.uid())`,
+    [S]);
 });
 
 after(async () => {
