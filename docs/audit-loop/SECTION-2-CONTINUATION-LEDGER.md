@@ -251,6 +251,14 @@ should run through `withWorkerRole()` like the worker contracts already do. That
 worker entrypoints (not money-settlement logic), so it is logged as the next cycle's work rather than
 bundled into this fix.
 
+### Divergence from `origin/master` (recorded at the end of this session)
+`git merge-base --is-ancestor origin/master HEAD` → **false**. `origin/master` (`cf6fa5e`) and this branch are
+**mutually exclusive trees**, not a fast-forward: the 6 commits below are not on master, and master's 349
+Section-1/2 rows are not on this branch (its only overlap is the fixture commit). This differs from the
+Cycle-2 reconcile in §A, where the tree diff was empty — the branch has moved on since.
+Consequence, stated plainly: **merging this branch as-is would delete the other Section-2 work**, so it
+must be merged as a review, not a fast-forward. Nothing has been pushed to master or merged.
+
 ### S2-013 — the platform renewal sweep could never run from its cron route
 | Field | Detail |
 |---|---|
