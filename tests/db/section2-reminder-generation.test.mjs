@@ -1,0 +1,190 @@
+// SECTION 2 — G: background jobs. run_reminder_generation().
+//
+// S2-018. The reminders cron route (src/app/api/cron/reminders/route.ts) calls
+// `select public.run_reminder_generation()` under the maintenance_service role
+// with NO request identity. Three defects were found and are locked down here:
+//
+//  1. message_outbox.created_by is `not null default auth.uid()`. Because the job
+//     has no identity, auth.uid() was NULL and EVERY enqueue raised 23502, so no
+//     fee-reminder SMS could ever be queued for any school. The function now
+//     attributes the row to platform_automation_actor().
+//  2. Dedup was `if exists (...) then continue` followed by a plain INSERT into
+//     reminder_log, which has UNIQUE(school_id, dedup_key). Two overlapping runs
+//     both passed the check and the loser raised 23505, aborting the WHOLE call
+//     and dropping every remaining stage for every remaining school. The row is
+//     now claimed with ON CONFLICT DO NOTHING, before the outbox enqueue, so a
+//     losing run skips without double-sending.
+//  3. `if v_stage.school_id <> v_last_school` is NULL when v_last_school is NULL,
+//     so the FIRST school was never counted. Now uses IS DISTINCT FROM.
+//
+// The pre-existing runtime-role contract test only asserted the return was an
+// object on an EMPTY database, so it passed throughout while the feature was
+// dead. These tests build a real invoice so the enqueue path actually executes.
+import "dotenv/config";
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+
+const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+const tag = randomUUID().slice(0, 8);
+const U = {};
+let school;
+let year;
+let student;
+let guardian;
+let invoice;
+let stage;
+
+const root = (t, p = []) => c.query(t, p);
+
+// Mirrors withWorkerRole(): switch to the restricted worker role with no identity.
+const asWorker = async (text, params = []) => {
+  await c.query("savepoint w");
+  try {
+    await c.query("set local role maintenance_service");
+    const r = await c.query(text, params);
+    await c.query("release savepoint w");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint w");
+    throw e;
+  } finally {
+    await c.query("reset role");
+  }
+};
+
+before(async () => {
+  await c.connect();
+  // The suite runs in one transaction so fixtures never persist; the dev DB has
+  // no domain rows, so the fixture must be built explicitly.
+  await c.query("begin");
+
+  school = (await root(
+    `insert into public.schools (name, slug, school_type, status)
+     values ($1, $2, 'primary', 'active') returning id`,
+    [`Reminder ${tag}`, `rem-${tag}`])).rows[0].id;
+  await root(
+    `insert into public.school_settings (school_id, currency, admission_number_prefix)
+     values ($1, 'TZS', 'ADM')`, [school]);
+  year = (await root(
+    `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
+     values ($1, '2026', '2026-01-01', '2026-12-31', true) returning id`, [school])).rows[0].id;
+  student = (await root(
+    `insert into public.students (school_id, first_name, last_name, gender, date_of_birth)
+     values ($1, 'Asha', 'Juma', 'female', '2018-01-01') returning id`, [school])).rows[0].id;
+  guardian = (await root(
+    `insert into public.guardians (school_id, full_name, phone)
+     values ($1, 'Juma Ally', '+255700000001') returning id`, [school])).rows[0].id;
+  // student_guardians.relationship is NOT NULL.
+  await root(
+    `insert into public.student_guardians (school_id, student_id, guardian_id, relationship, active)
+     values ($1, $2, $3, 'father', true)`, [school, student, guardian]);
+
+  // Due today + offset 0 means the stage fires on the same run.
+  invoice = (await root(
+    `insert into public.invoices (school_id, student_id, academic_year_id, invoice_number,
+                                  currency, total_amount, issued_on, due_on, status)
+     values ($1, $2, $3, $4, 'TZS', 100000, current_date - 10, current_date, 'issued')
+     returning id`,
+    [school, student, year, `RML-${tag}`])).rows[0].id;
+  stage = (await root(
+    `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active)
+     values ($1, 'Due today', 0, 1, true) returning id`, [school])).rows[0].id;
+});
+
+after(async () => {
+  await c.query("rollback");
+  await c.end();
+});
+
+describe("S2-018 reminder generation", () => {
+  test("queues a reminder without a request identity (created_by is attributed)", async () => {
+    const before = await root("select count(*)::int n from public.message_outbox where school_id = $1", [school]);
+    const r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    assert.equal(typeof r, "object", "job returned a JSON summary");
+
+    const rows = (await root(
+      `select id, channel, status, created_by from public.message_outbox
+       where school_id = $1 and guardian_id = $2`, [school, guardian])).rows;
+    assert.equal(rows.length, 1, "exactly one reminder was enqueued");
+    assert.equal(rows.length, before.rows[0].n + 1);
+    assert.equal(rows[0].channel, "sms");
+    assert.equal(rows[0].status, "queued");
+    assert.ok(rows[0].created_by, "created_by was populated (no 23502 null violation)");
+    // Attributed to the documented automation identity, not to a human.
+    const actor = (await root("select public.platform_automation_actor() a")).rows[0].a;
+    assert.equal(rows[0].created_by, actor);
+
+    const log = (await root(
+      `select status, amount, balance from public.reminder_log
+       where school_id = $1 and invoice_id = $2`, [school, invoice])).rows;
+    assert.equal(log.length, 1, "the reminder was recorded in reminder_log");
+    assert.equal(log[0].status, "queued");
+    assert.equal(r.queued >= 1, true);
+  });
+
+  test("schools counter includes the first school (IS DISTINCT FROM)", async () => {
+    const r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    const expected = (await root(
+      `select count(distinct rs.school_id)::int n
+         from public.reminder_stages rs
+         join public.schools s on s.id = rs.school_id and s.status = 'active'
+        where rs.is_active`)).rows[0].n;
+    assert.equal(r.schools, expected, "every active school with a stage is counted");
+    assert.ok(r.schools >= 1, "the first school is not skipped by NULL comparison");
+  });
+
+  test("a repeat run is deduplicated and does not double-send", async () => {
+    const beforeOutbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [school])).rows[0].n;
+    const r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    const afterOutbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [school])).rows[0].n;
+
+    assert.equal(afterOutbox, beforeOutbox, "no additional SMS was enqueued");
+    assert.equal(r.skipped >= 1, true, "the duplicate was counted as skipped");
+  });
+
+  test("a pre-existing reminder_log row cannot abort the whole job (ON CONFLICT)", async () => {
+    // Simulate the loser of a concurrent race: the dedup key already exists in the
+    // table even though this run never wrote it. A plain INSERT would raise 23505
+    // here and abort the entire call.
+    const key = `${school}:${invoice}:${stage}:${new Date().toISOString().slice(0, 10)}`;
+    await root(
+      `insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,
+                                        guardian_id, student_id, channel, status, dedup_key,
+                                        amount, balance, due_date, suppress_reason)
+       values ($1, $2, $3, 'Due today', $4, $5, 'sms', 'queued', $6, '100000', '100000', null, null)
+       on conflict (school_id, dedup_key) do nothing`,
+      [school, invoice, stage, guardian, student, key]);
+
+    const beforeOutbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [school])).rows[0].n;
+
+    // Must not throw: this is the regression that used to kill every later school.
+    const r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    assert.equal(typeof r, "object", "the job completed instead of raising 23505");
+
+    const afterOutbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [school])).rows[0].n;
+    assert.equal(afterOutbox, beforeOutbox, "the losing run did not emit a duplicate SMS");
+
+    const log = (await root(
+      "select count(*)::int n from public.reminder_log where school_id = $1 and dedup_key = $2",
+      [school, key])).rows[0].n;
+    assert.equal(log, 1, "the dedup key still has exactly one row");
+  });
+
+  test("the function stays SECURITY DEFINER and is not executable by anon", async () => {
+    const r = (await root(
+      `select p.prosecdef,
+              has_function_privilege('anon', p.oid, 'execute') as anon_exec,
+              has_function_privilege('maintenance_service', p.oid, 'execute') as maint_exec
+         from pg_proc p
+        where p.oid = 'public.run_reminder_generation()'::regprocedure`)).rows[0];
+    assert.equal(r.prosecdef, true);
+    assert.equal(r.anon_exec, false, "anon must not execute the job");
+    assert.equal(r.maint_exec, true, "maintenance_service keeps its grant");
+  });
+});

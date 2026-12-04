@@ -23,6 +23,8 @@
 | Migrations | **90** at Cycle-2 start → **94** after S2-010…S2-013 (merged in PR #34) → **95** after S2-014 (`20261203000051_inactive_subscription_capacity.sql`) |
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
+| Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
+| Session 4 end | HEAD `e51e2df` + Session 4 commits. **97 migrations**. `test:db` **371/371**. New: S2-018 VERIFIED; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -335,7 +337,6 @@ Lesson for the next session (worth keeping): **`git diff A B` is two-dot and sym
 `git diff A...B` for "what does this branch add", and compare trees before ever claiming divergence.**
 
 ### S2-013 — the platform renewal sweep could never run from its cron route
-### S2-013 — the platform renewal sweep could never run from its cron route
 | Field | Detail |
 |---|---|
 | Severity | **Medium** (live: no school was ever renewed automatically) |
@@ -356,6 +357,60 @@ platform-admin identity is refused, which is the real contract. Deleting the `au
 have broken the working UI path.
 
 All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
+
+### S2-016 — installment rounding (derivative check of S2-015) — NOT_A_DEFECT_WITH_EVIDENCE
+| Field | Detail |
+|---|---|
+| Severity | n/a (suspected Medium: a rounding scheme can lose or invent cents, or emit a zero installment) |
+| Question | Does splitting an invoice total into N installments preserve the total exactly, via `round(total/numerator, 2)` and remainder-to-last, or can it drift? |
+| Method | `.cache/s2-016-installment.mjs` — 15 deliberately awkward cases: `0.03/3`, `1/3`, `7/7`, `123456.78/13`, `1000000.01/24`, plus 1-cent and 24-way splits. Compared `sum(installments)` to the total exactly, and checked every installment is `> 0`. |
+| Evidence | **0 mismatches** across all 15 cases; **no** zero or negative installment; the `installments_sum_check` trigger is present and enforced. |
+| Conclusion | Correct as designed. No change made. |
+| Status | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+### S2-017 — cross-order settlement race (derivative check of S2-015) — NOT_A_DEFECT_WITH_EVIDENCE
+| Field | Detail |
+|---|---|
+| Severity | n/a (suspected High: two *different* orders settling the same invoice concurrently could both read the same balance) |
+| Question | Before S2-015 only a **per-order** advisory lock existed, so two different orders on one invoice were not mutually excluded. Does `settle_verified_gateway_order` now serialise on the invoice itself? |
+| Method | (a) structural: inspect the function body; (b) data: count invoices with more than one open order; (c) **deterministic two-session probe** `.cache/s2-017-deterministic.mjs` — session A holds the invoice row inside its settlement transaction, session B attempts to settle a second order on the same invoice. |
+| Evidence | (a) the body contains `for update` on the invoice rows (added by S2-015) **in addition to** the per-order advisory lock; (b) **0** invoices hold more than one open order (`gateway_orders_one_active_per_invoice`); (c) session B **blocks** → `{"blocked":true,"code":"57014","ms":1201}`. |
+| Conclusion | Correct — and now a **protected contract**, because the invoice-level lock is the only thing preventing the race if the one-active-order index is ever relaxed. No change made. |
+| Status | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+### S2-018 — fee reminders could never be queued, and one contention aborted the whole job
+| Field | Detail |
+|---|---|
+| Severity | **High** (no reminder SMS was ever queued for any school; plus total job loss on contention) |
+| Original problem | Three defects in `run_reminder_generation()`, all on the live cron path. (1) **No reminder could ever queue.** The cron route calls the function under `maintenance_service` with no request identity, so `auth.uid()` is NULL. `message_outbox.created_by` is `not null default auth.uid()` with an FK to `auth.users`, so every enqueue raised **23502** and the route returned a generic 500. Measured on the real path: `{"ok":false,"code":"23502","msg":"null value in column \"created_by\" of relation \"message_outbox\" violates not-null constraint"}`. (2) **Concurrent runs aborted the whole job.** Dedup was `if exists (select 1 from reminder_log … dedup_key) then … continue`, followed by a plain `INSERT`. `reminder_log` has `UNIQUE (school_id, dedup_key)`, so two overlapping runs (cron + retry, or overlapping schedules) both passed the existence check and the loser raised **23505** — aborting the entire function call and dropping every remaining stage for every remaining school. Same failure class as S2-011. (3) **The summary under-reported schools.** `if v_stage.school_id <> v_last_school` is NULL when `v_last_school` is NULL, so the first school was never counted. |
+| Affected files | `db/migrations/20261203000053_reminder_generation_actor_and_dedup.sql` (new), `tests/db/section2-reminder-generation.test.mjs` (new) |
+| Root cause | A background job written as though it ran with a human identity, plus a read-then-write dedup that is not atomic. The `created_by` default silently encoded "there is always an `auth.uid()`", which is false for every scheduled job. |
+| Remediation | Resolve `v_actor := public.platform_automation_actor()` once (the documented automation identity, and the same account the other worker jobs act as) and pass it explicitly as `created_by`. Replace the check-then-insert with `on conflict (school_id, dedup_key) do nothing returning gen_random_uuid() into v_claim_token`; when the token is NULL another run owns the row, so increment `skipped` and `continue`. **The claim is taken *before* the outbox enqueue**, so the losing run cannot double-send. Use `is distinct from` for the school counter. `CREATE OR REPLACE` preserves the ACL — verified `{postgres=X/postgres,maintenance_service=X/postgres}` before and after, so no grant repair and no escalation. |
+| Regression test | `tests/db/section2-reminder-generation.test.mjs`, 5 tests, builds a real invoice + guardian fixture and executes the function **as `maintenance_service` with no identity**, exactly as the route does. Covers the enqueue, `created_by` attribution, the school counter, repeat-run dedup, a pre-existing `reminder_log` row that must not abort the call, and the ACL. **Verified it bites:** restoring the pre-fix body → **2/5 pass, 3 fail**; re-applying the fix → 5/5. The pre-existing `runtime-role-contract` assertion only checked that the return was an object on an *empty* database, so it stayed green throughout while the feature was dead. |
+| Verification | Fresh DB via `test:migrations` (canonical contract + idempotent re-run) **and** upgrade path both exit 0. On the dev DB the live cron path went from `23502` to `{"ok":true,"queued":6,"schools":6}`. `test:db` **371/371** (366 + 5 new). |
+| Commit | see §C session entry 6 |
+| Status | **VERIFIED** |
+
+**Design note.** Reminder rows are not financial — `reminder_log` and `message_outbox` are an SMS queue with
+its own `UNIQUE (school_id, dedup_key)` contract — so the *contention* defect is High, not Critical. The
+*functional* defect (1) is the more serious one in practice: it was completely silent. The route's
+`catch` logged a worker failure and returned 500, and nothing in the product surface distinguished "no
+reminders are due" from "reminders have never worked". The lesson is the same one S2-013 taught, one layer
+closer to the schema: **`not null default auth.uid()` is a design-time assertion that an identity exists,
+and no scheduled job satisfies it.**
+
+**A defect I fixed inside my own fix, worth recording.** My first version of the concurrency fix claimed the
+row with `returning id into v_reminder_id` where `v_reminder_id` was declared `uuid`. `reminder_log.id` is
+`bigint` (identity sequence), so the assignment raised **22P02 `invalid input syntax for type uuid: "2"`** —
+I had introduced a new failure while fixing an old one, and it only appeared because the probe executed the
+real path. `returning gen_random_uuid()` supplies a sentinel of a type that cannot clash with the table's
+own key. **A claim variable's type must never be borrowed from a column it does not store.**
+
+**Fixture hygiene.** Probing against the shared dev DB left fixture schools behind, and `schools` cannot be
+deleted once `audit_logs` references it (`audit_logs` is append-only by design — correct, protected
+behaviour, not a defect). I neutralised the strays (`status = 'suspended'`, `reminder_stages.is_active =
+false`) rather than weakening the audit guard, and every test since runs inside `begin`/`rollback`. The dev
+DB now reports **0 active school+stage pairs**.
 
 ---
 
@@ -524,11 +579,63 @@ invariant rather than a snapshot of numbers.
 
 ---
 
+### Session 4 — 2026-12-03 (continuation; governance/regression-protection prompt)
+
+**Cycle 1 — Reconcile.** `origin/master` was `38cedfe` (PR #35 merged, carrying S2-014/S2-015).
+`git diff --stat HEAD origin/master` empty → local tree identical to master, nothing to integrate.
+96 migrations on disk and applied. S2-015 ACLs re-queried live: `anon_rp=false, anon_sgo=false,
+auth_rp=true` — the escalation stayed fixed.
+
+**Cycle 2 — Baseline gates.** All exit 0: `typecheck`, `lint`, `test` **245/245**, `test:db` **366/366**,
+`test:auth` 13/13, `test:storage` 9/9.
+
+**Cycles 3-6 — Investigate, mostly clearing.** `adjust_invoice` (`decrease` capped at `v_balance`, raises
+22023 — a fee reduction can never drive a balance negative), `void_invoice` (refuses any invoice with *any*
+allocation, including reversed/refunded), `refund_payment`/`reverse_payment` (permissions, ≥4-char provider
+reference, `already reversed` guard, `paid` orders move to `refunded`).
+
+**S2-016 — installment rounding — NOT_A_DEFECT_WITH_EVIDENCE.** 15 awkward cases
+(`0.03/3`, `1/3`, `7/7`, `123456.78/13`, `1000000.01/24`): the sum always equals the total exactly, no
+installment is zero or negative, and the `installments_sum_check` trigger is present.
+
+**S2-017 — cross-order settlement race — NOT_A_DEFECT_WITH_EVIDENCE.** `settle_verified_gateway_order`
+contains `for update` on the invoice rows (added in S2-015) plus a per-order advisory lock; 0 invoices hold
+more than one open order. Deterministic two-session probe (`.cache/s2-017-deterministic.mjs`): the second
+settlement **blocks** and times out at `{"blocked":true,"code":"57014","ms":1201}`. Before S2-015 only the
+per-order lock existed, so two *different* orders could read the same balance — this is now a protected
+behaviour.
+
+**Late-fee period keys — clean.** Weekly `(p_on - v_start)/7` and monthly
+`extract(year from age())*12+extract(month from age())` match the expected period index across every
+boundary case tested; the write is guarded by `on conflict (invoice_id, rule_id, period_key) do nothing`.
+
+**Cycle 7-14 — Investigate (G), Repair, Verify → S2-018.** Tracing the reminder job found three defects in
+one function, the most serious being entirely silent: the cron route supplies **no identity**, so
+`message_outbox.created_by` (default `auth.uid()`) was NULL and **no reminder SMS had ever been queued**.
+The same function also aborted the whole run on `23505` when two runs overlapped, and miscounted schools
+because `<> NULL` is NULL. Fixed in `20261203000053` (one forward migration: automation actor, atomic
+`on conflict` claim taken *before* the enqueue, `is distinct from`) and locked down with 5 new tests that
+execute the function as `maintenance_service` with no identity.
+
+**Cycle 15 — Regression sweep.** `test:db` **371/371** (366 + 5). Confirmed the new tests *bite*: with the
+pre-fix body restored they go **2/5**; with the fix, 5/5. Unit 245/245, `test:auth` 13/13,
+`test:storage` 9/9, `test:migrations` + `test:migrations:populated`, `check:rls`, `audit:rls`,
+`runtime:preflight` (under the runtime login — see below), `auth:preflight` PARTIAL, `build` — all exit 0 as
+classified. `verify:neon-runtime` remains BLOCKED_ENVIRONMENT (`not_a_hosted_neon_endpoint`).
+
+**Gate-runner correction worth keeping.** `runtime:preflight` **failed with exit 1 on the owner connection**
+(`inherit_enabled`, `elevated_privilege`, `missing_membership`) and **passes with
+`{"ok":true,"loginVerified":true}` only when `DATABASE_URL=$RUNTIME_DATABASE_URL`**. The script inspects
+`session_user`; running it as owner is measuring the wrong thing, not a regression. Both results are recorded
+in §E rather than reporting only the green one.
+
+---
+
 ## D. Outstanding work
 
 | Item | Classification |
 |---|---|
-| Continue A–G audit beyond S2-001…S2-009 | `OPEN` — next cycles |
+| Continue the A–G audit | `IN_PROGRESS` — A–G reached as of Session 4 (S2-001…S2-018). No open code defect known; further cycles belong to Section 3, which is **out of scope by instruction**. |
 | `verify:neon-runtime` | `BLOCKED_ENVIRONMENT` — needs a non-production hosted Neon test branch + `RUNTIME_DATABASE_URL`; the verifier is correct to refuse local evidence |
 | `auth:preflight` provider/branch identity | `OWNER_ACTION_REQUIRED` — set `DATABASE_TARGET_FINGERPRINT` |
 | AzamPay callback/status acceptance, sandbox settlement | `OWNER_ACTION_REQUIRED` — real provider, Production acceptance stays `NOT VERIFIED` |
@@ -536,22 +643,49 @@ invariant rather than a snapshot of numbers.
 | Outbound refunds | Operationally recorded with provider evidence; no automatic refund API exists. `NOT_A_DEFECT_WITH_EVIDENCE` |
 | Legacy plaintext gateway secrets | `OWNER_ACTION_REQUIRED` — rotation (`npm run secrets:reencrypt`) is deferred by instruction |
 
-## E. Test execution matrix (Session 3 final)
+## D2. State-machine and invariant corrections (Session 4)
+
+`docs/audit-loop/SECTION-2-CYCLE-R1.md` §1 documents the order state machine and four invariants. One of
+them went **stale** when S2-015 split a partly-fitting charge, so the authoritative statement is corrected
+here (the historical R1 file is preserved untouched, as required).
+
+**Invariant 3, corrected.** R1 said: *"`paid` implies exactly one `payments` row, one `receipts` row and one
+`payment_allocations` row for that order's invoice, **or** exactly one `unmatched_payments` row."*
+That "or" is no longer true — after S2-015 a single order can legitimately have **both**:
+
+> **Invariant 3 (current).** A `paid` order has exactly one `payments` row and exactly one `receipts` row for
+> the amount the provider confirmed. The invoice credit is `sum(payment_allocations)` for that payment, and
+> any remainder is in `unmatched_payments`. Therefore, for every settled order:
+> `payments.amount = sum(payment_allocations) + unmatched_payments.amount`.
+> The three figures are distinct on purpose: the parent really did pay the full amount, but only part of it
+> may be creditable.
+
+Measured evidence (Session 3, `S2-015` test): charge 100000 against a 40000 balance →
+`payments=100000`, `payment_allocations=40000`, `unmatched=60000`, invoice balance `0.00`, order `paid`.
+
+**Concurrency invariant (verified this session, not assumed).** Settlement serialises on the **invoice** row
+lock that S2-015 added. Deterministic two-session probe `.cache/s2-017-deterministic.mjs`: session A holds
+`select … from invoices … for update`; session B's settlement blocks and times out at 1.2 s (`57014`) rather
+than reading the same balance → **PASS**. Before S2-015 there was no invoice lock (only a per-order advisory
+lock), so two *different* orders on one invoice could have read the same remaining balance.
+
+## E. Test execution matrix (Session 4 final — all 14 gates re-run)
 
 | Command | Environment | Result | Evidence | Outstanding problem |
 |---|---|---|---|---|
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 366/366 | +8 tests this session | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 371/371 | +5 tests this session (S2-018) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
-| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **96** | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **97**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run build` | Node 22.22.3 | **PASS** (exit 0) | — | — |
-| `npm run runtime:preflight` | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** `{ok:true,loginVerified:true}` | evaluates `session_user` | must be run with the runtime login, never the owner |
+| `npm run runtime:preflight` (runtime login) | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** exit 0 `{ok:true,loginVerified:true,findings:[{code:"ok"}]}` | evaluates `session_user` | must be run with the runtime login, never the owner |
+| `npm run runtime:preflight` (owner login) | owner `DATABASE_URL` | **FAIL** exit 1 — recorded, not hidden | `inherit_enabled`, `elevated_privilege`, `missing_membership:authenticated`, `membership_inherit_enabled` ×3 | **not a regression**: the script inspects `session_user`, so the owner connection is the wrong subject. Running it as owner measures the owner, not the runtime role. |
 | `npm run auth:preflight` | local | **PARTIAL** | schema/role checks pass | `DATABASE_TARGET_FINGERPRINT` **OWNER_ACTION_REQUIRED** |
 | `npm run verify:neon-runtime` | local | **BLOCKED** `unverified/not_a_hosted_neon_endpoint` | verifier refuses local evidence | needs a non-prod hosted Neon branch + runtime login |
 
@@ -565,11 +699,13 @@ invariant rather than a snapshot of numbers.
 | **S2-012** | High | public page + gateway config unreachable by the runtime login | db/migrations/…000049, webhook.ts, dal/payments.ts | public-payment-reachability (5) | **VERIFIED** |
 | **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
 | **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
+| **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
+| **S2-018** | High | reminders never queued (no identity → `created_by` NULL); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (5) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
 
 ## G. Protected-feature verification (revalidated this session)
 
-Every previously repaired behaviour was re-exercised by the full `test:db` run (**366/366**) after each
+Every previously repaired behaviour was re-exercised by the full `test:db` run (**371/371**) after each
 change, not assumed. Specific re-checks performed deliberately when the change touched shared code:
 
 * **S2-001 overpayment/one-active-order** — re-ran after S2-015: the fully-settled over-payment path and the
@@ -591,12 +727,31 @@ change, not assumed. Specific re-checks performed deliberately when the change t
   `maintenance_service` + `authenticated`.
 * **Section 1** — R10-01 proved its worth by catching an ACL reset I introduced; the whole Section-1 db
   suite is green.
+* **S2-014 entitlement fallback** — re-ran after S2-018; `_plan_internal` was not touched, 7/7 still pass.
+* **S2-015 partial settlement + invoice lock** — re-ran; the `for update` on invoice rows is still present
+  and S2-017's blocking probe still reproduces, which is why it stays a protected contract rather than a
+  one-off fix.
+* **S2-018 worker contract** — `runtime-role-contract` still asserts `maintenance_service` can execute the
+  job and `settlement_service` cannot; the ACL query after the `CREATE OR REPLACE` shows the grant set
+  unchanged (`postgres`, `maintenance_service` only — `anon` still refused).
+* **Audit immutability** — re-confirmed the hard way: attempting to delete fixture rows was refused by
+  `audit_logs_immutable()` (42501). The guard is working, and I routed around my own fixtures instead of
+  relaxing it.
 
 ## H. Remaining risks (classification)
 
-* **Unresolved code defects:** none known at Critical/High/Medium. Two latent items are documented and
-  tested rather than open: the gateway advisory lock is per-order (mitigated by the one-active-order index),
-  and `sync_gateway_order` remains owner-only by design.
+* **Unresolved code defects:** none known at Critical/High/Medium after S2-018. Latent items are documented
+  and tested rather than open: the gateway advisory lock is per-order (mitigated by the one-active-order
+  index *and* the S2-015 invoice `for update`), and `sync_gateway_order` remains owner-only by design.
+* **Newly surfaced this session (S2-018) — fixed, but worth naming as a pattern:** a background job whose
+  table defaults to `auth.uid()` cannot work, and the failure is silent whenever the caller swallows it into
+  a generic 500. **Any further cron/worker entry point should be audited for the same shape** — `created_by`
+  / `updated_by` / `*_by` defaults on tables the job writes, plus `<>` comparisons against variables that
+  start NULL. Section 3 territory; recorded here, not acted on.
+* **Dev-DB hygiene:** the shared disposable instance carries fixture schools from earlier probes that cannot
+  be removed (`audit_logs` is append-only and FK-references them). They are neutralised
+  (`status='suspended'`, stages inactive) and the DB reports **0 active school+stage pairs**, so they cannot
+  affect job results. A future session should build probes inside a transaction, or use a scratch database.
 * **Infrastructure/environment blockers:** `verify:neon-runtime` (**BLOCKED_ENVIRONMENT** — needs a
   non-production hosted Neon branch with the least-privilege runtime login; the verifier correctly refuses
   to treat a local server as evidence).
@@ -609,7 +764,7 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 * **Deliberately deferred:** nothing in Section 2 is deferred for convenience. **Production acceptance
   remains NOT VERIFIED.**
 
-## I. Final change record (Session 3)
+## I. Final change record (Session 4 — latest)
 
 * New migrations: `20261203000051_inactive_subscription_capacity.sql`,
   `20261203000052_partial_settlement_allocation.sql` (90 → 96 total across the whole Section 2 effort).
@@ -618,4 +773,20 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 * Updated tests: two signature references in `section2-money-integrity.test.mjs`, one in
   `online-payments.test.mjs` (old 8-arg `sync_gateway_order`).
 * Docs: this ledger (S2-014, S2-015, activity log, matrices).
-* Commits: `56065e4` (S2-014), `7d6632f` (S2-015).
+* Commits: `56065e4` (S2-014), `7d6632f` (S2-015), `e51e2df` (Session 3 docs) → merged as `38cedfe`
+  (PR #35).
+
+### Session 4 additions
+
+* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql` (96 → **97**). One forward
+  migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
+  grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
+  migration header: reverting would restore a job that never queues, so it is not a safe rollback.
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**5**) — 366 → **371** db tests. Verified to
+  bite (pre-fix body → 2/5) and to pass with the fix (5/5).
+* Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
+  `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),
+  `s2-018-reminder-race.mjs`.
+* Docs: this ledger — S2-018 register entry, Session 4 activity log, §D2 invariant correction, §E all 14
+  gates, §F closure table, §G protected-feature revalidation, §H risks. `SECTION-2-CYCLE-R1.md` left
+  untouched (historical).
