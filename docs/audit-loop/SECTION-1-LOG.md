@@ -354,3 +354,61 @@ The populated/adversarial upgrade run matters here: migration 85 adds triggers t
 ### What this cycle does not change
 
 Section 1 is still **NOT CLOSED**. The Neon runtime row is still **NOT MET** (no Neon endpoint or runtime login exists in this environment; `npm run verify:neon-runtime` continues to fail closed on a non-Neon target and no attempt was made to pretend otherwise). The clean-cycle criterion is still unmet: R6 is a cycle that found a Critical defect, so there are still no two consecutive cycles free of new Critical/High/Medium findings — R7 would need to be clean. Browser E2E remains unverified (no Chromium, download hosts not allowlisted). The `assertStudentOperation` lead (a `parent`/`student` role passes the `linked` branch for `view`/`attendance`/`documents` and per-student scoping then rests entirely on RLS) was reviewed this cycle and found **not exploitable**: `exam_results_select`, `attendance_records_select` and the document policies all bind the row to `is_guardian_of` / `is_own_student` / published+current state, and the `/my-children` page and DAL queries are `user_id`-scoped; it stays on the list as defence-in-depth debt, not a finding.
+
+## Audit cycle R7 — 2026-12-04 (outbound fan-out and the last-owner oracle)
+
+PR #25 was merged (`706514f`) before this cycle started, so R7 audits the schema as it now stands on `master` (migration 041). As before, every probe ran in a rolled-back transaction against the local disposable PostgreSQL cluster; nothing was deployed and no provider was contacted.
+
+This cycle deliberately attacked the two rows of the user's checklist that previous cycles had only covered from the *permission* side — **announcement authorization** and **guardian revocation** — by asking not "who may send?" but "who is the message actually delivered to?".
+
+### New confirmed findings
+
+| ID | Severity | Finding | Evidence |
+| --- | --- | --- | --- |
+| S1-021 | **High** | Guardian revocation was not honoured by the outbound fan-out. `set_student_guardian_active(p_student,p_guardian,false)` is the modelled revocation path (it flips `student_guardians.active`, writes `guardian_link.revoked`, and R5 already tests it), but two of the four fan-out functions built their recipient list straight from `student_guardians` without checking `active`: `notify_announcement()` kept sending every announcement to the revoked guardian, and `resend_reminder()` kept queueing child-specific fee SMS for them — precisely the "a revoked guardian gets no new child-specific messages" requirement. `run_reminder_generation()` (the scheduled worker) had the same gap. `send_message()` was the only one that filtered, which is why the defect never showed on that journey. | Reproduced: after revoking one of two guardian links, `notify_announcement()` still created a notification for the revoked account (2 notifications per call, one per guardian); `resend_reminder()` queued a `message_outbox` row addressed to the revoked guardian. Pre-fix test file FAIL 5 of 6. |
+| S1-023 | **High** | The `audience` column was not honoured in the direction that matters. The staff branch addressed **every** active membership, and a guardian is an active membership holding the `parent` systematic role — so `audience='staff'` announcements were fanned out to guardians. | Reproduced with one owner (staff role) and one guardian: `audience='staff'` produced a notification for the **guardian** account (`YES`); `audience='guardians'` correctly skipped staff. Staff-directed content therefore reached guardians, up to the full 4000-character body. |
+| S1-022 | Medium | `would_remove_last_owner(p_school,p_membership)` was a cross-tenant existence oracle. It is SECURITY DEFINER, STABLE and executable by `authenticated`, and answered for **any** school with no authorization: `true` meant "this membership id holds `school_owner` at that school", `false` meant "it does not". | Reproduced: an accountant of school B queried a membership id of school B and got `true`; the same call for a foreign membership resolved instead of refusing. Any signed-in user of any tenant could enumerate another tenant's owner membership ids. |
+
+Also found in the same function and fixed with it: `notify_announcement()` was **not idempotent** — two calls for one published announcement created two notifications per recipient (12 rows for 3 recipients), and a recipient who is both a guardian and a staff member received the announcement **twice inside a single call** because both branches inserted.
+
+### Fix — `db/migrations/20261203000042_revocation_aware_fanout_and_owner_oracle.sql`
+
+- `notifications` gains `announcement_id` (FK to `announcements(school_id,id)`, cascade) plus a partial unique index `(school_id, user_id, announcement_id)`, so one announcement can produce at most one notification per recipient. Both insert branches use `not distinct from`-style idempotency and report `row_count`, so the return value is the number actually created.
+- `notify_announcement()` addresses only guardians with at least one **active** link, and for staff audiences only memberships holding a role other than `parent`/`student`.
+- `resend_reminder()` and `run_reminder_generation()` filter `sg.active`; `resend_reminder()` now raises `P0002` rather than returning `{"queued":0}` when every link is revoked, so the UI cannot report a reminder as sent when nothing was addressed.
+- `would_remove_last_owner()` requires `members.manage` or platform administration for API callers. **The first attempt at this check did not work and is recorded here because the subtlety is easy to repeat:** inside a SECURITY DEFINER body `current_user` is the function *owner*, so `current_user in ('authenticated','anon')` is never true. The acting role must be read from the `role` GUC (`current_setting('role',true)`), which is `authenticated` under a PostgREST request and `none` for a trusted definer/owner call — verified empirically before use. All four in-repo callers (`set_membership_status`, `remove_school_member`, onboarding, the membership trigger) run as definers and keep working.
+
+### A test-harness bug this cycle produced, not a product defect
+
+Three assertions initially failed for the wrong reason and were corrected rather than "fixed" by weakening the test:
+
+1. `send_message` appeared to disobey revocation until it turned out that a **failing assertion had aborted the test before its state-reset line**, leaving the fixture re-activated. The restore now sits in `finally`; a failure in one test can no longer masquerade as a failure in the next.
+2. A revoked guardian kept receiving `audience='all'` notifications — correctly, because a guardian account is also an active school member and `all` includes staff. The tests now use `audience='guardians'` to isolate guardianship, and a separate test covers the staff direction.
+3. The tenant-oracle assertion matched `/last owner/` but Postgres raises "You cannot change your own membership" first for the actor's own membership; the assertion was widened to accept the actual refusal.
+
+Two real defects were also found by these failures: the `audience='staff'` leak (S1-023) and the initial broken `current_user` guard described above.
+
+### Dismissed in this cycle (probed, not findings)
+
+- SECURITY DEFINER sweep: 176 definer functions, 109 executable by `authenticated`, all with a fixed empty `search_path`; a body-level scan for sensitive-table access without an authorization helper returned only `would_remove_last_owner` (now S1-022). `platform_*` functions all call `platform_assert_admin()`.
+- `anon` surface: no table or view grants at all; the 63 anon-executable functions are `pgcrypto`, trigger functions and pure helpers (`sibling_rank`, `count_siblings`, `_installment_rows`, `platform_period_end`), none of which read tenant rows.
+- Overpayment through `record_payment()`: refused with `22023 Payment exceeds the outstanding balance by …`, so R4's money fixes still hold.
+- Bypassing the R4 portal-consent fix by direct `UPDATE`: `guardians` and `students` have no `UPDATE` grant for `authenticated`, so consent cannot be rewritten.
+- `is_teacher()` cannot be substituted into a school-scoped policy (R6's lesson, re-checked across all 156 policies).
+
+### Gates re-run after R7
+
+| Gate | Result |
+| --- | --- |
+| `tests/db/section1-cycle-r7.test.mjs` | **8 / 8** pass after the fix (5 of them failed before it) |
+| `npm run test:db` | **282 / 282** pass (274 before this cycle) |
+| `tests/db/section1-acceptance.test.mjs` | **20 / 20** |
+| `npm run test:migrations` | PASS — 39 base + **47** upgrade, idempotent |
+| `npm run test:migrations:populated` | PASS — 2 scenarios, 13 row classes, 8 invariants |
+| `npm run check:rls` / `audit:rls` | PASS |
+| `npm test` (unit) | **243 / 243** |
+| `typecheck` / `lint` / `build` | clean / clean / PASS (48/48 pages) |
+
+### What this cycle does not change
+
+Section 1 is still **NOT CLOSED**. The Neon runtime row remains **NOT MET** (no Neon endpoint or runtime login exists here; `verify:neon-runtime` fails closed). The clean-cycle criterion is still unmet: R6 found a Critical defect and R7 found two High and one Medium, so the count of consecutive clean cycles is zero. Browser E2E remains unverified. The two defects R7 did *not* fix are recorded for the next cycle rather than claimed as clean: `notify_announcement()` has no per-call rate limit (an `announcements.manage` holder can still re-trigger fan-out for any published announcement, though now without producing duplicate rows), and `run_reminder_generation()`'s `quiet_from`/`quiet_until` quiet-hours columns are not consulted when queueing.

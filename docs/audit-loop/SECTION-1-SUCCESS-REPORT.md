@@ -161,9 +161,9 @@ Owner action required to close this row: run the command above against an empty 
 
 | Gate | Result |
 | --- | --- |
-| `npm run test:db` | **274 / 274** pass, 0 skipped |
+| `npm run test:db` | **282 / 282** pass, 0 skipped |
 | `tests/db/section1-acceptance.test.mjs` | **20 / 20** pass (7 suites = the 7 evidence rows) |
-| `npm run test:migrations` | PASS — 39 base + 46 upgrade, canonical contract, idempotent |
+| `npm run test:migrations` | PASS — 39 base + 47 upgrade, canonical contract, idempotent |
 | `npm run test:migrations:populated` | PASS — 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` | PASS |
 | `npm run audit:rls` | PASS |
@@ -174,6 +174,7 @@ Owner action required to close this row: run the command above against an empty 
 | `npm run lint` | clean |
 | `npm run build` | PASS (production, https `APP_URL`) |
 | `tests/db/section1-cycle-r6.test.mjs` | **9 / 9** (6 failed before migration 85) |
+| `tests/db/section1-cycle-r7.test.mjs` | **8 / 8** (5 failed before migration 86) |
 | `npm run verify:neon-runtime` | fails closed on a non-Neon target (correct behaviour; **row 7 unmet**) |
 
 Cycle R6 (`S1-020`) ships in **PR #25** — 9/9 checks green, `MERGEABLE`/`CLEAN`, awaiting review. PR #24 was merged as `3cc35d8` before the R6 commit existed.
@@ -183,6 +184,6 @@ Cycle R6 (`S1-020`) ships in **PR #25** — 9/9 checks green, `MERGEABLE`/`CLEAN
 - It does not prove the deployed (Neon/Vercel) database matches these definitions. Deployed-definition drift for migrations 68–84 is still unverified.
 - It does not prove any browser journey. There is no Chromium in this sandbox and the Playwright download hosts are not allowlisted, so E2E evidence for these changes does not exist.
 - It does not prove complete authorization coverage. The catalog snapshot covers 105 relations / 244 functions; the per-function SECURITY DEFINER sweep, and the object/route/DAL/action matrices, are still partial.
-- It does not establish that no further defects exist. Seven findings were reproduced so far (S1-014 … S1-020); cycle R6 alone added a **Critical** one (S1-020, forged published exam results by direct table write). No clean cycle has yet been demonstrated twice consecutively.
+- It does not establish that no further defects exist. Ten findings were reproduced so far (S1-014 … S1-023). R6 added a **Critical** one (S1-020, forged published exam results by direct table write); R7 added two High (S1-021 revocation-blind fan-out, S1-023 staff announcements reaching guardians) and one Medium (S1-022 cross-tenant last-owner oracle). No clean cycle has yet been demonstrated consecutively.
 
 **Section 1 remains NOT CLOSED.** The blocking items are the real Neon run and the clean-cycle criteria.
