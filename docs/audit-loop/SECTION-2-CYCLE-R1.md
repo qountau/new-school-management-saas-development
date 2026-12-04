@@ -4,7 +4,7 @@
 - **Baseline SHA (start of Section 2):** `53e3936` (0-line diff vs `master` `8e520fc`, Section 1 merged at PR #32)
 - **Baseline schema:** 89 migrations
 - **End of cycle:** 90 migrations, `HEAD` = the commit containing this document
-- **Gate status at end of cycle:** `test:db` 342/342 · `npm test` 243/243 · `test:migrations` 39+51 ·
+- **Gate status at end of cycle:** `test:db` 343/343 · `npm test` 243/243 · `test:migrations` 39+51 ·
   `test:migrations:populated` 2/13/8 · `typecheck` clean · `lint` clean · `build` clean
 - **Production / real-provider acceptance: NOT VERIFIED** (deliberately out of scope for this phase)
 
@@ -106,6 +106,7 @@ recorded (confirmed) ──allocate──> payment_allocations ──> invoice_b
 | S2-003 | — | **Withdrawn (not a defect)** | `invoices.status ∈ {issued,void}`; settlement is derived from `invoice_balances` |
 | S2-004 | **Low/Medium** | Fixed + regression test | School webhook secret silently fell back to `CRON_SECRET` (shared secret across two trust boundaries) |
 | S2-005 | **Low** | Fixed + regression test | Webhook body cap compared UTF-16 code units, so up to 2× the intended bytes were accepted |
+| S2-006 | **Low** | Fixed + regression test | `create_gateway_order()` accepted fractional amounts that the provider checkout must then reject |
 
 ### S2-001 — genuine over-payment was lost (High)
 
@@ -207,6 +208,25 @@ Both webhooks compared `rawText.length > MAX_BODY_BYTES`; `.length` counts UTF-1
 multi-byte body could reach roughly twice the 64 KB cap. Now both compare
 `Buffer.byteLength(rawText, "utf8")`.
 
+### S2-006 — fractional online order amounts (Low)
+
+The checkout action validates `^[1-9]\d{0,11}$` and converts with `toSafeWholeAmount()`, which throws
+for fractional minor units — but `create_gateway_order()` itself accepted `0.01`. An order could
+therefore be created that is guaranteed to fail at the provider boundary, and the failure surfaced
+as a 500 rather than a clear refusal.
+
+**Fix.** `create_gateway_order()` now refuses anything that is not a whole currency unit
+(`22023 Online payment amounts must be a whole number of currency units (0.01). Instead ask for 0 or 1`).
+Verified: `null`, `0`, negative, `0.005`, `0.01` and over-balance are all refused and **no order row is
+created**; a whole-unit amount still succeeds (positive control).
+
+**Near-miss worth recording.** The first application of this guard landed in *two* functions because
+the patch text matched twice: it was also inserted into `record_payment()`. That would have made
+legitimate cash/bank payments with minor units (e.g. `50000.10`) impossible — the existing suite
+caught it immediately (`finance integrity → payment is idempotent`). The guard was removed from
+`record_payment()`; only `create_gateway_order()` keeps it. This is exactly why a behaviour-changing
+fix must ship with the full positive-path suite, not just its own new test.
+
 ---
 
 ## 3. Required regression scenarios (12) — evidence
@@ -254,7 +274,7 @@ multi-byte body could reach roughly twice the 64 KB cap. Now both compare
 | File | Change |
 |---|---|
 | `db/migrations/20261203000046_money_integrity_overpayment_and_idempotency.sql` | new: S2-001 index + `create_gateway_order` / `settle_verified_gateway_order` rewrites + `unmatched_payments_reason_check` extension; S2-002 `record_payment` idempotency |
-| `tests/db/section2-money-integrity.test.mjs` | new: 8 permanent regressions (S2-001 ×3, S2-002 ×2, S2-004, S2-005, reason vocabulary) |
+| `tests/db/section2-money-integrity.test.mjs` | new: 9 permanent regressions (S2-001 ×3, S2-002 ×2, S2-004, S2-005, S2-006, reason vocabulary) |
 | `src/app/api/payments/azampay/webhook/route.ts` | S2-004 secret fallback removed; S2-005 byte-size guard |
 | `src/app/api/payments/platform/webhook/route.ts` | S2-005 byte-size guard |
 | `.env.example` | documents that the school webhook secret has no fallback |

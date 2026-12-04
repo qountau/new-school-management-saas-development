@@ -88,6 +88,13 @@ begin
   if p_amount is null or p_amount <= 0 or p_amount <> round(p_amount, 2) then
     raise exception 'Amount must be positive with at most 2 decimals' using errcode = '22023';
   end if;
+  -- S2-006: AzamPay MNO checkout only accepts whole currency units
+  -- (toSafeWholeAmount() throws otherwise). Refuse here, where the caller gets a
+  -- clear 22023, instead of creating an order that must fail at checkout.
+  if p_amount <> trunc(p_amount) then
+    raise exception 'Online payment amounts must be a whole number of currency units (%). Instead ask for % or %',
+      p_amount, trunc(p_amount), trunc(p_amount) + 1 using errcode = '22023';
+  end if;
 
   if not exists (select 1 from public.students where school_id = p_school and id = p_student and status = 'active') then
     raise exception 'Student not found' using errcode = 'P0002';

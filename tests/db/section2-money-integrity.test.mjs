@@ -176,6 +176,23 @@ describe("S2-001 order creation cannot produce two competing open orders", () =>
   });
 });
 
+describe("S2-006 online order amounts are whole currency units only", () => {
+  test("fractional, zero, negative and over-balance amounts never mint an order", async () => {
+    const inv = await freshInvoice(9000);
+    const create = (amount) => as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000010',null)", [S, st, inv, amount]);
+    for (const bad of [0, -5000, 0.005]) {
+      await assert.rejects(create(bad), /positive with at most 2 decimals|whole number/i);
+    }
+    // AzamPay's MNO checkout needs whole units; refusing here beats a 500 at checkout.
+    await assert.rejects(create(0.01), /whole number of currency units/i);
+    await assert.rejects(create(9000.01), /whole number of currency units/i);
+    assert.equal((await q1("select count(*)::int n from public.gateway_orders where school_id=$1 and invoice_id=$2", [S, inv])).n, 0);
+    // positive control: a whole-unit amount still works
+    const ok = await create(9000);
+    assert.ok(ok.rows[0].create_gateway_order.order_id);
+  });
+});
+
 describe("S2-002 an idempotency key cannot be reused on a different invoice", () => {
   test("the same key on a second invoice is rejected, and the first invoice keeps its allocation", async () => {
     const key = `idem-${tag}`;
