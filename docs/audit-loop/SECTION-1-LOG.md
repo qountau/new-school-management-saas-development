@@ -447,3 +447,41 @@ still **NOT CLOSED** (consecutive clean cycles = 0).
 - **Gates:** `test:db` **291/291**, r8 suite **9/9**, `test:auth` 13/13, `test:storage` 9/9,
   migrations 39 + **48**, populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243,
   typecheck/lint/build clean (48/48 pages).
+
+---
+
+## Cycle R9 — 2026-12-03 — full Section 1 re-execution
+
+Full report: `docs/audit-loop/SECTION-1-CYCLE-R9.md`. One **High** defect found and fixed; Section 1
+still **NOT CLOSED** (consecutive clean cycles = 0). Baseline `fee1d98` (PR #27 merged), database
+recreated and migrated from empty (88 migrations).
+
+- **S1-026 (High).** `guardians_select` granted a **revoked** guardian continued read of their own
+  record. The self-service branch was
+  `((user_id = auth.uid()) and is_school_member(school_id))` — it trusted `guardians.user_id` and never
+  consulted `student_guardians.active`. Revocation only flips `sg.active` (deliberately keeping
+  `user_id` for re-linking), and **`guardians_select` was the only guardian-derived predicate in the
+  schema that did not check `active`** — `is_guardian_of`, `my_guardian_student_ids`,
+  `can_view_student_finance` and the `student_guardians` / `students` / `message_outbox` /
+  `notifications` policies all do. Reproduced as a `parent` with an empty permission set:
+  `select full_name, phone, address from public.guardians where id=<own>` returned
+  `{"full_name":"Revoked Parent","phone":"+255700111222","address":"12 Secret Lane"}` before **and
+  after** `set_student_guardian_active(<child>,<guardian>,false)`, while `is_guardian_of` correctly
+  returned false. Same class as R7's S1-021; this is the remaining reader.
+  **Fix:** migration `20261203000044` — the self-service branch now requires an active link to a
+  student in the same school; staff branches unchanged, so re-linking still works.
+- **Scope measured, not assumed:** the revoked parent saw no child, finance, attendance, result,
+  message or document rows and no other family's guardian. Graded High for that reason.
+- **New dimension attacked this cycle — cross-tenant WRITES.** Read isolation had been tested before;
+  writes had not. School A's owner against School B's `payment_gateways` (API secret),
+  `student_guardians`, `membership_roles`, `role_permissions`, `class_subjects`: **0 rows written**,
+  B's gateway key intact, B's guardian link intact.
+- **Also verified independently:** 179 definers all owned by `postgres`; 111 authenticated-executable
+  definers resolved through the call graph, only 2 without any reachable guard (`is_system_role`, a
+  classifier; and the token-gated `settle_verified_*` pair, whose tokens tenants cannot mint). FORCE RLS
+  is off on 73/79 tenant tables — documented as **not load-bearing** under a superuser definer owner
+  rather than claimed as coverage. Workers hold **zero** tenant-table grants and their definers take no
+  tenant parameter. `message_outbox.claim_token` is readable by the addressed guardian but the consuming
+  RPC is `sms_service`-only (`42501`), so defence-in-depth only.
+- **Gates:** `test:db` **296/296**, r9 suite **5/5**, auth 13/13, storage 9/9, migrations 39 + **49**,
+  populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean (48/48).

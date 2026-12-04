@@ -7050,7 +7050,7 @@
       "permissive": "PERMISSIVE",
       "roles": "{authenticated}",
       "cmd": "SELECT",
-      "qual": "(has_permission(school_id, 'students.view'::text) OR has_permission(school_id, 'guardians.manage'::text) OR ((user_id = auth.uid()) AND is_school_member(school_id)))",
+      "qual": "(has_permission(school_id, 'students.view'::text) OR has_permission(school_id, 'guardians.manage'::text) OR ((user_id = auth.uid()) AND is_school_member(school_id) AND (EXISTS ( SELECT 1\n   FROM (student_guardians sg\n     JOIN students st ON (((st.school_id = sg.school_id) AND (st.id = sg.student_id))))\n  WHERE ((sg.school_id = guardians.school_id) AND (sg.guardian_id = guardians.id) AND sg.active)))))",
       "with_check": null
     },
     {
