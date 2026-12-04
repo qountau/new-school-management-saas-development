@@ -4,7 +4,14 @@ import {after,before,test} from "node:test";
 import pg from "pg";
 
 const url=process.env.RUNTIME_DATABASE_URL;
-if(!url)throw new Error("RUNTIME_DATABASE_URL is required");
+if(!url)throw new Error("RUNTIME_DATABASE_URL is required (npm run db:provision-runtime creates the login it points at)");
+// The login name is NOT a constant: CI provisions `shuledesk_app_test`, a hosted
+// branch provisions whatever RUNTIME_DATABASE_URL names (e.g. `app_runtime`).
+// Asserting the CI fixture name made this contract unportable — it failed on any
+// correctly-provisioned database whose role was called something else. The
+// contract is about privileges and memberships, so the expected identity is the
+// one the operator actually configured.
+const expectedLogin=(()=>{try{return decodeURIComponent(new URL(url).username);}catch{throw new Error("RUNTIME_DATABASE_URL is not a valid connection string");}})();
 const c=new pg.Client({connectionString:url});
 const denied=(promise,re=/permission denied|must be member/i)=>assert.rejects(promise,e=>re.test(e.message));
 before(()=>c.connect());after(()=>c.end());
@@ -15,7 +22,7 @@ test("runtime login is direct, nonprivileged, NOINHERIT and has only approved ro
  const me=(await c.query(`select current_user,session_user,r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls,
    (select jsonb_agg(jsonb_build_object('role',parent.rolname,'set',m.set_option,'inherit',m.inherit_option,'admin',m.admin_option) order by parent.rolname) from pg_auth_members m join pg_roles member on member.oid=m.member join pg_roles parent on parent.oid=m.roleid where member.rolname=current_user) memberships
    from pg_roles r where r.rolname=current_user`)).rows[0];
- assert.equal(me.current_user,me.session_user);assert.equal(me.current_user,"shuledesk_app_test");
+ assert.equal(me.current_user,me.session_user);assert.equal(me.current_user,expectedLogin);
  for(const key of ["rolsuper","rolinherit","rolcreaterole","rolcreatedb","rolreplication","rolbypassrls"])assert.equal(me[key],false,key);
  assert.deepEqual(me.memberships,["authenticated","maintenance_service","settlement_service","sms_service"].map(role=>({role,set:true,inherit:false,admin:false})));
 });
