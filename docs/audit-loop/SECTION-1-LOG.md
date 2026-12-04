@@ -517,3 +517,38 @@ cycles and this is one. Baseline `29bcfcf` (PR #28 merged); database recreated a
   pin it and policy expressions are stored pre-parsed. Recorded so it is not re-tested.
 - **Gates:** `test:db` **302/302**, r10 structural **6/6**, auth 13/13, storage 9/9, migrations 39 + 49,
   populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean (48/48).
+
+---
+
+## Cycle R11 — 2026-12-03 — full Section 1 re-execution, second clean cycle
+
+Full report: `docs/audit-loop/SECTION-1-CYCLE-R11.md`. Baseline `d8b819a` (PR #30 merged, tree identical to
+the branch). Database recreated, 88 migrations from empty.
+
+**No new Critical/High/Medium.** R10 and R11 are both clean: **the two-consecutive-clean-cycle criterion is
+met**. Section 1 is nevertheless **NOT CLOSED** — two requested evidence rows are unmet and one has regressed:
+no committed evidence of a verified Neon run (`verify:neon-runtime` is never invoked in CI and the repo still
+declares it NOT MET), and Vercel production deployment of `master` `d8b819a` **fails** while the byte-identical
+branch build of `60bc6a8` succeeded (`git diff --stat 60bc6a8 d8b819a` is empty). Cron paths, `next.config.ts`,
+`vercel.json` and lockfile drift were all ruled out locally; the likely cause is the Vercel Hobby 2-cron limit
+against the 7 crons declared here, which applies to production only. Also recorded: the `Reconcile platform
+payments` workflow has failed on every run since R10, with logs unretrievable — **unverified, not passed**.
+
+- **"Migrations 66" resolved**: the 66th and 67th in order are exactly `20261203000022_..._revocation.sql` and
+  `20261203000023_..._usage_integrity.sql`. Both verified to *function*: all three fan-out definers filter
+  active guardians, `is_guardian_of` still carries `and sg.active` (S1-026), and the three `assert_*`
+  reservation primitives are not executable by `authenticated` while enforcement sits on table triggers.
+- **New attack class added — trust-anchor substitution.** Every policy and definer authorizes against
+  `auth.uid()`, so R11 tested whether it can be redefined. 8 vectors (CREATE on `auth`/`public`, REPLACE
+  `has_permission`/`is_guardian_of`, ALTER/DROP `auth.uid`, INSERT/SELECT/UPDATE `auth.users`) all `42501`;
+  `authenticated` holds CREATE on neither schema and `auth.users` is ungranted despite RLS being off.
+- **R9 open question formally closed.** 11 escalation vectors, all blocked; `UPDATE schools.name` and
+  `DELETE membership_roles` executed but wrote **0 rows** (RLS-filtered), final state `roles=[teacher] perms=1`,
+  school name and owner status unchanged. Asserting end state, not just the error code, is the point.
+- **Inventory correction:** `schools` is tenant-scoped (FORCE RLS on) and `storage_cleanup_cursors` is
+  worker-internal with zero grants — so **80** tenant tables, **7** with FORCE RLS, not the 79/6 carried since R10.
+- **Tests:** `tests/db/section1-cycle-r11-adversarial.test.mjs`, 18 tests; `test:db` **320/320**. Proven to bite:
+  granting CREATE on `auth` or `public` flips the measured state the tests assert on. Honestly noted: the
+  `ALTER FUNCTION auth.uid()` probe is guarded by ownership, not by the JWT-body assertion.
+- **Gates:** 12/12 green, runtime contract 5/5, `runtime:preflight` ok, migrations 39+49, populated 2/13/8,
+  `check:rls`/`audit:rls` PASS, unit 243/243, typecheck/lint/build clean.
