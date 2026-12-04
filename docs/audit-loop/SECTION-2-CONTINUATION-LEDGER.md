@@ -182,6 +182,28 @@ Also confirmed while here: the `payments_gateway_provenance_only` trigger reject
 unless a **consumed** settlement token exists for that exact order/amount/currency, so the core cannot
 be used to forge a gateway payment. This is now pinned by its own test.
 
+### S2-011 — two renewal runs billed the same school twice for one period
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (live: the renewal worker is money-moving and is meant to be safe to retry) |
+| Original problem | `run_subscription_renewals()` deduplicates with `not exists (select 1 … status in ('issued','paid') and period_start >= renews_on)`. Under READ COMMITTED two overlapping runs both evaluate it before either commits. Measured with two real connections: both returned `{renewals_created:1, failed:0}` and the school ended with **2 renewal invoices for period 2026-12-06**. |
+| Affected files | `db/migrations/20261203000048_platform_renewal_period_uniqueness.sql` (new), `tests/db/section2-money-integrity.test.mjs` |
+| Root cause | Read-then-insert dedup with no write-side constraint. `create_platform_invoice()` had no uniqueness of its own, and there was no index on `(school_id, plan_key, period_start)`. |
+| Remediation | Two layers. (1) Partial unique index `platform_subscription_invoices_live_period` on `(school_id, plan_key, period_start)` where `plan_key is not null and status <> 'void'` — the database refuses the duplicate. (2) `create_platform_invoice()` takes `pg_advisory_xact_lock(hashtextextended('platform-invoice:…', 0))` per (school, plan, period) and returns the existing live invoice instead of minting a second one, so retries stay idempotent and the worker's `failed` counter stays honest. |
+| Regression test | 4 tests: the index rejects a raw duplicate (`23505`), the worker is idempotent across repeated runs with `failed = 0`, a new period is still billable at the plan price, a **void** invoice does not block a correction, and a non-admin cannot mint. |
+| Verification | Deterministic cross-session proof `.cache/s2-011-deterministic.mjs`: A holds an uncommitted invoice, B asks for the same period — **pre-fix** B minted its own in 4 ms → 2 live invoices; **post-fix** B blocks on the lock (57014 at a 1.5 s timeout) → 1 live invoice. Fresh DB reached **92 migrations**; `test:db` **353/353**. |
+| Commit | see §C session entry 3 |
+| Status | **VERIFIED** |
+
+**Note on historical duplicates.** The index is created without cleaning up existing rows. If a production
+database already holds duplicate renewal invoices, this migration fails loudly rather than silently
+deleting money rows — the operator must void the surplus invoice deliberately. That is the intended
+behaviour and is stated in the migration header.
+
+**Honest note on flakiness.** My first two-connection reproduction matched only ~50% of the time (the
+window is small), so it is **not** used as proof; the deterministic uncommitted-row probe above is. Worth
+recording because "raced once" is not evidence.
+
 All future gates in this ledger are recorded with the **command's own exit code**, never a pipeline tail.
 
 ---
@@ -247,7 +269,23 @@ parent's page stay `refunded`. `test:db` 349/349.
 `test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `test:migrations:populated` 0 ·
 `check:rls` 0 · `audit:rls` 0 · `build` 0. (All exit codes read directly.)
 
-**Cycle 8 — Record.** S2-010 added above; commit below.
+**Cycle 8 — Record.** S2-010 added above; commit `5ce360d`, pushed.
+
+**Cycle 9 — Prioritize/Investigate (F + B).** Read `run_subscription_renewals()` in full — a money-moving
+job I had only ever seen pass. Its dedup is `not exists`. Found **S2-011**.
+
+**Cycle 10 — Reproduce.** Two-connection race matched only intermittently, so I replaced it with a
+deterministic cross-session probe (hold an uncommitted invoice, contend from a second session). That
+fails 100% pre-fix and passes 100% post-fix.
+
+**Cycle 11 — Protect + Repair.** Before changing `create_platform_invoice()`: checked its only callers
+(`run_subscription_renewals` and the platform-admin UI paths), confirmed nothing depended on
+duplicate-minting, and pinned the non-admin refusal and the plan-derived price as assertions.
+
+**Cycle 12 — Verify.** Fresh DB → 92 migrations; upgrade path → 92. `test:db` **353/353**; section-2 file
+**19/19**. Full matrix re-run with real exit codes: `typecheck` 0 · `lint` 0 · `test` 245/245 ·
+`test:auth` 13/13 · `test:storage` 9/9 · `test:migrations` 0 · `:populated` 0 · `check:rls` 0 ·
+`audit:rls` 0 · `build` 0.
 
 **Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
 

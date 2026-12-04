@@ -35,6 +35,19 @@ async function as(user, text, params = []) {
   }
 }
 const root = (t, p = []) => c.query(t, p);
+// The whole suite runs inside one transaction, so a statement that raises would
+// abort every later test. Use this to prove that something is REFUSED.
+const rootRefused = async (t, p = []) => {
+  await c.query("savepoint rr");
+  try {
+    const r = await c.query(t, p);
+    await c.query("release savepoint rr");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint rr");
+    throw e;
+  }
+};
 const q1 = async (t, p = []) => (await root(t, p)).rows[0];
 
 async function asSettlement(text, params = []) {
@@ -351,6 +364,80 @@ describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
     );
     assert.equal((await q1("select status from public.gateway_orders where order_id=$1", [order.order_id])).status, "pending");
     assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=5000", [S, st])).n, 0);
+  });
+});
+
+describe("S2-011 concurrent renewals cannot bill a school twice", () => {
+  // The worker deduplicated with a read-then-insert guard, so two overlapping
+  // runs both passed the check and both inserted. The end-to-end two-connection
+  // reproduction lives in .cache/s2-renewal-race.mjs (it needs committed
+  // fixtures, which this suite deliberately does not use — everything here is
+  // rolled back). These tests pin the invariant that closes the window and the
+  // idempotent behaviour that keeps the worker's counters honest.
+  const mkSchool = async (label) => {
+    const owner = await newUser(`r${label}`);
+    const s2 = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
+      [owner, `Renew ${label} ${tag}`, `renew-${label}-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+    await as(U.platform, "select public.platform_change_plan($1,'standard','monthly','renewal fixture')", [s2]);
+    return s2;
+  };
+
+  test("the database refuses a second live invoice for the same plan and period", async () => {
+    const s2 = await mkSchool("uniq");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    // A concurrent worker that got past the read-then-insert guard would land here.
+    await assert.rejects(
+      rootRefused(`insert into public.platform_subscription_invoices
+              (school_id, invoice_number, plan_key, billing_cycle, plan_name, unit_price, subtotal, total_amount,
+               period_start, period_end, due_on, is_renewal)
+            values ($1, 'PSI-DUPE-${tag}', 'standard', 'monthly', 'Standard', 25000, 25000, 25000,
+                    current_date, current_date+29, current_date, true)`, [s2]),
+      (e) => e.code === "23505", "the unique index must reject the duplicate");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1 and status<>'void'", [s2])).n, 1);
+    // Re-running the worker is a no-op, not a second invoice and not a failure spike.
+    await root("update public.school_subscriptions set renews_on=current_date+2, status='active' where school_id=$1", [s2]);
+    const a = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
+    const b = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
+    for (const r of [a, b]) assert.equal(r.failed, 0, "no spurious failures");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1 and is_renewal", [s2])).n, 1,
+      "one renewal invoice for the period, no matter how often the job runs");
+    assert.ok(first);
+  });
+
+  test("create_platform_invoice is idempotent for the same period, and still bills a new one", async () => {
+    const s2 = await mkSchool("idem");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    const again = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    assert.equal(again, first, "the same period returns the existing invoice");
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1", [s2])).n, 1);
+    // positive control: the NEXT period is still billable, at the plan's price
+    const next = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date+30,current_date+59,true,false,null) i", [s2])).rows[0].i;
+    assert.notEqual(next, first);
+    assert.equal((await q1("select count(*)::int n from public.platform_subscription_invoices where school_id=$1", [s2])).n, 2);
+    assert.equal((await q1("select total_amount::text a from public.platform_subscription_invoices where id=$1", [next])).a,
+      (await q1("select price_monthly::text p from public.subscription_plans where key='standard'")).p);
+  });
+
+  test("a voided invoice does not block a corrected invoice for the same period", async () => {
+    const s2 = await mkSchool("void");
+    const first = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    await root("update public.platform_subscription_invoices set status='void', void_reason='Issued in error' where id=$1", [first]);
+    const replacement = (await as(U.platform,
+      "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null) i", [s2])).rows[0].i;
+    assert.notEqual(replacement, first, "a void invoice must not permanently block the period");
+  });
+
+  test("only a platform admin can mint a platform invoice", async () => {
+    const s2 = await mkSchool("perm");
+    const outsider = await newUser("outsider");
+    await assert.rejects(
+      as(outsider, "select public.create_platform_invoice($1,'standard','monthly',current_date,current_date+29,false,false,null)", [s2]),
+      /Platform administrator/i);
   });
 });
 
