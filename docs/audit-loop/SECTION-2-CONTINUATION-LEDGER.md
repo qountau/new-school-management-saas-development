@@ -24,7 +24,7 @@
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
-| Session 4 end | Session 4 commits. **100 migrations**; `test:db` **379/379**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 4 end | Session 4 commits. **101 migrations**; `test:db` **381/381**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -482,6 +482,33 @@ its applied state.
 
 **Why this was worth finding.** It needed no attacker and no race: a school that had a busy SMS month (statements, announcements, receipts) would hit its allowance, and from that moment **no school on the platform received fee reminders** until the quota reset. The cron route catches the exception, logs `logWorkerFailure("reminders", …)` and returns 500, so the only symptom would have been a failing cron with no product-visible signal.
 
+### S2-022 — one school's late-fee failure aborted the sweep for every school
+| Field | Detail |
+|---|---|
+| Severity | **High** (cross-tenant blast radius **on the money path**: later schools silently receive no penalty) |
+| Original problem | `run_late_fees_all()` loops over every active school with an active late-fee rule and called `_apply_late_fees(v_school, auth.uid(), p_on)` **with no exception handler**. Any error for one school terminated the whole call, so every school ordered after it silently received **no penalty for the day** — with no record that they were skipped. Found by contrast: `run_auto_invoicing()` *does* wrap its per-school call (`begin … exception when others … v_failed`), so this loop was the outlier rather than a design decision. |
+| Affected files | `db/migrations/20261203000057_late_fee_sweep_containment.sql` (new), `tests/db/fee-engine.test.mjs` |
+| Root cause | A multi-tenant batch job without per-tenant containment (identical class to S2-018 and S2-021). The pattern had already been solved in this repo — it simply was not applied consistently to every sweep. |
+| Remediation | Wrap the per-school call in `begin … exception when others`, count into a new `v_failed`, `raise warning` with the school id and message, and return `failed` in the summary so the cron route and operators can see partial failure. The raise still happens and is still recorded — containment does not weaken any guard. |
+| Regression test | 2 new tests in `fee-engine.test.mjs` (suite now **35**): the sweep contains per-school failures (handler present **inside** the loop, `failed` counted and reported, happy path reports `failed = 0` while still applying penalties), plus a **reference test that `run_auto_invoicing` keeps its own containment** so a future edit cannot remove the protection from the job that already had it. Verified the new test bites (red against the pre-fix body). |
+| Verification | `test:migrations` fresh + upgrade (39 base + 62 upgrade) exit 0; applied → **101** migrations. Live probe: `{"schools":2,"penalties_applied":2,"failed":0}`, both schools penalised. ACL preserved (`postgres`, `authenticated` — the platform-admin UI path still works). `test:db` **381/381**. |
+| Commit | see §C session entry 9 |
+| Status | **VERIFIED (structural containment)** |
+
+**Honest limitation.** This containment **cannot be proven by forcing a failure**. Every write path it touches
+is fully constrained (`late_fee_rules` penalty/frequency/grace checks; `financial_adjustments` amount,
+kind/direction and reason checks) and `finance_immutable()` refuses *all* mutation of
+`financial_adjustments`, so there is no legitimate way to make one school raise mid-sweep without disabling a
+guard — which I will not do. Evidence is therefore: the handler is present and correctly scoped (asserted on
+the live function body), the precedent it mirrors is itself asserted, and the happy path is execution-verified.
+I recorded this as **structural**, not full, rather than implying a forced reproduction.
+
+**Why it matters even so.** The penalty is a percentage of the overdue balance applied on a schedule. A school
+skipped for a day is not retried automatically for that period — `_apply_late_fees` claims each
+`(invoice, rule, period_key)` once — so a skipped school under-charges relative to policy, and the ledger shows
+no gap. That is a money-path correctness issue, even though unlike S2-021 nothing is lost that was already
+committed.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -707,6 +734,19 @@ handler, **one tenant at quota aborted reminders for every tenant**. Fixed in `2
 pre-claim quota check plus exception containment, so quota exhaustion degrades one school and is recorded
 rather than destroying the sweep. 2 new tests (4 red on the pre-fix body). `test:db` **379/379**.
 
+**Cycles 29-32 — Continue (G), Investigate, Repair, Verify → S2-022.** Applied the multi-tenant containment
+lesson to the last sweep that lacked it. `run_late_fees_all` looped over schools with **no** exception
+handler, so one school's error denied penalties to every later school — with no record. `run_auto_invoicing`
+already had the pattern, which is what made the omission visible. Fixed in `20261203000057`; the precedent
+is now itself protected by a test. `test:db` **381/381**.
+
+**Multi-tenant sweep audit — complete.** All three batch jobs that iterate schools have now been checked
+for per-tenant containment: `run_auto_invoicing` (already correct, now guarded by a test),
+`run_reminder_generation` (S2-018/S2-020/S2-021) and `run_late_fees_all` (S2-022). The remaining cron jobs
+operate on a single tenant, on platform-wide token/lease tables, or reconcile one order at a time
+(`platform-sync` catches per-order errors through `bounded()`/`tally.deferred`), so they have no equivalent
+per-tenant loop to contain.
+
 **Pipeline contract (added after S2-019).** S2-018's value depends on the *other* half of the SMS pipeline,
 so I verified it end to end rather than assuming it: a reminder queued under `maintenance_service` is
 **claimable by `sms_service`** via `claim_sms_outbox()`, the claim returns a `claim_token`, and a second
@@ -778,10 +818,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 379/379 | +13 tests this session (S2-018 suite ×9, S2-019 ×4) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 381/381 | +15 tests this session (reminders ×9, attribution ×4, fee-engine ×2) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
-| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **100**; canonical contract + idempotent re-run | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **101**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
@@ -804,6 +844,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
+| **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
@@ -890,11 +931,11 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ### Session 4 additions
 
-* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql`, `20261203000055_reminder_suppression_visibility.sql`, `20261203000056_reminder_sms_quota_isolation.sql` (96 → **100**). One forward
+* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql`, `20261203000055_reminder_suppression_visibility.sql`, `20261203000056_reminder_sms_quota_isolation.sql`, `20261203000057_late_fee_sweep_containment.sql` (96 → **101**). One forward
   migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
   grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
   migration header: reverting would restore a job that never queues, so it is not a safe rollback.
-* New tests: `tests/db/section2-reminder-generation.test.mjs` (**9**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **379** db tests. Verified to
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**9**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **381** db tests. Verified to
   bite (pre-fix body → 2/5) and to pass with the fix (5/5).
 * Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
   `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),
