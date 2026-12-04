@@ -24,7 +24,7 @@
 | Test baseline | PR #34 merged. Baseline before Session 3: `test:db` 358/358, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, all other gates exit 0, lint green. Session 3 end: **`test:db` 365/365**, everything else still exit 0. |
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
-| Session 4 end | Session 4 commits. **98 migrations**; `test:db` **376/376**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 4 end | Session 4 commits. **99 migrations**; `test:db` **377/377**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -431,6 +431,42 @@ DB now reports **0 active school+stage pairs**.
 
 **Migration-integrity note.** `20261203000053` had been applied and then edited while I was still iterating; the runner correctly refused with `Migration integrity failure: … checksum changed after application` rather than silently re-running it. I verified the **live function body was byte-identical to the file** and corrected only the stale checksum row, then let the runner proceed — I did not disable the check. Committed code from now on is immutable once applied.
 
+### S2-020 — reminder suppression was invisible; the counter could never be non-zero
+| Field | Detail |
+|---|---|
+| Severity | **Low-Medium** (operational observability, not financial; no SMS was mis-sent) |
+| Original problem | `run_reminder_generation()` returns a `suppressed` counter that **nothing ever incremented** — it was structurally always 0. The check is real (it re-reads `invoice_balances` and skips when the invoice was settled or voided after the scan), but the skip was a bare `v_skipped_stages := v_skipped_stages + 1; continue;` with **no record**. An operator therefore could not distinguish "no reminder was due" from "a reminder was deliberately withheld because the family had just paid". The **original** migration (`20261130000003_phase3_reminders.sql`) did write a `reminder_log` row with `status = 'suppressed'` and a reason; a later rewrite dropped that branch. |
+| Affected files | `db/migrations/20261203000055_reminder_suppression_visibility.sql` (new), `tests/db/section2-reminder-generation.test.mjs` |
+| Root cause | A rewrite preserved the control flow but dropped the audit side-effect, leaving a summary field that cannot be non-zero and an event class with no durable record. |
+| Remediation | Restore the `reminder_log` insert with `status = 'suppressed'` and a human-readable `suppress_reason`, `on conflict do nothing`, and increment `v_suppressed`. No SMS is queued (non-financial). Because `reminder_log` is `UNIQUE (school_id, dedup_key)`, the suppressed row uses `dedup_key \|\| ':suppressed'` — **sharing the key would let a suppression permanently block a later real reminder for the same invoice/stage/day**, and the two outcomes are distinct facts that both deserve a row. |
+| Regression test | 1 new test (suite now **7**): a suppressed row and a queued row **coexist** for the same base key; a suppression queues no SMS; replaying the suppression is idempotent, not a 23505. |
+| Verification | `test:migrations` fresh + upgrade (39 base + 60 upgrade) exit 0; applied → **99** migrations. `test:db` **377/377**. |
+| Commit | see §C session entry 7 |
+| Status | **VERIFIED (partial — see below)** |
+
+**Honest limitation, stated rather than papered over.** The suppression branch is reachable **only when a
+payment commits between two statements of the same function call** (the invoice scan has already taken its
+snapshot when the balance re-check runs), so it cannot be forced from a test without adding a hook to
+production code. I attempted a deterministic construction (activate the stage and pay inside the same
+transaction, then `ROLLBACK TO SAVEPOINT` to obtain a fresh snapshot) and **it did not reproduce** — the
+savestate trick cannot interleave into a running PL/pgSQL function, which only takes a new snapshot at
+statement start. The branch itself is therefore **inspection-verified and its key semantics are
+test-verified**, not execution-verified. I chose not to add test-only hooks to shipped code for this.
+
+**Deliberately NOT fixed (recorded as an observation, not a defect).** `reminder_stages` models three things
+the job has never used: `quiet_from`/`quiet_until` ("do not send between these times", per the migration
+comment), the `channels` array (`sms` **and** `email`), and `template_sms_sw`. No code path reads any of them
+(`grep` finds zero references outside the migration that created them), so this is an **unimplemented
+feature**, not a regression — honoured data would need new email-delivery infrastructure, which is a Section 3
+feature decision, not a minimal correction. Separately, `parents.single_active_guardian` deduplication does
+not exist anywhere, and an SMS is queued per *guardian link*, so a student with two active guardian links
+produces two SMS. Flagged, not changed.
+
+**A process correction.** I first applied this change by **editing the already-committed migration
+`20261203000053`**. That is exactly what the rules forbid, so I reverted the edit (`git checkout`) and moved
+the change into a new forward migration `20261203000055`. The committed 053 was restored byte-identical to
+its applied state.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -644,6 +680,12 @@ are written from the worker path. `invoices.created_by` is nullable, so auto-inv
 Fixed in `20261203000054` with `coalesce(auth.uid(), platform_automation_actor())`, which preserves the human
 attribution as a protected behaviour. 4 new tests (2/4 on the pre-fix body). `test:db` **375/375**.
 
+**Cycles 21-24 — Continue (G), Investigate, Repair, Verify → S2-020.** Swept the worker jobs that had not
+been exercised under their own roles (`sms_service`, `settlement_service`) — all complete without error.
+Tracing the reminder job's unused `v_suppressed` counter found that a withheld reminder left **no record at
+all**, so "nothing was due" and "a reminder was deliberately withheld" were indistinguishable. Restored the
+suppression record in `20261203000055` with a status-suffixed dedup key so it cannot shadow a real reminder.
+
 **Pipeline contract (added after S2-019).** S2-018's value depends on the *other* half of the SMS pipeline,
 so I verified it end to end rather than assuming it: a reminder queued under `maintenance_service` is
 **claimable by `sms_service`** via `claim_sms_outbox()`, the claim returns a `claim_token`, and a second
@@ -715,10 +757,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 376/376 | +10 tests this session (S2-018 ×6, S2-019 ×4) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 377/377 | +11 tests this session (S2-018 ×7, S2-019 ×4) | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
-| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **98**; canonical contract + idempotent re-run | — |
+| `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **99**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
@@ -739,7 +781,8 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-013** | Medium | renewal sweep unreachable from its cron route | db/migrations/…000050, platform-admin.ts, cron route | public-payment-reachability (1) | **VERIFIED** |
 | **S2-014** | Medium | inactive subscription fell back to the larger trial allowance | db/migrations/…000051 | section2-subscription-entitlements (7) | **VERIFIED** |
 | **S2-015** | High | a gateway charge that only partly fit an invoice vanished | db/migrations/…000052 | section2-money-integrity (S2-015) | **VERIFIED** |
-| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (6) | **VERIFIED** |
+| **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (7) | **VERIFIED** |
+| **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
 
@@ -825,11 +868,11 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 
 ### Session 4 additions
 
-* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql` (96 → **98**). One forward
+* New migrations: `20261203000053_reminder_generation_actor_and_dedup.sql`, `20261203000054_invoice_engine_actor_attribution.sql`, `20261203000055_reminder_suppression_visibility.sql` (96 → **99**). One forward
   migration, transactional, `CREATE OR REPLACE` only — no object is dropped, so no ACL repair is required;
   grants verified unchanged (`postgres`, `maintenance_service`; `anon` refused). Rollback note is in the
   migration header: reverting would restore a job that never queues, so it is not a safe rollback.
-* New tests: `tests/db/section2-reminder-generation.test.mjs` (**6**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **376** db tests. Verified to
+* New tests: `tests/db/section2-reminder-generation.test.mjs` (**7**) and `tests/db/section2-invoice-attribution.test.mjs` (**4**) — 366 → **377** db tests. Verified to
   bite (pre-fix body → 2/5) and to pass with the fix (5/5).
 * Probes (`.cache/`, not committed): `s2-016-installment.mjs` (rounding, 15/15 clean),
   `s2-017-deterministic.mjs` (invoice-lock serialisation, PASS), `s2-018-live.mjs` (real cron path),

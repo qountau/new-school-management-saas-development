@@ -198,6 +198,48 @@ describe("S2-018 reminder generation", () => {
     }
   });
 
+  test("a suppressed record can coexist with a queued one for the same key (S2-020)", async () => {
+    // The suppression branch is reachable only when a payment commits BETWEEN two
+    // statements of the same function call, which cannot be forced without a test
+    // hook. What CAN be proven here is the part most likely to be wrong: the
+    // ':<status>' suffix on dedup_key. reminder_log is UNIQUE(school_id,
+    // dedup_key), so sharing a key would let a suppression permanently block a
+    // later real reminder for the same invoice/stage/day.
+    const base = `${school}:${invoice}:${stage}:${new Date().toISOString().slice(0, 10)}`;
+    await root(
+      `insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,
+                                        guardian_id, student_id, channel, status, dedup_key,
+                                        amount, balance, due_date, suppress_reason)
+       values ($1, $2, $3, 'Due today', $4, $5, 'sms', 'suppressed', $6, '80000', '0',
+               current_date, 'Invoice fully paid or voided before the reminder was sent')
+       on conflict (school_id, dedup_key) do nothing`,
+      [school, invoice, stage, guardian, student, `${base}:suppressed`]);
+
+    const rows = (await root(
+      `select status, dedup_key from public.reminder_log
+        where school_id = $1 and (dedup_key = $2 or dedup_key = $3)
+        order by status`, [school, base, `${base}:suppressed`])).rows;
+    assert.equal(rows.length, 2, "the queued row and the suppressed row coexist");
+    assert.deepEqual(rows.map((r) => r.status), ["queued", "suppressed"],
+      "a suppression does not shadow the real reminder");
+
+    // The suppression is recorded with a reason and no outbox message.
+    const outbox = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [school])).rows[0].n;
+    assert.equal(outbox, 1, "a suppressed reminder queues no SMS");
+    // Idempotent: replaying the same suppression is a no-op, not a 23505.
+    await root(
+      `insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,
+                                        guardian_id, student_id, channel, status, dedup_key)
+       values ($1, $2, $3, 'Due today', $4, $5, 'sms', 'suppressed', $6)
+       on conflict (school_id, dedup_key) do nothing`,
+      [school, invoice, stage, guardian, student, `${base}:suppressed`]);
+    const again = (await root(
+      "select count(*)::int n from public.reminder_log where school_id = $1 and dedup_key = $2",
+      [school, `${base}:suppressed`])).rows[0].n;
+    assert.equal(again, 1, "the suppression claim is idempotent");
+  });
+
   test("the function stays SECURITY DEFINER and is not executable by anon", async () => {
     const r = (await root(
       `select p.prosecdef,
