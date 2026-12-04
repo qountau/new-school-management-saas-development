@@ -505,3 +505,42 @@ describe("S2-004/S2-005 webhook route hardening", () => {
     }
   });
 });
+
+// Scenario E — refunds/reversals. Verified while auditing area E: reversing a
+// payment flips its status, and `invoice_balances` sums allocations only where
+// `p.status = 'confirmed'`, so the invoice's balance comes back and it can be
+// paid again. That is the correct behaviour, but nothing pinned the SECOND half
+// -- that a reversed invoice is genuinely re-payable. If the balance sum ever
+// stopped filtering on payment status (or `record_payment` started counting raw
+// allocations), a refunded invoice would silently become unpayable, or worse,
+// appear still-paid. Both directions are asserted here.
+describe("S2 area E: a reversed payment restores the balance and the invoice is re-payable", () => {
+  test("balance goes 0 -> full -> 0 and a second payment is accepted", async () => {
+    const inv = await freshInvoice(25000);
+    const payWith = async (suffix) => (await as(U.owner,
+      `select public.record_payment($1,$2,25000,'cash','',current_date,'Payer',$3,$4) id`,
+      [S, st, `rev-${tag}-${suffix}`, inv])).rows[0].id;
+
+    const first = await payWith("a");
+    assert.equal(Number((await root("select balance b from public.invoice_balances where invoice_id=$1", [inv])).rows[0].b), 0,
+      "the invoice is settled by the first payment");
+    assert.equal((await root("select payment_status s from public.invoice_balances where invoice_id=$1", [inv])).rows[0].s, "paid");
+
+    await as(U.owner, "select public.reverse_payment($1,$2,'refund','parent requested a refund')", [S, first]);
+    const after = (await root("select balance b, payment_status s from public.invoice_balances where invoice_id=$1", [inv])).rows[0];
+    assert.equal(Number(after.b), 25000, "a reversed payment no longer counts toward the invoice");
+    // 'unpaid' or 'overdue' depending on the fixture's due date — what matters is
+    // that it is no longer 'paid'.
+    assert.ok(["unpaid", "overdue"].includes(after.s), `the invoice is unpaid again (got ${after.s})`);
+    assert.equal((await root("select count(*)::int n from public.payment_allocations where payment_id=$1", [first])).rows[0].n, 1,
+      "the allocation is retained for the audit trail — it is excluded by payment status, not deleted");
+
+    // The second half: the invoice must be payable again.
+    const second = await payWith("b");
+    assert.notEqual(second, first);
+    assert.equal(Number((await root("select balance b from public.invoice_balances where invoice_id=$1", [inv])).rows[0].b), 0,
+      "the replacement payment settles the invoice");
+    assert.equal((await root("select count(*)::int n from public.payment_allocations where invoice_id=$1", [inv])).rows[0].n, 2,
+      "both allocations exist; only the confirmed one counts");
+  });
+});

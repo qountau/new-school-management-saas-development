@@ -575,6 +575,40 @@ already school-isolated inside SQL by S2-021/S2-022.
 **Area G (logging/secrets) re-checked, no defect.** No payment path logs a token, secret, key, phone or email;
 the school webhook logs only `Buffer.byteLength` and explicitly documents why the payload is never logged.
 
+### S2-025 — a refunded invoice was silently unpayable (gap in coverage, not in code)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** — the behaviour was already correct; the *contract* was unpinned, so the next edit could break it without any test noticing |
+| Original problem | Area E (refunds/reversals) re-audited end to end. `reverse_payment` flips `payments.status` to `reversed` and inserts into `payment_reversals`, but does **not** touch `payment_allocations` — that is the append-only audit trail. The balance is restored only because `invoice_balances` sums allocations `where p.status = 'confirmed'`. Probe: balance 0 → 10000 → 0 with a successful re-payment, i.e. the code is right. But `section1-cycle-r4` only pinned that a refunded payment **blocks void_invoice**; `security.test` pins permission and double-reversal. **Nothing asserted that a reversed invoice becomes payable again.** |
+| Affected files | `tests/db/section2-money-integrity.test.mjs` (+1 test) |
+| Root cause | The reversal path was tested for *authorisation* and for *blocking void*, but not for the money consequence that matters to a bursar: after a refund the parent owes the money again and can pay it. A future change to the balance view, or `record_payment` counting raw allocations, would break that silently in one direction and could double-count money in the other. |
+| Remediation | No production change — correct as written. Added a permanent test asserting both directions: balance 0 → full (reversed payment stops counting, allocation **retained** for audit) → 0 again via a second accepted payment, with both allocations present and only the confirmed one counting. |
+| Bite evidence | Replaced `invoice_balances` with a copy that drops the `p.status = 'confirmed'` filter: **2 tests red** (this one plus the existing integrity suite's invariant). Restored the view: **21/21 green**. |
+| Verification | `tests/db/section2-money-integrity.test.mjs` 20 → **21**; full `test:db` below. |
+| Status | **VERIFIED** |
+
+**Session 5 close-out — full gate sweep at `HEAD`**
+
+| Command | Environment | Result | Notes |
+|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run lint` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run test` | Node 22.22.3 | **PASS** 248/248 | was 245; +3 for S2-024 |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 387/387 | was 381; +5 S2-023, +1 S2-025 |
+| `npm run test:auth` | disposable PG | **PASS** 13/13 | |
+| `npm run test:storage` | disposable PG | **PASS** 9/9 | |
+| `npm run test:migrations` | disposable PG (creates/drops DB) | **PASS** exit 0 | fresh-DB path |
+| `npm run test:migrations:populated` | disposable PG | **PASS** exit 0 | upgrade path |
+| `npm run check:rls` | disposable PG | **PASS** exit 0 | |
+| `npm run audit:rls` | disposable PG | **PASS** exit 0 | |
+| `npm run runtime:preflight` | least-privilege login | **PASS** exit 0 | |
+| `npm run auth:preflight` | disposable PG | **PASS** exit 0 | |
+| `npm run build` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run test:concurrency` | **disposable PG (creates/drops its own DB)** | **PASS** 3/3 | new gate, S2-023 |
+| `npm run verify:neon-runtime` | hosted Neon | **BLOCKED_ENVIRONMENT** exit 2 | `not_a_hosted_neon_endpoint` — no hosted endpoint in the sandbox. Owner-only acceptance. |
+
+Production/provider acceptance remains **NOT VERIFIED** (no deploy, no real provider call performed).
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -905,7 +939,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 386/386 | +20 tests across Session 4-5 | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 387/387 | +20 tests across Session 4-5 | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
 | `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **101**; canonical contract + idempotent re-run | — |
@@ -933,6 +967,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-025** | Medium | a reversed (refunded) invoice is re-payable; the balance view must exclude reversed payments — behaviour correct, contract unpinned | tests only | section2-money-integrity (+1) | **VERIFIED** |
 | **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
 | **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by a later session | 2 new test files, `package.json` | section2-settlement-concurrency (5) + s8n concurrency (3) | **VERIFIED** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
