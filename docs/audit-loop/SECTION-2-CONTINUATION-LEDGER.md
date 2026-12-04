@@ -17,12 +17,12 @@
 | Starting branch | `arena/d5b46d4e-new-school-management-saas-dev` |
 | Starting HEAD SHA | `f502147a0da7e51d1f4bb6cdb922301535fefe2e` |
 | Latest `origin/master` SHA | `cf6fa5ec6b7f29b4befb86131745c22d463ab0ef` (PR #33 merged) |
-| Relationship to master | `git diff --stat HEAD origin/master` → **empty**; branch tree is identical to master. The 10 extra commits in master are merge commits only. **Nothing is missing; no reset/rebase performed.** |
+| Relationship to master | At session start `git diff --stat HEAD origin/master` was **empty** (tree identical; extra commits were merges). **At session end this is no longer true** — see "Divergence from `origin/master`" below. |
 | Node / npm | `v22.22.3` / `10.9.8` (`package.json` engines: `22.x`) |
 | Database | Disposable local **PostgreSQL 16.16** on `127.0.0.1:55432`, owner `postgres`, app role `authenticated`, runtime login `shuledesk_app_test` (LOGIN, NOINHERIT, `SET`-only memberships, no superuser/BYPASSRLS) |
-| Migrations | **90** (89 baseline + `20261203000046_money_integrity_overpayment_and_idempotency.sql`) |
-| Test baseline at session start | `test:db` 346/346, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations` 39+51, populated 2/13/8, `check:rls` pass, `audit:rls` pass, typecheck pass, build pass, **`lint` FAIL (1 error)** |
-| Completed cycles | Section 1 Cycles R4–R12 (merged PR #32). Section 2 Cycle **R1** (S2-001…S2-008, merged PR #33). |
+| Migrations | **90** at session start → **94** at session end (S2-010 `…000047`, S2-011 `…000048`, S2-012 `…000049`, S2-013 `…000050`) |
+| Test baseline | At session start: `test:db` 346/346, unit 245/245, `test:auth` 13/13, `test:storage` 9/9, `test:migrations` 39+51, populated 2/13/8, `check:rls`/`audit:rls`/typecheck/build pass, **`lint` FAIL (1 error → S2-009)**. At session end: **`test:db` 358/358**, unit 245/245, auth 13/13, storage 9/9, everything else exit 0. |
+| Completed cycles | Section 1 Cycles R4–R12 (merged PR #32). Section 2 Cycle **R1** (S2-001…S2-008, merged PR #33). This session: **S2-009 … S2-013** (all VERIFIED, §B). |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
