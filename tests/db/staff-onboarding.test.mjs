@@ -7,7 +7,7 @@ const c=new pg.Client({connectionString:process.env.DATABASE_URL}),tag=randomUUI
 async function as(user,text,params=[]){await c.query("savepoint staff");try{await c.query("set local role authenticated");await c.query("select set_config('request.jwt.claim.sub',$1,true)",[user??""]);const result=await c.query(text,params);await c.query("release savepoint staff");return result;}catch(error){await c.query("rollback to savepoint staff");throw error;}finally{await c.query("reset role");await c.query("select set_config('request.jwt.claim.sub','',true)");}}
 const denied=(promise,re)=>assert.rejects(promise,error=>re.test(error.message));
 const request=(user,role="teacher")=>as(user,"select public.request_staff_registration($1,$2,$3,$4) id",[code,`Staff ${String(user).slice(0,5)}`,"+255700000001",role]);
-before(async()=>{await c.connect();await c.query("begin");for(const name of ["owner","requester","rejected","boundary3","boundary300","admin","escalation","outsider"]){U[name]=randomUUID();await c.query("insert into auth.users(id,email) values($1,$2)",[U[name],`${name}-${tag}@test.local`]);}await c.query("update public.system_settings set value='on' where key='self_service_school_registration'");school=(await as(U.owner,"select public.register_school($1,$2,'primary') id",[`Staff School ${tag}`,`staff-${tag}`])).rows[0].id;code=(await c.query("select invite_code from public.schools where id=$1",[school])).rows[0].invite_code;});
+before(async()=>{await c.connect();await c.query("begin");for(const name of ["owner","requester","rejected","boundary3","boundary300","admin","escalation","outsider"]){U[name]=randomUUID();await c.query("insert into auth.users(id,email) values($1,$2)",[U[name],`${name}-${tag}@test.local`]);}await c.query("update public.system_settings set value='on' where key='self_service_school_registration'");school=(await as(U.owner,"select public.register_school($1,$2,'primary') id",[`Staff School ${tag}`,`staff-${tag}`])).rows[0].id;code=(await as(U.owner,"select public.my_school_invite_code($1) c",[school])).rows[0].c;});
 after(async()=>{await c.query("rollback");await c.end();});
 
 describe("JOIN-001/STAFF-001 canonical staff onboarding",()=>{
@@ -49,7 +49,10 @@ describe("JOIN-001/STAFF-001 canonical staff onboarding",()=>{
  test("member managers cannot approve a role carrying permissions they lack",async()=>{
   const adminRole=(await c.query("select id from public.roles where school_id=$1 and key='school_admin'",[school])).rows[0].id;
   await as(U.owner,"select public.add_school_member($1,$2,$3)",[school,`${"admin"}-${tag}@test.local`,adminRole]);
-  const requestId=(await request(U.escalation,"headmaster")).rows[0].id;
+  // A headmaster request can no longer be self-filed (cycle R8: an invite code
+  // must not reserve an administrative role), so this control is exercised with
+  // a routine role whose permissions the school_admin does not fully hold.
+  const requestId=(await request(U.escalation,"accountant")).rows[0].id;
   await denied(as(U.admin,"select public.review_staff_registration($1,true,null)",[requestId]),/not allowed to assign/i);
   assert.equal((await c.query("select status from public.staff_registration_requests where id=$1",[requestId])).rows[0].status,"pending");
  });

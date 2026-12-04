@@ -412,3 +412,38 @@ Two real defects were also found by these failures: the `audience='staff'` leak 
 ### What this cycle does not change
 
 Section 1 is still **NOT CLOSED**. The Neon runtime row remains **NOT MET** (no Neon endpoint or runtime login exists here; `verify:neon-runtime` fails closed). The clean-cycle criterion is still unmet: R6 found a Critical defect and R7 found two High and one Medium, so the count of consecutive clean cycles is zero. Browser E2E remains unverified. The two defects R7 did *not* fix are recorded for the next cycle rather than claimed as clean: `notify_announcement()` has no per-call rate limit (an `announcements.manage` holder can still re-trigger fan-out for any published announcement, though now without producing duplicate rows), and `run_reminder_generation()`'s `quiet_from`/`quiet_until` quiet-hours columns are not consulted when queueing.
+
+---
+
+## Cycle R8 — 2026-12-03 — full Section 1 re-execution
+
+Full report: `docs/audit-loop/SECTION-1-CYCLE-R8.md`. Two **High** defects found and fixed; Section 1
+still **NOT CLOSED** (consecutive clean cycles = 0).
+
+- **S1-024 (High).** The staff invite code lived on `public.schools`, guarded only by
+  `schools_select_member` / `using (is_school_member(id))`. RLS is row-level, so a **permission-free
+  parent** could read the code — the only credential of `request_staff_registration()` — and there was
+  no rotation path anywhere (`grep` for rotate found only `pg_rotate_logfile`). Reproduced:
+  `select invite_code from public.schools where id=<own school>` → `71D0670BDB0D`.
+- **S1-025 (High).** `request_staff_registration()` let the applicant choose `headmaster`/`school_admin`.
+  Reproduced end to end: outsider + code → pending `headmaster` request → owner approves → active
+  membership with 23 permissions (`members.manage`, `staff.manage`, `finance.approve_refund`,
+  `results.approve`, `students.archive`, …).
+- **Fix:** migration `20261203000043_staff_invite_capability_scope.sql`. Capability moved to
+  `public.school_staff_invite_codes` (RLS forced, **zero** grants) served by
+  `my_school_invite_code()` (`settings.manage`) and `rotate_school_invite_code()` (audited); an
+  `AFTER INSERT` trigger on `schools` mints a code on every creation path; the column is dropped from
+  `schools`; `request_staff_registration()` refuses administrative roles with `42501`.
+  Settings page reads through the helper and gained a Rotate dialog.
+- **Rejected first attempt (honest):** column-level `SELECT` grants on `schools` passed every
+  functional test but `npm run audit:rls` correctly failed it (the gate requires table-level `SELECT`
+  for tables the app reads: `src/dal/admin.ts:12`, `finance.ts:167`, `platform-unmatched.ts:5`,
+  `support.ts:69`). The gate was not weakened; the design changed instead.
+- **Also re-verified this cycle:** 102 definer functions attacked cross-tenant (0 escapes); subscription
+  and usage RPCs deny cross-tenant calls and deny self-service plan changes; capability tokens are
+  122-bit UUIDs behind `/^[0-9a-f]{32}$/`; `handle_new_user()` trusts no user metadata and platform
+  authority comes only from `platform_admins`; no worker role can execute any of the 21
+  platform-touching functions.
+- **Gates:** `test:db` **291/291**, r8 suite **9/9**, `test:auth` 13/13, `test:storage` 9/9,
+  migrations 39 + **48**, populated 2/13/8, `check:rls`/`audit:rls` PASS, unit 243/243,
+  typecheck/lint/build clean (48/48 pages).
