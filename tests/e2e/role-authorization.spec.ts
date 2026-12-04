@@ -30,7 +30,10 @@ async function paymentFixture(){
 
 test("staff requests are pending, deduplicated, approved or rejected with a required reason",async({browser})=>{
  test.setTimeout(120_000);
- const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();const code=(await db.query("select invite_code from public.schools where name='Browser Acceptance School'")).rows[0].invite_code;await db.end();
+ const db=new pg.Client({connectionString:process.env.DATABASE_URL});await db.connect();// cycle R8 moved the capability out of public.schools into its own table
+// (migration 20261203000043); this fixture connection is privileged, so it reads
+// the table directly rather than through my_school_invite_code().
+const code=(await db.query("select c.code from public.school_staff_invite_codes c join public.schools s on s.id=c.school_id where s.name='Browser Acceptance School'")).rows[0].code;await db.end();
  for(const [email,name] of [[E2E_JOINER_EMAIL,"Browser Joiner"],[E2E_REJECT_EMAIL,"Browser Reject"]]){const page=await browser.newPage();await login(page,email,E2E_ROLE_PASSWORD);await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/Request sent/)).toBeVisible();if(email===E2E_JOINER_EMAIL){await page.getByLabel("School invite code").fill(code);await page.getByLabel("Your full name").fill(name);await page.getByLabel("Role you are requesting").selectOption("teacher");await page.getByRole("button",{name:"Send request"}).click();await expect(page.getByText(/already pending/i)).toBeVisible();}await page.close();}
  const admin=await browser.newPage();await login(admin,E2E_EMAIL,E2E_PASSWORD);await admin.goto("/settings/staff-requests");
  const actionPosts:string[]=[];admin.on("request",request=>{if(request.method()==="POST")actionPosts.push(request.url());});
