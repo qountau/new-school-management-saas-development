@@ -281,6 +281,36 @@ behaviour the `'trial'` fallback exists for.
   on the upsert plus `54000` on a null return genuinely blocks over-capacity; the defect was only which
   plan the limit came from.
 
+### S2-015 — a gateway charge that only partly fit an invoice vanished completely
+| Field | Detail |
+|---|---|
+| Severity | **High** (a real payment left no record anywhere; unrecoverable from the system's point of view) |
+| Original problem | `settle_verified_gateway_order()` had three branches for "charge larger than the remaining balance". The middle one recorded the excess for review, then delegated the **full** amount. `sync_gateway_order → record_payment` refuses with `22023 'Payment exceeds the outstanding balance by %'`, and that raise rolled back the transaction — **including the `unmatched_payments` row written moments earlier**. Measured (invoice 100000; 60000 already paid in cash, balance 40000; parent then pays 100000 via AzamPay): `settle RAISED: Payment exceeds the outstanding balance by 60000.00`, `credited=0`, `held_for_review=0`, `order=pending`. The one-time settlement token was already consumed, so a retry could not settle it either. |
+| Affected files | `db/migrations/20261203000052_partial_settlement_allocation.sql` (new), `tests/db/section2-money-integrity.test.mjs`, `tests/db/online-payments.test.mjs` |
+| Root cause | The function computed the absorbable remainder and wrote the difference to the review queue, but then passed the **unreduced** amount downstream. `record_payment`'s over-allocation guard is correct and must stay; the caller simply gave it an amount it could never allocate. |
+| Remediation | `record_payment` gains `p_allocate_cap numeric default null` — it credits `least(p_amount, cap)` while the payment row still records the **full** amount received, and the `22023` guard is unchanged for every other caller. `sync_gateway_order` forwards the cap (still verifying `p_amount` against the **order**, so the provenance trigger stays satisfied). `settle_verified_gateway_order` passes the absorbable amount, holds the remainder for review, and now locks the invoice rows `for update` so a concurrent settlement cannot read the same balance. Old arities are dropped at the end of the migration, and their **ACLs are restored** (see the note below). |
+| Regression test | `S2-015` in `section2-money-integrity.test.mjs`: settle must not raise, order becomes `paid`, `credited + held == 100000`, invoice settled by 60 000 cash + 40 000 gateway, balance exactly `0.00`. Written to assert the invariant, not an implementation detail. |
+| Verification | Fresh DB **96 migrations**; both DBs migrated. New suite passes; reverting only the caller to the pre-fix call in a scratch DB → **test fails** (`held_for_review=0`, `order=pending`), so it is load-bearing. `test:db` **366/366**. |
+| Commit | see §C session entry 7 |
+| Status | **VERIFIED** |
+
+**A serious side-effect I caused and caught — record it.** Adding a `DEFAULT`ed parameter does not replace a
+function, it creates a new one, so the migration had to `DROP` the old `record_payment` and
+`sync_gateway_order` arities. **`DROP` + `CREATE` resets the ACL to PostgreSQL's built-in default, which
+grants `EXECUTE` to `PUBLIC`** — silently making both money functions executable by **`anon`**. The
+Section-1 R10-01 structural test (`no SECURITY DEFINER is executable by anon`) caught it: 12 tests went red.
+I recovered the exact prior ACLs from a scratch database
+(`record_payment`: `postgres`, `authenticated`; `sync_gateway_order`: `postgres` only), re-applied them
+explicitly in the migration, and verified the ACLs byte-for-byte afterwards. Without that test this would
+have shipped as a **privilege escalation on the two most security-sensitive functions in the system**.
+Lesson added to §Errors: *never assume `create or replace` when adding a parameter — and always re-apply
+grants after a drop.*
+
+**Design note.** The three-figure split is now auditable: `payments.amount` = what the parent paid,
+`payment_allocations` = what reached invoices, `unmatched_payments` = what awaits review, and the
+`gateway_events` row records both allocated and held amounts. `payments` is deliberately NOT reduced,
+because the parent really did pay 100 000 — reducing it would understate receipts.
+
 ### Relationship to `origin/master` (measured, corrected)
 An earlier version of this section claimed the branch and master were **mutually exclusive trees** and that
 merging would delete other work. **That was wrong**, and it came from reading a two-dot
@@ -473,6 +503,24 @@ match the file (the helper had been renamed mid-edit). The same class of failure
 `assert s.count(old) == 1` before replacing.
 
 **Outstanding.** Continue A–G (see §D); Neon/Vercel/provider acceptance is owner-only.
+
+**Cycle 9-14 — Investigate (B/E), Repair, Verify.** Targeted concurrency and partial-allocation paths not
+covered by the 12 scenario suite. Verified the config-bearing and cron role paths again (`late-fees`,
+`r2-cleanup`), then traced `settle_verified_gateway_order`'s three over-balance branches and found the
+middle one broken → **S2-015**. Confirmed the one-active-order-per-invoice index makes the two-orders-on-
+one-invoice race structurally impossible, so the real exposure was the partial-allocation branch.
+
+**Cycle 15 — Regression sweep (the important one).** `test:db` went **12 red** after the fix. Root cause
+was not the settlement logic but `DROP`+`CREATE` resetting the ACL of `record_payment` and
+`sync_gateway_order` to the PostgreSQL default (`EXECUTE` to `PUBLIC`, i.e. `anon`). The Section-1 R10-01
+test caught it. Restored the exact prior ACLs inside the migration and re-verified them; then updated only
+the two test call sites that used the old 8-argument signature. Final: `test:db` **366/366**.
+
+**Tooling lesson added this cycle.** Two patches silently no-op'd because a `str.replace` anchor no longer
+matched (the helper had been renamed mid-edit), costing two debug rounds. Every patch in this cycle now uses
+`assert s.count(old) == 1` before replacing — and the S2-015 test itself caught a *wrong assertion of mine*
+(summing allocations across the whole school instead of the invoice), which is why it is written as an
+invariant rather than a snapshot of numbers.
 
 ---
 
