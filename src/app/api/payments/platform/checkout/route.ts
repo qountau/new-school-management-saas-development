@@ -6,15 +6,31 @@ import { toAzamPayPhone, type MnoProvider } from "@/lib/payments/azampay/config"
 import { normalizeToE164 } from "@/lib/phone";
 import type { AzamPayConfig } from "@/lib/payments/azampay/config";
 import { FeeInputError, toSafeWholeAmount } from "@/lib/fees/money";
+import { platformAzamPayEnvironment } from "@/lib/payments/azampay/environment";
 
 export const dynamic = "force-dynamic";
 
 const VALID_PROVIDERS = ["Airtel", "Tigo", "Halopesa", "Azampesa", "Mpesa"] as const;
 
-function getPlatformAzamPayConfig(): AzamPayConfig {
+/**
+ * The provider environment is read explicitly (S2-034). It used to default to
+ * "sandbox" when PLATFORM_AZAMPAY_ENVIRONMENT was absent, which is the defect
+ * PAY-003 fixed in the settlement module: sandbox and production are different
+ * hosts, so a forgot-the-variable deployment would initiate real checkouts
+ * against the sandbox host and collect nothing. Returns null when unset or
+ * unrecognised so the caller fails closed with 503.
+ */
+function platformEnvironment() {
+  const r = platformAzamPayEnvironment();
+  return r.ok ? r.environment : null;
+}
+
+function getPlatformAzamPayConfig(): AzamPayConfig | null {
+  const environment = platformEnvironment();
+  if (!environment) return null;
   return {
-    environment: (process.env.PLATFORM_AZAMPAY_ENVIRONMENT ?? "sandbox") as "sandbox" | "production",
-    appName: process.env.PLATFORM_AZAMPAY_APP_NAME?.trim() ?? "shule-desk-platform",
+    environment,
+    appName: process.env.PLATFORM_AZAMPAY_APP_NAME?.trim() ?? "",
     clientId: process.env.PLATFORM_AZAMPAY_CLIENT_ID?.trim() ?? "",
     clientSecret: process.env.PLATFORM_AZAMPAY_CLIENT_SECRET?.trim() ?? "",
     apiKey: process.env.PLATFORM_AZAMPAY_API_KEY?.trim() ?? "",
@@ -96,8 +112,10 @@ export async function POST(req: NextRequest) {
   }
 
   // Provider readiness is checked only after authorization and invoice binding.
+  // An unset/invalid PLATFORM_AZAMPAY_ENVIRONMENT yields no config at all, so a
+  // misconfigured deployment refuses here instead of quietly using sandbox hosts.
   const cfg = getPlatformAzamPayConfig();
-  if (!cfg.appName || !cfg.clientId || !cfg.clientSecret || !cfg.apiKey) {
+  if (!cfg || !cfg.appName || !cfg.clientId || !cfg.clientSecret || !cfg.apiKey) {
     return NextResponse.json({ ok: false, error: "Payment provider not configured" }, { status: 503 });
   }
 

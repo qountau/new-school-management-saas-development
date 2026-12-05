@@ -1611,3 +1611,61 @@ payment was made.
 CI is a genuine gate on this branch **only via a pull request**. Pushes to `arena/*` produce
 just Vercel checks, which is why the local-only verification in Session 7 was unavoidable at the
 time. If a change touches the database job, open the PR before claiming it is verified.
+
+---
+
+## Session 8 — 2026-12-05: continuation baseline
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Repository | `qountau/new-school-management-saas-development` (`origin` verified) |
+| Branch | `arena/d5b46d4e-new-school-management-saas-dev` |
+| Starting HEAD | `1c618f9` |
+| `origin/master` | `fddb4af` (merge of PR #38) |
+| Content diff HEAD ↔ `origin/master` | **none** — identical trees |
+| Session date/time | 2026-12-05 |
+| Node / npm | 22.22.3 / 10.9.8 (matches `engines: node 22.x`) |
+| Database | disposable PostgreSQL 16.16 on `127.0.0.1:55432`; `shuledesk_section1_test` |
+| Migrations | 104 |
+| Test baseline | `test:db` 402, `test` 248, `test:auth` 13, `test:storage` 9, `test:concurrency` 3 |
+
+**Note on the continuation prompt's checkpoint.** The prompt cites remote master merge commit
+`cf6fa5ec…` as a December checkpoint. That commit is real — it is the merge of **PR #33**. Master has
+since advanced through PRs #34–#38; the current tip is `fddb4af` (PR #38), which already contains all
+Session 6 and Session 7 work including the S2-032 CI fix. Nothing is missing locally: this branch's
+tree is byte-identical to `origin/master`. Recorded here so a future session does not mistake the
+checkpoint for work that was lost.
+
+Previously completed cycles: R1 (S2-001…S2-008), Sessions 3–5 (S2-009…S2-027), Session 6
+(S2-028…S2-031), Session 7 (S2-032, S2-033). No issue is `OPEN`, `IN_PROGRESS` or
+`FIXED_UNVERIFIED` at this baseline.
+
+### S2-034 — an incomplete fix: the platform checkout route still chose a provider environment by default
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-034 |
+| **Severity** | **High** (a deployment could take real money to the wrong host, or take none while reporting a payment had started) |
+| **Original problem** | `src/app/api/payments/platform/checkout/route.ts` resolved its own provider config as `(process.env.PLATFORM_AZAMPAY_ENVIRONMENT ?? "sandbox") as "sandbox" \| "production"`. The sibling module `platform-settlement.ts` refuses to resolve a config unless the value is explicitly `sandbox` or `production`. |
+| **Affected files** | `src/app/api/payments/platform/checkout/route.ts`, `src/lib/payments/azampay/environment.ts` |
+| **Root cause** | This is the **same defect as PAY-003**, which `docs/remediation/ISSUE_TEST_TRACEABILITY_MATRIX_2026-12-02.md` records as RESOLVED: *"Platform payment configuration silently selected sandbox when `PLATFORM_AZAMPAY_ENVIRONMENT` was absent."* The fix landed in `platform-settlement.ts` and the protecting test (`tests/unit/environment-contract.test.mjs`) asserts against **that one file by path**. The checkout route never used the settlement module's resolver — it built its own config inline — so the correction never reached it, and the test could not see it. `HOSTS` in `azampay/config.ts` maps the two environments to genuinely different hosts, so the fallback silently selected the sandbox host. The `as "sandbox" \| "production"` cast is what suppressed the compiler from pointing at it, since a string is asserted, never validated. |
+| **Remediation** | Added `platformAzamPayEnvironment()` to `azampay/environment.ts` as the platform-side twin of the existing `schoolAzamPayEnvironment()`, on exactly the rule `platformProviderConfig()` already used. The route now returns `null` from `getPlatformAzamPayConfig()` when the environment is absent or unrecognised and answers **503 "Payment provider not configured"**. The bare cast and the implicit `"shule-desk-platform"` app-name default were removed, so a half-configured deployment refuses rather than identifying itself to the provider as something it is not. No permission, amount, or settlement logic changed. |
+| **Regression test** | `tests/unit/platform-env-fail-closed.test.mjs` (3 tests): no deployed source coalesces the platform environment to a literal (comment-aware, so the fix's own explanatory comment cannot fail it); the checkout route resolves strictly and does not assert an unvalidated value; both provider-config call sites agree on one rule. |
+| **Verification** | `npx tsx --test tests/unit/platform-env-fail-closed.test.mjs` → **3/3 pass**. Saboteur: restoring `?? "sandbox"` → **3/3 red**; restoring the fix → 3/3 pass. `npm test` 248 → **251/251**. `npm run typecheck` exit 0. |
+| **Commit** | see Session 8 change record |
+| **Status** | **VERIFIED** |
+
+**Protected behaviour confirmed intact.** The school-gateway path already used
+`schoolAzamPayEnvironment()` and fails closed; it was not touched. `platformProviderConfig()` in the
+settlement module still carries its own identical explicit-enum guard and was not touched; the
+existing assertion in `tests/unit/environment-contract.test.mjs` that requires it still passes. No
+settlement, amount, idempotency or refund logic was modified — this change only decides whether a
+provider config exists at all, and in which direction to fail.
+
+**Why this one matters beyond itself.** PAY-003 was marked RESOLVED on the strength of one file. The
+general lesson, recorded here so later sessions apply it: when a defect class is fixed, the check
+must be written against *the invariant everywhere it can appear*, not against the file that happened
+to contain the instance. S2-034's first test does exactly that — it scans every deployed source file
+for the pattern, so a third call site cannot reintroduce it silently.
