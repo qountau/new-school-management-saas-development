@@ -107,7 +107,7 @@ test("a refund-required charge can only be completed by the headmaster",async({b
  await expect(head.getByRole("button",{name:/confirm refund completed/i})).toBeVisible();
  await head.getByLabel("Provider refund reference").fill("E2E-MPESA-REF-1");
  await head.getByRole("button",{name:/confirm refund completed/i}).click();
- await expect(head.getByText(/E2E-MPESA-REF-1/)).toBeVisible();
+ await expect(head.getByText(/^Refunded — E2E-MPESA-REF-1/)).toBeVisible();
  expect(await query<{refund_reference:string}>("select refund_reference from public.unmatched_payments where id=$1",[item.id]))
    .toEqual([{refund_reference:"E2E-MPESA-REF-1"}]);
  await accountant.close();await head.close();
