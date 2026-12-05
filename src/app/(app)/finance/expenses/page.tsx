@@ -29,6 +29,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               <TextField name="description" label={t("common.description")} required maxLength={300} />
               <TextField name="vendor" label={t("fin.vendor")} maxLength={160} />
               <div className="grid gap-4 sm:grid-cols-2"><TextField name="amount" label={`${t("fin.amount")} (${ctx.settings.currency})`} required inputMode="decimal" /><TextField name="incurred_on" type="date" label={t("common.date")} required defaultValue={today} max={today} /></div>
+              {/* S2-055: required by the database when the date is before today. */}
+              <TextField name="backdate_reason" label={t("fin.lateReason")} hint={t("fin.lateReasonHint")} maxLength={300} />
             </ActionDialog>)}
         </>)} />
       <Section>

@@ -25,6 +25,7 @@ const paymentSchema = (tz: string) =>
     payer_name: optText(160),
     invoice_id: uuid.optional(),
     idempotency_key: z.string({ message: "v.required" }).min(8, { message: "v.required" }).max(100),
+    backdate_reason: optText(300),
   });
 
 const expenseSchema = (tz: string) =>
@@ -34,11 +35,21 @@ const expenseSchema = (tz: string) =>
     vendor: optText(160),
     amount: money,
     incurred_on: dateStr.refine((v) => v <= todayIn(tz), { message: "v.date" }),
+    backdate_reason: optText(300),
   });
 
-/** The database raises 22023 for a date outside the school's period; show it on the field. */
-const isDateError = (e: unknown) =>
-  e instanceof Error && /future date|accounting begins|cannot be dated/i.test(e.message);
+/**
+ * S2-054/055: the database is the authority on a money date. Map its 22023 refusals onto
+ * the field that caused them, with a localised message, instead of leaking a database
+ * sentence or collapsing every refusal into "Enter a valid date".
+ */
+function dateFieldError(e: unknown): "v.dateFuture" | "v.dateBeforeAccounting" | "v.lateReason" | null {
+  if (!(e instanceof Error)) return null;
+  if (/future date|cannot be dated in the future/i.test(e.message)) return "v.dateFuture";
+  if (/accounting begins/i.test(e.message)) return "v.dateBeforeAccounting";
+  if (/needs a reason for the late entry/i.test(e.message)) return "v.lateReason";
+  return null;
+}
 
 export async function createCategoryAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -99,10 +110,23 @@ export async function recordPaymentAction(_p: ActionState, fd: FormData): Promis
     if (!p.ok) return p.state;
     const d = p.data;
     if (d.method !== "cash" && !d.reference) return { ok: false, errors: { reference: "v.required" }, messageKey: "err.fixFields", ts: Date.now() };
-    const row = await withUser(ctx.userId, (db) => one<{ id: string }>(db, "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8,$9) as id",
-      [ctx.schoolId, d.student_id, d.amount, d.method, d.reference ?? null, d.received_on, d.payer_name ?? null, d.idempotency_key, d.invoice_id ?? null]))
-      .catch((e: unknown) => { if (isDateError(e)) return null; throw e; });
-    if (!row) return { ok: false, errors: { received_on: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
+    const late = !d.backdate_reason || d.backdate_reason.length === 0;
+    const result = await withUser<{ id: string } | null>(ctx.userId, async (db) => {
+      // S2-055: the reason travels on this transaction only (the same connection the RPC
+      // runs on), because `record_payment` deliberately keeps a single nine-argument
+      // signature (S2-049). A late entry without it is refused by the database.
+      if (!late) await db.query("select set_config('app.money_backdate_reason', $1, true)", [d.backdate_reason]);
+      return one<{ id: string }>(db, "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8,$9) as id",
+        [ctx.schoolId, d.student_id, d.amount, d.method, d.reference ?? null, d.received_on, d.payer_name ?? null, d.idempotency_key, d.invoice_id ?? null]);
+    }).catch((e: unknown) => e as Error);
+    if (result instanceof Error) {
+      const field = dateFieldError(result);
+      if (!field) throw result;
+      // A missing reason belongs on the reason field; a bad date belongs on the date field.
+      const name = field === "v.lateReason" ? "backdate_reason" : "received_on";
+      return { ok: false, errors: { [name]: field }, messageKey: "err.fixFields", ts: Date.now() };
+    }
+    const row = result;
     refresh();
     redirect(`/finance/payments/${row!.id}`);
   });
@@ -182,10 +206,17 @@ export async function createExpenseAction(_p: ActionState, fd: FormData): Promis
     const d = p.data;
     // S2-054: the date is the accounting period, and the database is the authority on it.
     // Surface a refusal on the field instead of failing the whole action.
-    const bad = await withUser(ctx.userId, (db) => db.query("insert into public.expenses (school_id, category_id, description, vendor, amount, currency, incurred_on) values ($1,$2,$3,$4,$5,$6,$7)",
-      [ctx.schoolId, d.category_id, d.description, d.vendor ?? null, d.amount, ctx.settings.currency, d.incurred_on]))
-      .then(() => false, (e: unknown) => { if (isDateError(e)) return true; throw e; });
-    if (bad) return { ok: false, errors: { incurred_on: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
+    const result = await withUser(ctx.userId, async (db) => {
+      if (d.backdate_reason?.length) await db.query("select set_config('app.money_backdate_reason', $1, true)", [d.backdate_reason]);
+      return db.query("insert into public.expenses (school_id, category_id, description, vendor, amount, currency, incurred_on) values ($1,$2,$3,$4,$5,$6,$7)",
+        [ctx.schoolId, d.category_id, d.description, d.vendor ?? null, d.amount, ctx.settings.currency, d.incurred_on]);
+    }).catch((e: unknown) => e);
+    if (result instanceof Error) {
+      const field = dateFieldError(result);
+      if (!field) throw result;
+      const name = field === "v.lateReason" ? "backdate_reason" : "incurred_on";
+      return { ok: false, errors: { [name]: field }, messageKey: "err.fixFields", ts: Date.now() };
+    }
     refresh();
     return done("msg.saved");
   });
