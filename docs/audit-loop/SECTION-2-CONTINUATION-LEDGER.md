@@ -1611,3 +1611,190 @@ payment was made.
 CI is a genuine gate on this branch **only via a pull request**. Pushes to `arena/*` produce
 just Vercel checks, which is why the local-only verification in Session 7 was unavoidable at the
 time. If a change touches the database job, open the PR before claiming it is verified.
+
+---
+
+## Session 8 — 2026-12-05: continuation baseline
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Repository | `qountau/new-school-management-saas-development` (`origin` verified) |
+| Branch | `arena/d5b46d4e-new-school-management-saas-dev` |
+| Starting HEAD | `1c618f9` |
+| `origin/master` | `fddb4af` (merge of PR #38) |
+| Content diff HEAD ↔ `origin/master` | **none** — identical trees |
+| Session date/time | 2026-12-05 |
+| Node / npm | 22.22.3 / 10.9.8 (matches `engines: node 22.x`) |
+| Database | disposable PostgreSQL 16.16 on `127.0.0.1:55432`; `shuledesk_section1_test` |
+| Migrations | 104 |
+| Test baseline | `test:db` 402, `test` 248, `test:auth` 13, `test:storage` 9, `test:concurrency` 3 |
+
+**Note on the continuation prompt's checkpoint.** The prompt cites remote master merge commit
+`cf6fa5ec…` as a December checkpoint. That commit is real — it is the merge of **PR #33**. Master has
+since advanced through PRs #34–#38; the current tip is `fddb4af` (PR #38), which already contains all
+Session 6 and Session 7 work including the S2-032 CI fix. Nothing is missing locally: this branch's
+tree is byte-identical to `origin/master`. Recorded here so a future session does not mistake the
+checkpoint for work that was lost.
+
+Previously completed cycles: R1 (S2-001…S2-008), Sessions 3–5 (S2-009…S2-027), Session 6
+(S2-028…S2-031), Session 7 (S2-032, S2-033). No issue is `OPEN`, `IN_PROGRESS` or
+`FIXED_UNVERIFIED` at this baseline.
+
+### S2-034 — an incomplete fix: the platform checkout route still chose a provider environment by default
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-034 |
+| **Severity** | **High** (a deployment could take real money to the wrong host, or take none while reporting a payment had started) |
+| **Original problem** | `src/app/api/payments/platform/checkout/route.ts` resolved its own provider config as `(process.env.PLATFORM_AZAMPAY_ENVIRONMENT ?? "sandbox") as "sandbox" \| "production"`. The sibling module `platform-settlement.ts` refuses to resolve a config unless the value is explicitly `sandbox` or `production`. |
+| **Affected files** | `src/app/api/payments/platform/checkout/route.ts`, `src/lib/payments/azampay/environment.ts` |
+| **Root cause** | This is the **same defect as PAY-003**, which `docs/remediation/ISSUE_TEST_TRACEABILITY_MATRIX_2026-12-02.md` records as RESOLVED: *"Platform payment configuration silently selected sandbox when `PLATFORM_AZAMPAY_ENVIRONMENT` was absent."* The fix landed in `platform-settlement.ts` and the protecting test (`tests/unit/environment-contract.test.mjs`) asserts against **that one file by path**. The checkout route never used the settlement module's resolver — it built its own config inline — so the correction never reached it, and the test could not see it. `HOSTS` in `azampay/config.ts` maps the two environments to genuinely different hosts, so the fallback silently selected the sandbox host. The `as "sandbox" \| "production"` cast is what suppressed the compiler from pointing at it, since a string is asserted, never validated. |
+| **Remediation** | Added `platformAzamPayEnvironment()` to `azampay/environment.ts` as the platform-side twin of the existing `schoolAzamPayEnvironment()`, on exactly the rule `platformProviderConfig()` already used. The route now returns `null` from `getPlatformAzamPayConfig()` when the environment is absent or unrecognised and answers **503 "Payment provider not configured"**. The bare cast and the implicit `"shule-desk-platform"` app-name default were removed, so a half-configured deployment refuses rather than identifying itself to the provider as something it is not. No permission, amount, or settlement logic changed. |
+| **Regression test** | `tests/unit/platform-env-fail-closed.test.mjs` (3 tests): no deployed source coalesces the platform environment to a literal (comment-aware, so the fix's own explanatory comment cannot fail it); the checkout route resolves strictly and does not assert an unvalidated value; both provider-config call sites agree on one rule. |
+| **Verification** | `npx tsx --test tests/unit/platform-env-fail-closed.test.mjs` → **3/3 pass**. Saboteur: restoring `?? "sandbox"` → **3/3 red**; restoring the fix → 3/3 pass. `npm test` 248 → **251/251**. `npm run typecheck` exit 0. |
+| **Commit** | see Session 8 change record |
+| **Status** | **VERIFIED** |
+
+**Protected behaviour confirmed intact.** The school-gateway path already used
+`schoolAzamPayEnvironment()` and fails closed; it was not touched. `platformProviderConfig()` in the
+settlement module still carries its own identical explicit-enum guard and was not touched; the
+existing assertion in `tests/unit/environment-contract.test.mjs` that requires it still passes. No
+settlement, amount, idempotency or refund logic was modified — this change only decides whether a
+provider config exists at all, and in which direction to fail.
+
+**Why this one matters beyond itself.** PAY-003 was marked RESOLVED on the strength of one file. The
+general lesson, recorded here so later sessions apply it: when a defect class is fixed, the check
+must be written against *the invariant everywhere it can appear*, not against the file that happened
+to contain the instance. S2-034's first test does exactly that — it scans every deployed source file
+for the pattern, so a third call site cannot reintroduce it silently.
+
+### S2-035 — one platform bank transfer could be credited twice
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-035 |
+| **Severity** | **High** (money credited twice against one real bank movement; two receipts issued) |
+| **Original problem** | `public.platform_subscription_payments` had no uniqueness protection on the bank's own reference. `record_platform_payment()` was idempotent **only** on the caller-supplied `p_idempotency_key`; a re-keyed retry of the same transfer credited it again. |
+| **Affected files** | new `db/migrations/20261203000061_platform_payment_reference_uniqueness.sql`; behaviour of `public.record_platform_payment()` unchanged |
+| **Root cause** | The school-fee side solved this long ago with `payments_unique_reference` — `unique (school_id, method, lower(reference)) where reference is not null and method <> 'cash'`. The platform-billing tables were built later and only ever got `unique (idempotency_key)`. Since the key is generated per *attempt*, two attempts at reconciling one bank statement line both look new. |
+| **Proof of the defect** | Rolled-back probe: one reference `BANKREF-…`, two separately issued invoices (different periods), two different idempotency keys → **both accepted**, 2 payments, 2 receipts, reference count 2. The same-invoice case *looked* safe, but only by accident: the first credit flips the invoice to `paid`, so the second fails later with `P0002 Invoice not found`. That guard disappears the moment a second invoice is issued — which is exactly what a school with two unpaid periods has. |
+| **Remediation** | Partial unique index `platform_subscription_payments_unique_reference` mirroring the school-level contract exactly — same columns, same `lower()` normalisation, same `method <> 'cash'` exclusion, same "unreferenced is unconstrained" rule. The migration first verifies no existing data violates it and **raises with the offending rows named** if any does; it never rewrites, merges or deletes a payment. |
+| **Regression test** | `tests/db/section2-platform-reference-uniqueness.test.mjs` (6): duplicate under a new key refused; case-variant refused; same key still idempotent; distinct references both succeed; unreferenced manual payment still allowed; same reference at another school allowed. |
+| **Verification** | Probe after fix → second credit refused `23505 platform_subscription_payments_unique_reference`. Test **6/6**. Saboteur (drop index) → the **2 protection tests red, all 4 positive-path tests green**, which is the discriminating result: it proves the tests protect the invariant and not merely the implementation. Restored → 6/6. `npm run test:migrations` → 39 base + **66** upgrade, canonical contract, idempotent re-run. Fresh database: 105 migrations applied, index present. `test:db` 402 → **408/408**. |
+| **Commit** | see Session 8 change record |
+| **Status** | **VERIFIED** |
+
+**Positive paths explicitly preserved** (the reason the index is partial and normalised rather than a plain unique):
+cash/unreferenced payments still unconstrained, so two genuine cash payments of the same amount are
+never collapsed; a legitimate retry with the same idempotency key still returns the original payment;
+uniqueness stays scoped per school, so two schools quoting the same statement line are unrelated; and
+distinct references are always distinct payments. Those four are asserted, not assumed.
+
+### S2-036 — the platform plan-payment reference guard: NOT a defect, and a correction to my own reading
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-036 |
+| **Severity** | Informational (candidate defect investigated and dismissed) |
+| **Hypothesis raised** | Following S2-035, I scanned every money table for a reference-uniqueness guard and read `platform_plan_payments` as having a **plain, non-unique** index (`platform_plan_payments_ref_idx`), with its duplicate protection living only in `platform_record_plan_payment()`'s `exists(...)` check. That would have meant (a) no protection for a direct table write, and (b) a check-then-insert race under concurrency — the same class as S2-035. |
+| **How I got it wrong** | My `pg_indexes` query filtered on `indexdef ilike '%unique%'`. `pg_indexes.indexdef` renders as `CREATE UNIQUE INDEX …`, and I had separately eyeballed a trimmed `indexdef` that had been cut at `USING`, hiding the word. The index **is** unique: `20260101000017_platform_admin.sql:41` creates `create unique index … on public.platform_plan_payments (method, lower(reference)) where reference is not null`. |
+| **Evidence it is not a defect** | (1) `pg_indexes` re-queried without the broken filter: the index is `CREATE UNIQUE INDEX`. (2) Behavioural probe: a second recording of the same bank reference is refused `22023 That reference has already been recorded`. (3) Placeholder references (`TEST123456`, `000000000000`) are refused by the real `normalize_payment_reference()` rule — so the function is *not* skipping normalisation. (4) Concurrency probe: two sessions racing the same reference, both entering the function — the second **blocked on the subscription row lock** (`for update` on `school_subscriptions`) and hit the 3 s statement timeout with `57014`, leaving exactly **1** row. Serialised correctly. |
+| **Residual observation (recorded, not a defect)** | `platform_record_plan_payment()` normalises an existing reference again (`lower(reference) = lower(v_ref)`) when `normalize_payment_reference()` already upper-cases. Today this can only cause a **false positive** — refusing a reference that would already have been rejected by the unique index — and `upper()` is idempotent, so it cannot let a duplicate through. It is redundant, not wrong. I am explicitly **not** changing it: it works, and rewriting a payment path to remove a redundant comparison would be churn against the change-control rule. |
+| **Status** | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+**Recorded because the process matters.** S2-035's lesson was "a fix applied to one site can miss its
+siblings", and I applied it too eagerly: the index naming (`…_ref_idx` rather than
+`…_unique_reference`) and the separate `exists()` guard made the platform plan-payment path *look*
+like the unguarded sibling. It isn't. The general rule this leaves behind: an index's name is not its
+definition, and a `pg_indexes` filter is only as good as the string it matches — query the catalogue
+for `CREATE UNIQUE INDEX` directly, and confirm dismissal with behaviour, not with naming.
+
+### Session 8 gate sweep
+
+Node 22.22.3, PostgreSQL 16.16 on `127.0.0.1:55432`, disposable databases, CI-equivalent environment.
+
+| Gate | Command | Environment | Result | Evidence |
+| --- | --- | --- | --- | --- |
+| `typecheck` | `npm run typecheck` | Node 22 | **PASS** | exit 0 |
+| `lint` | `npm run lint` | Node 22 | **PASS** | exit 0 |
+| `test` | `npm test` | Node 22 | **PASS** | **251** pass / 0 fail (248 baseline + 3 S2-034) |
+| `test:db` | `npm run test:db` | disposable PG 16 | **PASS** | **408** pass / 0 fail (402 baseline + 6 S2-035) |
+| `test:auth` | `npm run test:auth` | disposable PG 16 | **PASS** | 13 / 0 |
+| `test:storage` | `npm run test:storage` | disposable PG 16 | **PASS** | 9 / 0 |
+| `test:concurrency` | `npm run test:concurrency` | disposable PG 16, 2 live sessions | **PASS** | 3 / 0 — scenario 7 evidence re-confirmed this session |
+| `test:migrations` | `npm run test:migrations` | disposable PG 16 | **PASS** | 39 prerequisite/base + **66** upgrade, canonical contract, idempotent re-run |
+| `test:migrations:populated` | `npm run test:migrations:populated` | disposable PG 16 | **PASS** | exit 0 |
+| `check:rls` | `npm run check:rls` | disposable PG 16 | **PASS** | exit 0 |
+| `audit:rls` | `npm run audit:rls` | disposable PG 16 | **PASS** | 0 violations |
+| `runtime:preflight` | `DATABASE_URL=$RUNTIME_DATABASE_URL npm run runtime:preflight` | least-privilege login | **PASS** | `{"ok":true,"loginVerified":true,"findings":[{"code":"ok"}]}` |
+| `auth:preflight` | `npm run auth:preflight` | disposable PG 16 | **PASS** | exit 0 |
+| `verify:neon-runtime` | `npm run verify:neon-runtime` | — | **BLOCKED_ENVIRONMENT** | exit 2, no reachable hosted non-production Neon branch |
+| `build` | `npm run build` | Node 22 | **PASS** | exit 0 |
+
+**14 of 15 PASS, 1 BLOCKED_ENVIRONMENT.** As required by the prompt, a clean build is not offered as
+evidence of financial integrity: the money claims above rest on `test:db`, `test:concurrency` and the
+saboteur runs recorded per issue, not on the build.
+
+### Areas re-audited this session (evidence recorded so they are not re-litigated)
+
+| Area | What I checked | Outcome |
+| --- | --- | --- |
+| **A** provider trust | `azampay/webhook/route.ts`, `platform/webhook/route.ts`: bearer from a dedicated secret, fail-closed 503 when unset, no `CRON_SECRET` fallback, body capped in **bytes** not code units, body used only to find an order id, raw payload never persisted | Sound; S2-004/S2-005 intact |
+| **A** environment selection | every `PLATFORM_AZAMPAY_*` read | **S2-034 defect found and fixed** |
+| **B** replay / idempotency | `issue_settlement_token` + `settle_verified_gateway_order`: token bound to order/amount/currency, consumed under `update … where consumed=false`, then an advisory lock and `for update` on the order; refund check precedes settlement | Sound |
+| **C** arithmetic | `percentOf` (BigInt cents, half-up, rejects negatives and >100%) compared against PostgreSQL `round(numeric,2)` on **48** amount×percent pairs | **Agree on every pair** |
+| **D** state machine | void-invoice guards, order status guards, `refunded` terminal handling | Sound |
+| **E** reconciliation | `resolve_unmatched_payment` (evidence must be `provider_confirmed`, payment must match provider amount **and** currency, must belong to the invoice, must not be reused), `guard_unmatched_application_evidence` trigger | Sound |
+| **E** platform references | duplicate bank reference across invoices | **S2-035 defect found and fixed** |
+| **E** plan-payment references | uniqueness + race | **S2-036 dismissed with evidence** |
+| **G** scheduling | all 7 cron routes vs `vercel.json` — 1:1, ordering coherent (invoices 02:00 → reminders 02:30 → sms 02:45) | Sound |
+| **G** token hygiene | `cleanup_settlement_tokens()` exists, is granted only to `settlement_service`, and is invoked by the `platform-sync` cron | Sound |
+| **G** logging | `workerFailure()` allow-lists SQLSTATEs and emits only `{worker, category, sqlstate}`; SMS logs emit `{messageId, category}` | No secret or PII leakage |
+| **G** time handling | DB session is `Etc/UTC` and the JS `toISOString().slice(0,10)` agrees; per-school local dates are handled in SQL by `run_late_fees_all` (S2-026) | No new divergence; S2-028's lesson applied (I checked the *authority*, not just the call site) |
+
+### Session 8 — issue summary
+
+| ID | Severity | Verdict | Status |
+| --- | --- | --- | --- |
+| S2-034 | High | platform checkout silently selected the sandbox provider environment (PAY-003 recurrence at a second call site) | **VERIFIED** |
+| S2-035 | High | one platform bank transfer creditable twice under a re-keyed idempotency key | **VERIFIED** |
+| S2-036 | Informational | suspected plan-payment reference gap — dismissed, index is `CREATE UNIQUE INDEX`, race serialises on the subscription row lock | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+No Critical issue found. No issue is left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.
+
+### Session 8 change record
+
+- **Changed source:** `src/lib/payments/azampay/environment.ts` (added `platformAzamPayEnvironment()`,
+  the platform twin of the existing school resolver — additive, nothing existing altered);
+  `src/app/api/payments/platform/checkout/route.ts` (config resolution only).
+- **New migrations:** `20261203000061_platform_payment_reference_uniqueness.sql` (104 → **105**).
+  Transactional, guard-first, forward-only, rollback = drop the index (lossless).
+- **New tests:** `tests/unit/platform-env-fail-closed.test.mjs` (3),
+  `tests/db/section2-platform-reference-uniqueness.test.mjs` (6).
+- **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md`, every already-applied migration,
+  all settlement/amount/idempotency/refund logic, and the S2-001…S2-008 behaviours.
+
+### Session 8 — remote confirmation (PR #39)
+
+CI is a genuine gate on this branch only via a pull request, so the Session 8 work was put through
+one rather than declared verified from local runs alone. Run `47498997351`, head `5608c4e`:
+
+| Check | Result |
+| --- | --- |
+| `Database and identity` | **pass** (1m18s) |
+| `Required checks` | **pass** (2s) |
+| `Quality` | pass (51s) |
+| `Production build` | pass (40s) |
+| `Production browser acceptance` | pass (2m48s) |
+| `Security and repository policy` | pass (36s) |
+
+The `Database and identity` job is the one that matters here: it migrated a **fresh** cluster to 105
+migrations, ran the new partial unique index migration, and passed `test:db` — so S2-035's index is
+proven on a clean cluster and on the upgrade path, not only on the working database.
+
+**Section 2 exit condition 13 respected:** what is confirmed by CI is code verification. Production
+and real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
+`BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); `auth:preflight`
+`DATABASE_TARGET_FINGERPRINT` and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
