@@ -2338,3 +2338,68 @@ Production and real-provider acceptance remain `NOT VERIFIED`; S2-040 and `verif
 | **What I cannot see** | The build log. `npx vercel inspect <dpl> --logs` requires an authenticated Vercel CLI token, which this environment does not have, and I will not request credentials. |
 | **Conclusion** | This is **not** a repository defect and **not** attributable to any change on this branch. It is most consistent with a project-configuration or Vercel-side condition (e.g. the production alias/environment on `mike-fef9`, a plan or build-minute limit), because an identical tree passes and fails. Classified **OWNER_ACTION_REQUIRED**: the owner needs to inspect `dpl_C8a1add7YJvA1CGicaXwP6ds674S` (and `dpl_7GL9YAZjLTwJWdghYN3PYVtM6zW2`) with the Vercel CLI. |
 | **Why it matters for Section 1** | R11's §1.4 blocker was "Vercel production deployment of `master` failing" and I reported it RESOLVED based on happy-path statuses. **That was too quick, and I am correcting it**: the production deployment of `master` is *still* failing. See R13 §7. |
+
+---
+
+## Session 12 (cont.) — 2026-12-05: Section 2 deep hunt
+
+### S2-049 — any holder of `finance.record_payment` could make money disappear
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-049 |
+| **Severity** | **High** — a reported payment can be recorded as `confirmed` while crediting nothing, with no trace of the remainder. |
+| **Area** | B/E: money integrity — the boundary between S2-001 (a real charge must never vanish) and S2-015 (partial credit). |
+| **Found by** | Asking which SECURITY DEFINER functions carry a capability parameter on the *public* surface. 183 definers exist; the sweep with a "tenant argument and no membership guard" filter returned 9, all of which had real guards (recorded below). The cap was found by following S2-015's own fix. |
+
+**The defect.** S2-015 added `p_allocate_cap` to `record_payment()` so a verified gateway charge larger than the invoice could be credited partially. As a **tenth argument with a DEFAULT** it stayed caller-reachable: `authenticated` holds EXECUTE, and omitting the argument (what the app does — `src/app/(app)/finance/actions.ts` passes nine) and supplying it are the same function.
+
+Measured as the school's **own owner** — an ordinary staff member, not an attacker — invoice 100000 TZS:
+
+```
+record_payment(amount=1000, p_allocate_cap=0)
+  payment recorded : 1000.00  status: confirmed
+  allocations      : []                        <- nothing credited
+  unmatched rows   : 0                         <- nothing explaining the gap
+  invoice balance  : 100000.00 (unchanged)
+```
+
+`cap=-5` behaved identically; the argument was never validated. The "no money is created or lost" promise in the S2-015 comment — *"the caller puts the remainder in unmatched_payments"* — was **a comment, not a constraint**: that body never references `unmatched_payments`.
+
+**Why not the obvious fixes.** Each was measured and rejected:
+
+| Candidate | Why it fails |
+| --- | --- |
+| Refuse a non-null cap from `authenticated` | Every function here is SECURITY DEFINER owned by `postgres`, so `current_user` is `postgres` on **both** the trusted settlement path and a web caller (measured). No runtime signal distinguishes them. |
+| Auto-record the remainder inside the primitive | **Double counts.** `settle_verified_gateway_order` already records `verified_amount - v_remaining` before calling in. `record_unmatched_payment` upserts on `(domain, order_id)` and raises `'Expected evidence conflicts with existing order'` on a differing amount. `payments` has no `order_id`, so the primitive cannot tell the two callers apart. |
+| A 9-argument wrapper overload | Ambiguous: with a DEFAULT on the tenth argument, `select f(...9 args)` returns **"function is not unique"** (measured). |
+
+**The fix (`000070`).** Remove the cap from the caller-reachable surface. The body is kept byte-for-byte, renamed `public._record_payment_capped`, and reached only from `public.sync_gateway_order` — the one path that has verified a provider charge against an order **and** already parked the remainder. A new nine-argument `record_payment` delegates with a null cap. The migration asserts the end state and fails closed.
+
+**A mistake I made inside this fix.** My first version renamed the body and added the wrapper but did not `DROP` the ten-argument function. Renaming creates a **new** function; it does not move the old one. The probe still recorded 1000 with zero allocations and the migration looked successful. I only caught it because I re-ran the *original* probe instead of trusting the new wrapper test — so the migration now drops the overload and asserts `to_regprocedure(...) is null`, not merely that the privilege is absent.
+
+**A second mistake.** `CREATE FUNCTION` grants EXECUTE to **PUBLIC** by default, so recreating the nine-argument form re-opened it to `anon` and failed three Section 1 invariants (`R10-01`, no-anon-definer, no-PUBLIC-grant). Fixed with an explicit `revoke all ... from public` before the `grant to authenticated`.
+
+**Verification.** New suite `tests/db/section2-payment-allocation-cap.test.mjs` → **8/8**. Saboteur (restoring the 10-arg overload + grant) → **6 of 8 red**, including "the real defect is gone". `test:db` **446/446** on a fresh build; `test:migrations` 39 + 75; **114** migrations from empty; settlement partial-credit path unchanged (`section2-money-integrity` 22/22: absorbs 60000, parks 40000).
+
+**Status** — **VERIFIED**
+
+### Probed this session, no defect found
+
+| Probe | What I checked | Outcome |
+| --- | --- | --- |
+| Cross-tenant definer sweep | 113 `authenticated`-executable definers taking `p_school`/`p_invoice`/`p_payment`/`p_student`; 9 had no literal guard, all nine resolve membership another way — `platform_*` call `platform_assert_admin()`, `can_view_invoice`/`can_view_payment`/`portal_can_view_published_exam` delegate to `is_guardian_of`/`is_own_student`/`has_permission`, which each require `is_school_member`. **No cross-tenant read.** | **No defect** |
+| `anon` reachability | `anon` can execute **0** SECURITY DEFINER functions; `proacl IS NULL` count **0**. | **No defect** |
+| `adjust_invoice` | `p_kind` is unvalidated in the body, but CHECK constraints pin it to `discount`/`waiver`/`penalty`/`correction` and `financial_adjustments_check` ties `discount`/`waiver`→`decrease`, `penalty`→`increase`. `invoice_balances` sums by `direction`, so no money is created. Waiver also requires `finance.approve_refund`. | **No defect** |
+| `record_payment` locking | Locks the student's issued invoices `for update` **before** reading `invoice_balances`, plus an advisory lock per `(school, idempotency_key)`. Concurrent double-spend of one balance is closed. | **No defect** |
+| Cap up to the balance | `p_allocate_cap` above the balance is harmless — allocation is `least(balance, remaining)`. Only *less* than the amount is dangerous, which is S2-049. | **No defect** |
+
+### S2-050 — the cap is still caller-settable through `sync_gateway_order` (found, NOT fixed)
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-050 |
+| **Severity** | **Medium** — narrower than S2-049 but the same primitive. |
+| **Evidence** | `sync_gateway_order(uuid,text,text,text,text,numeric,text,text,numeric)` is EXECUTE-granted to `authenticated` and takes `p_allocate_cap` (default null). After `000070` the web surface can still pass a small cap through *this* function. |
+| **Why I did not widen the fix** | The settlement route needs this signature, and the risk is bounded by the same reasoning as S2-049 only *if* an order exists. Closing it needs its own measurement of who calls `sync_gateway_order` with a cap (the settlement route passes `v_remaining`; nothing else appeared to), plus a decision about whether the provider-callback path may hold the cap. **S2-044 is the lesson**: do not ship a guard beyond the evidence. Recorded with the measurement, fix next cycle. |
+| **Status** | **OPEN** |
