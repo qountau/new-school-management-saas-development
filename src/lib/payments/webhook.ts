@@ -20,6 +20,7 @@
 import { decryptSecret } from "./secret-box";
 import "server-only";
 import { pool } from "@/db";
+import { withWorkerRole } from "@/lib/worker-db";
 import { toAzamPayConfig } from "./gateway";
 import {
   transactionStatus,
@@ -53,9 +54,13 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
 
   const client = await pool.connect();
   try {
-    const cfg = (await client.query<{ cfg: unknown }>(
-      "select public.gateway_order_config($1) as cfg", [orderId],
-    )).rows[0]?.cfg;
+    // S2-012: the credential-bearing config must be read through the trusted
+    // worker role. Called unqualified on a bare pool connection it was denied for
+    // every caller (the runtime login is NOINHERIT), so verification never ran;
+    // granting it to an application role instead would expose provider secrets.
+    const cfg = (await withWorkerRole("settlement_service", async (db) =>
+      (await db.query<{ cfg: unknown }>("select public.gateway_order_config($1) as cfg", [orderId])).rows[0]?.cfg,
+    )) ?? null;
 
     if (typeof cfg !== "object" || cfg === null) {
       return { ok: false, status: 404, message: "Order not found" };
@@ -73,7 +78,9 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       invoice_id: string | null;
     };
 
-    // PROVIDER VALIDATION: check gateway identity (azampay vs historical selcom)
+    // PROVIDER VALIDATION: only AzamPay can be verified by the AzamPay client.
+    // The guard stays generic on purpose -- it must reject ANY non-azampay identity
+    // stored on an order, including a retired one, not just a named legacy provider.
     if (config.gateway_provider && config.gateway_provider !== "azampay") {
       return { ok: false, status: 409, message: `Order was placed via ${config.gateway_provider}, cannot verify with AzamPay` };
     }
@@ -198,6 +205,12 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         )).rows[0]?.r;
         await client.query("commit");
 
+        // S2-007: the money for this order was already refunded to the payer. Never
+        // report success — finance would believe the invoice was credited.
+        if (r?.status === "rejected") {
+          await log(client, config.school_id, orderId, "error", { reason: "payment_refunded" }, "rejected_after_refund");
+          return { ok: false, status: 409, message: "This payment was refunded; it cannot be settled again" };
+        }
         if (r?.status === "unmatched") {
           await log(client, config.school_id, orderId, "sync", { order_status: (r as { order_status?: string }).order_status }, "unmatched-late-payment");
           return { ok: true, status: 200, message: "Late payment held for staff review" };
@@ -261,9 +274,14 @@ async function log(
   schoolId: string, orderId: string, kind: string, payload: unknown, result: string,
 ) {
   try {
-    await client.query("select public.log_gateway_event($1,$2,$3,$4,$5)", [
-      schoolId, orderId, kind, JSON.stringify(payload), result,
-    ]);
+    // S2-012: log_gateway_event has no school check of its own, so it stays a
+    // service-boundary function (never granted to an application role). Audit
+    // logging must never break verification, hence the swallow.
+    await withWorkerRole("settlement_service", (db) =>
+      db.query("select public.log_gateway_event($1,$2,$3,$4,$5)", [
+        schoolId, orderId, kind, JSON.stringify(payload), result,
+      ]),
+    );
   } catch {
     // Event logging must never break verification.
   }

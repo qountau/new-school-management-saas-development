@@ -86,7 +86,7 @@ export const en = {
   "stu.primaryGuardian": "Primary guardian", "stu.last90": "Last 90 days", "stu.resultsLaterTitle": "Results are not available yet",
   "stu.resultsLater": "Academic results appear here when the examinations module is enabled for your school.", "stu.addGuardian": "Add guardian", "stu.noGuardians": "No guardians recorded",
   "stu.noGuardiansHint": "Add a guardian so the school can reach the family and bill fees.", "stu.primary": "Primary", "stu.portal": "Portal access", "stu.portalLinked": "Linked",
-  "stu.linkPortal": "Link portal account", "stu.linkPortalHint": "The person must already have an account. They will see only this guardian's linked children.",
+  "stu.linkPortal": "Link portal account", "stu.linkPortalHint": "Send an invitation: the person claims it with their own sign-in, and only then see this guardian's linked children.",
   "stu.docsPrivate": "Documents are private to authorised staff.", "stu.noDocs": "No documents on file", "stu.docsUploadLater": "Document upload requires the secure file storage connection, which is not enabled in this environment.",
   "stu.enrolmentHistory": "Enrolment history", "stu.noEnrolments": "No enrolment records", "stu.changeLog": "Change log", "stu.changeLogHint": "Which fields changed and when. Values are not stored in the log.",
 
@@ -133,7 +133,7 @@ export const en = {
   "fin.review": "Review payment", "fin.confirmTitle": "Confirm payment", "fin.confirmHint": "Check these details. Once recorded, a payment can only be reversed by an authorised person.", "fin.confirmRecord": "Record payment",
   "fin.receipt": "Receipt", "fin.receivedFrom": "Received from", "fin.issuedAt": "Issued", "fin.appliedTo": "Applied to invoice", "fin.totalReceived": "Total received", "fin.receiptFooter": "This receipt is traceable to the payment record in the school's financial register.",
   "fin.print": "Print", "fin.reverse": "Reverse payment", "fin.reverseTitle": "Reverse this payment", "fin.reverseHint": "The payment stays on record as reversed and the invoice balance is restored.",
-  "fin.reverseKind": "Type", "fin.kind.reversal": "Reversal (entered in error)", "fin.kind.refund": "Refund to payer", "fin.balancesHint": "Students with unpaid invoices, largest first.",
+  "fin.reverseKind": "Type", "fin.kind.reversal": "Reversal (entered in error)", "fin.kind.refund": "Refund to payer", "fin.refundReference": "Provider refund reference", "fin.refundReferenceHint": "Required for a refund: the M-Pesa or bank transaction that returned the money. Use Reversal for an entry made in error.", "fin.balancesHint": "Students with unpaid invoices, largest first.",
   "fin.studentsOwing": "Students owing", "fin.guardianPhone": "Guardian phone", "fin.openInvoices": "Open invoices", "fin.noBalances": "No outstanding balances", "fin.noBalancesHint": "Every issued invoice is fully paid.",
   "fin.expensesHint": "School spending. Expenses are voided, never deleted.", "fin.addExpenseCategory": "Add category", "fin.addExpense": "Record expense", "fin.vendor": "Vendor", "fin.voidExpense": "Void expense",
   "fin.noExpenses": "No expenses recorded", "fin.noExpensesHint": "Record an expense to start tracking spending.", "fin.noExpenseCategories": "Add an expense category first.",

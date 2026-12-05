@@ -36,6 +36,6 @@ Every issue review must identify affected rows below, execute the listed protect
 
 1. No feature may be removed to resolve a test or configuration failure.
 2. Security-sensitive behavior changes require a recorded decision and negative regression test.
-3. Migrations 1–65 are immutable. Migrations 66–67 are forward-only guardian-communication and quota-integrity corrections; later corrections use unique forward-only numbers. Historical inventories remain audit chronology.
+3. Existing migrations are immutable. Migrations 66–67 are forward-only guardian-communication and quota-integrity corrections; Section 1 adds candidate migrations 68–73 for tenant authorization and SMS delivery. Verify deployed function drift before applying migration 68. Historical inventories remain audit chronology.
 4. Application checks and PostgreSQL enforcement remain independent boundaries.
 5. Provider doubles prove code behavior only; owner-controlled real-provider acceptance remains separate.

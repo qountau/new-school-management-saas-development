@@ -140,3 +140,17 @@ export async function removeMemberAction(_p: ActionState, fd: FormData): Promise
     return done("msg.saved");
   });
 }
+
+/**
+ * Rotate the staff invite code. The code is a capability: it is shared with
+ * staff by definition, so a leak has to be revocable. Before cycle R8 there was
+ * no way to invalidate one.
+ */
+export async function rotateInviteCodeAction(): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool("settings.manage");
+    await withUser(ctx.userId, (db) => db.query("select public.rotate_school_invite_code($1)", [ctx.schoolId]));
+    revalidatePath("/settings");
+    return done("msg.saved");
+  });
+}

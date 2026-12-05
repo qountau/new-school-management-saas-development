@@ -158,24 +158,14 @@ export async function editGuardianAction(_p: ActionState, fd: FormData): Promise
   });
 }
 
-const linkSchema = z.object({
-  student_id: uuid,
-  record_id: uuid,
-  kind: z.enum(["guardian", "student"]),
-  email,
-});
-
-export async function linkPortalAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+// Portal access is consented, never typed in: staff invite, the account holder
+// claims (src/app/(app)/students/actions.ts generateInvitationLinkAction ->
+// public.claim_guardian_invitation). Kept as a thin, explicitly refused entry
+// point so an old form post fails loudly instead of silently granting access.
+export async function linkPortalAction(_p: ActionState, _fd: FormData): Promise<ActionState> {
   return safe(async () => {
-    const ctx = await requireSchool(["guardians.manage", "students.update"]);
-    need(ctx, "members.manage");
-    const p = parseForm(linkSchema, fd);
-    if (!p.ok) return p.state;
-    await withUser(ctx.userId, (db) =>
-      db.query("select public.link_portal_account($1,$2,$3,$4)", [ctx.schoolId, p.data.kind, p.data.record_id, p.data.email])
-    );
-    revalidatePath(`/students/${p.data.student_id}`);
-    return done("msg.linked");
+    await requireSchool(["guardians.manage", "students.update"]);
+    return { ok: false, messageKey: "err.forbidden", ts: Date.now() };
   });
 }
 

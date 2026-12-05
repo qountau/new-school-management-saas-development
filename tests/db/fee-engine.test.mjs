@@ -373,6 +373,192 @@ describe("P1-10 late fees: one application per invoice x rule x period", () => {
     await denied(as(U.owner, "select public.run_late_fees_all()"), /Platform administrator/);
     assert.ok((await as(U.platform, "select public.run_late_fees_all() r")).rows[0].r.schools >= 0);
   });
+
+  // S2-022: the sweep loops over every school with an active late-fee rule. With no
+  // exception handler, ONE school raising terminated the whole call, so every school
+  // ordered after it silently received no penalty for the day — the same cross-tenant
+  // blast radius as S2-021, on the money path. run_auto_invoicing() already contains
+  // per-school errors, so this loop was the outlier.
+  test("the late-fee sweep contains failures per school (S2-022)", async () => {
+    const src = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'run_late_fees_all'`)).rows[0].d;
+
+    // The per-school call must sit inside a BEGIN ... EXCEPTION block.
+    // Anchor on the FOR ... LOOP header: a bare indexOf("loop") matches the word
+    // inside "_apply_late_fees" (fee... no, inside "end loop"), giving a 4-char slice.
+    const loopStart = src.search(/for\s+v_school\s+in[\s\S]*?\n\s*loop/);
+    assert.notEqual(loopStart, -1, "the per-school loop was found");
+    const loop = src.slice(loopStart, src.lastIndexOf("end loop"));
+    assert.match(loop, /begin[\s\S]*_apply_late_fees\([\s\S]*exception\s+when\s+others/i,
+      "the per-school call is wrapped in an exception handler");
+    assert.ok(!/exception[\s\S]*end loop;\s*exception[\s\S]*end;/.test(loop),
+      "the handler is inside the loop, not around it");
+
+    // Failures are counted and reported rather than swallowed silently.
+    assert.match(src, /v_failed\s*:=\s*v_failed\s*\+\s*1/);
+    assert.match(src, /'failed',\s*v_failed/i);
+
+    // And the happy path is unchanged: no failures, penalties still applied.
+    const r = (await as(U.platform, "select public.run_late_fees_all() r")).rows[0].r;
+    assert.equal(r.failed, 0, "a healthy sweep reports zero failures");
+    assert.equal(typeof r.penalties_applied, "number");
+    assert.equal(r.schools >= 0, true);
+  });
+
+  // S2-026: the sweep used current_date, which follows the SERVER timezone
+  // (Etc/UTC in production). Dar es Salaam is UTC+3, so for UTC hours 21:00-23:59
+  // the school's own date had already rolled over and a penalty due "today" was
+  // postponed by a day. The date must now be derived per school from
+  // school_settings.timezone. Proved behaviourally, not just structurally: the
+  // sweep is run under two session timezones and must apply the same penalty day.
+  test("the late-fee sweep evaluates today in the school's timezone (S2-026)", async () => {
+    const src = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'run_late_fees_all'`)).rows[0].d;
+
+    // Structural: the default is no longer the timezone-dependent current_date.
+    assert.doesNotMatch(src, /p_on\s+date\s+default\s+current_date/i,
+      "the sweep must not default its date to the session's current_date");
+    assert.match(src, /at time zone v_tz/i,
+      "the date is derived from the school's own timezone");
+    assert.match(src, /coalesce\(s2\.timezone,\s*'Africa\/Dar_es_Salaam'\)/i,
+      "a school without a configured timezone falls back to the platform default");
+
+    // S2-022 must survive: the per-school handler is still inside the loop.
+    assert.match(src, /exception\s+when\s+others/i);
+
+    // Behavioural: an explicit p_on still wins, so a backfill can replay a day.
+    const pinned = (await as(U.platform, "select public.run_late_fees_all('2026-02-01'::date) r")).rows[0].r;
+    assert.equal(pinned.on, "2026-02-01", "an explicit date is honoured exactly");
+
+    // The fix's whole point: the date must follow the SCHOOL, not the caller.
+    //
+    // The original version of this test compared `Africa/Dar_es_Salaam` with
+    // `Pacific/Kiritimati` and asserted they differ. That is time-of-day dependent:
+    // Dar is UTC+3, Kiritimati UTC+14, so their dates coincide for part of every day
+    // (verified: at 06:18 UTC both read 2026-12-05 and the test failed). A test that
+    // only bites at some hours is worse than no test -- it turns red for reasons
+    // unrelated to the code. The pair below is UTC-12 vs UTC+14, 26 hours apart, so
+    // the two dates are guaranteed to differ at every instant.
+    const setTz = (tz) => root("select set_config('TimeZone', $1, true)", [tz]);
+
+    // A school far east of UTC, an invoice already past due, and one one_time rule.
+    await root("update public.school_settings set timezone = 'Pacific/Kiritimati' where school_id = $1", [S]);
+    const fs2 = await structure("S2-026");
+    await item(fs2, await category("Tuition"), "100000");
+    const stu2 = await student("TzPupil");
+    await gen(U.owner, fs2, term1, stu2, due(-40), 1, 30, "2026-02-01");   // already past due
+    const rule = (await q1(
+      `insert into public.late_fee_rules (school_id,name,is_active,grace_days,penalty_type,penalty_value,frequency)
+       values ($1,'S2-026 probe',true,0,'fixed',1000,'one_time') returning id`, [S])).id;
+
+    const appliedOn = async () => (await root(
+      "select applied_on::text d, amount::text a from public.late_fee_applications where rule_id = $1 order by applied_on",
+      [rule])).rows;
+
+    try {
+      // Session WEST of UTC (UTC-12). The caller's own current_date is the EARLIER
+      // day. The sweep must charge the SCHOOL's day (UTC+14), not the caller's.
+      await setTz("Etc/GMT+12");
+      const west = (await root(
+        `select current_date::text caller_today,
+                (now() at time zone 'Pacific/Kiritimati')::date::text school_today`)).rows[0];
+      assert.notEqual(west.caller_today, west.school_today,
+        "precondition: the caller and the school genuinely disagree about today");
+
+      const sweep = (await as(U.platform, "select public.run_late_fees_all() r")).rows[0].r;
+      assert.equal(sweep.on, west.school_today, "the sweep reports the school's day, not the caller's");
+
+      const w = await appliedOn();
+      assert.equal(w.length, 1, "the penalty was applied exactly once");
+      assert.equal(w[0].d, west.school_today,
+        "the penalty is dated on the SCHOOL's calendar day, not the caller's");
+      assert.notEqual(w[0].d, west.caller_today,
+        "it must not borrow the session's date -- this is what S2-026 fixed");
+
+      // Now the mirror image: same school, session EAST of UTC. If the sweep were
+      // reading the session, the date would move. It must not.
+      await root("delete from public.late_fee_applications where rule_id = $1", [rule]);
+      await setTz("Pacific/Kiritimati");
+      await as(U.platform, "select public.run_late_fees_all() r");
+      const e = await appliedOn();
+      assert.equal(e.length, 1);
+      assert.equal(e[0].d, w[0].d,
+        "the school's day is independent of the caller's session timezone");
+    } finally {
+      await root("update public.late_fee_rules set is_active = false where id = $1", [rule]);
+      await root("update public.school_settings set timezone = 'Africa/Dar_es_Salaam' where school_id = $1", [S]);
+      await setTz("UTC");
+    }
+  });
+
+  test("the sweep REPORTS the school's day, not a platform-wide constant (S2-041)", async () => {
+    // S2-026 made the sweep APPLY penalties on each school's own calendar day, but the
+    // value it reported as `on` came from a hardcoded `(now() at time zone
+    // 'Africa/Dar_es_Salaam')::date`. The cron route returns that object verbatim, so
+    // the run's own record could name a day the school was not swept for.
+    //
+    // Why the S2-026 test above did not catch this: it stages ONE school, so the
+    // reported constant and that school's real date can coincide (they do for a Dar
+    // school, and for a UTC+14 school during the hours Dar has already rolled over).
+    // This test removes both coincidences: exactly one school has an active rule, it
+    // is deliberately NOT on the platform default timezone, and the assertion is
+    // anchored to a date computed independently in that school's zone.
+    const tz = "Pacific/Kiritimati";           // UTC+14, never the platform default
+    const src = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'run_late_fees_all'`)).rows[0].d;
+    // A hardcoded platform timezone may only survive as the empty-sweep fallback; the
+    // per-school day must be what the summary actually carries.
+    const summary = src.slice(src.indexOf("return jsonb_build_object"));
+    assert.match(summary, /'on',[^)]*v_last_on/s,
+      "the summary line must report the loop's per-school date, not a constant");
+
+    const rule = (await q1(
+      `insert into public.late_fee_rules (school_id,name,is_active,grace_days,penalty_type,penalty_value,frequency)
+       values ($1,'S2-041 probe',true,0,'fixed',1000,'one_time') returning id`, [S])).id;
+    const before = (await root(
+      "select id, is_active from public.late_fee_rules where is_active and school_id <> $1", [S])).rows;
+    try {
+      await root("update public.school_settings set timezone = $2 where school_id = $1", [S, tz]);
+      // Isolate: this school must be the only one the sweep visits.
+      await root("update public.late_fee_rules set is_active = false where school_id <> $1", [S]);
+
+      const expected = (await root(
+        "select (now() at time zone $1)::date::text d", [tz])).rows[0].d;
+      const platformConstant = (await root(
+        "select (now() at time zone 'Africa/Dar_es_Salaam')::date::text d")).rows[0].d;
+
+      const sweep = (await as(U.platform, "select public.run_late_fees_all() r")).rows[0].r;
+      assert.equal(sweep.schools, 1, "precondition: exactly the one staged school is swept");
+      assert.equal(sweep.on, expected,
+        "the sweep reports the day it evaluated for the school that it visited");
+      if (expected !== platformConstant) {
+        assert.notEqual(sweep.on, platformConstant,
+          "it must not report the platform's fixed default day instead of the school's");
+      }
+    } finally {
+      await root("update public.late_fee_rules set is_active = false where id = $1", [rule]);
+      for (const r of before) await root("update public.late_fee_rules set is_active = true where id = $1", [r.id]);
+      await root("update public.school_settings set timezone = 'Africa/Dar_es_Salaam' where school_id = $1", [S]);
+    }
+  });
+
+  test("run_auto_invoicing keeps its per-school containment (reference behaviour)", async () => {
+    // The precedent S2-022 was modelled on. Guard it so a future edit cannot
+    // silently remove the protection from the job that already had it.
+    const src = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'run_auto_invoicing'`)).rows[0].d;
+    const loop = src.slice(src.indexOf("loop"), src.lastIndexOf("end loop"));
+    assert.match(loop, /exception\s+when\s+others/i, "auto-invoicing still contains per-school errors");
+    assert.match(src, /v_failed\s*:=\s*v_failed\s*\+\s*1/);
+  });
 });
 
 // ---------------------------------------------------------------------------

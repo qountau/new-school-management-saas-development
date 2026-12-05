@@ -114,6 +114,7 @@ export const paymentsEn = {
   "pstat.failed": "Failed",
   "pstat.cancelled": "Cancelled",
   "pstat.expired": "Expired",
+  "pstat.refunded": "Refunded",
 
   // Public payment page (/pay/<token>)
   "ppay.title": "School fee payment",
@@ -132,6 +133,7 @@ export const paymentsEn = {
   "ppay.failed": "Payment did not go through",
   "ppay.cancelled": "This request was cancelled",
   "ppay.expired": "This request expired",
+  "ppay.refunded": "This payment was refunded to the payer",
   "ppay.autoRefresh": "This page updates itself automatically.",
   "ppay.checkAgain": "Check again",
   "ppay.receipt": "Receipt number",
@@ -252,6 +254,7 @@ export const paymentsSw: Record<PaymentsKey, string> = {
   "pstat.failed": "Imeshindikana",
   "pstat.cancelled": "Imeghairiwa",
   "pstat.expired": "Imeisha muda",
+  "pstat.refunded": "Imerejeshwa",
 
   // Public payment page (/pay/<token>)
   "ppay.title": "Malipo ya ada ya shule",
@@ -270,6 +273,7 @@ export const paymentsSw: Record<PaymentsKey, string> = {
   "ppay.failed": "Malipo hayakufaulu",
   "ppay.cancelled": "Ombi hili limeghairiwa",
   "ppay.expired": "Muda wa ombi hili umeisha",
+  "ppay.refunded": "Malipo haya yamerejeshwa kwa aliyelipa",
   "ppay.autoRefresh": "Ukurasa huu unajisasisha wenyewe.",
   "ppay.checkAgain": "Kagua tena",
   "ppay.receipt": "Namba ya risiti",

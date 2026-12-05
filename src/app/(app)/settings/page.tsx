@@ -6,7 +6,7 @@ import { EmptyState, PageHeader, Section, Tabs } from "@/components/ui/Blocks";
 import { schoolSettingsData } from "@/dal/admin";
 import { getT, requireSchool } from "@/lib/context";
 import { LANG_LABEL, LANGS } from "@/lib/i18n";
-import { createCampusAction, updateSchoolAction, updateSettingsAction } from "./actions";
+import { createCampusAction, rotateInviteCodeAction, updateSchoolAction, updateSettingsAction } from "./actions";
 import { one, withUser } from "@/lib/db";
 
 const TABS = ["profile", "regional", "campuses"] as const;
@@ -18,9 +18,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as (typeof TABS)[number]) : "profile";
   const { school, settings, campuses } = await schoolSettingsData(ctx);
   
-  // Fetch Invite Code
+  // The invite code is a staff-join capability, so it is not part of the plain
+  // `schools` SELECT grant (migration 20261203000043). It is served only to
+  // callers holding settings.manage, which this page already requires.
   const inviteCode = await withUser(ctx.userId, async (db) => {
-    const res = await one<{ code: string }>(db, "select invite_code as code from public.schools where id = $1", [ctx.schoolId]);
+    const res = await one<{ code: string }>(db, "select public.my_school_invite_code($1) as code", [ctx.schoolId]);
     return res?.code;
   });
 
@@ -36,8 +38,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <h2 className="text-lg font-semibold text-ink">School Invite Code</h2>
           <p className="text-sm text-muted">Share this code only with staff who should request access. Parents use student-specific guardian invitations.</p>
         </div>
-        <div className="rounded-md border border-brand/20 bg-sage px-6 py-3 font-mono text-2xl font-bold tracking-widest text-brand">
-          {inviteCode || "Not generated"}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="rounded-md border border-brand/20 bg-sage px-6 py-3 font-mono text-2xl font-bold tracking-widest text-brand">
+            {inviteCode || "Not generated"}
+          </div>
+          <ActionDialog
+            action={rotateInviteCodeAction}
+            title="Rotate the invite code?"
+            description="The current code stops working immediately. Staff who have not yet requested access will need the new one."
+            trigger="Rotate"
+            submitLabel="Rotate code"
+          />
         </div>
       </div>
 

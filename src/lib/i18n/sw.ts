@@ -88,7 +88,7 @@ export const sw: Record<keyof typeof en, string> = {
   "stu.primaryGuardian": "Mlezi mkuu", "stu.last90": "Siku 90 zilizopita", "stu.resultsLaterTitle": "Matokeo bado hayapatikani",
   "stu.resultsLater": "Matokeo ya masomo yataonekana hapa moduli ya mitihani itakapowashwa kwa shule yako.", "stu.addGuardian": "Ongeza mlezi", "stu.noGuardians": "Hakuna walezi waliorekodiwa",
   "stu.noGuardiansHint": "Ongeza mlezi ili shule iweze kuwasiliana na familia na kutoza ada.", "stu.primary": "Mkuu", "stu.portal": "Ufikiaji wa tovuti", "stu.portalLinked": "Ameunganishwa",
-  "stu.linkPortal": "Unganisha akaunti", "stu.linkPortalHint": "Mtu huyo lazima awe na akaunti tayari. Ataona watoto walioungwa na mlezi huyu pekee.",
+  "stu.linkPortal": "Unganisha akaunti", "stu.linkPortalHint": "Tuma mwaliko: mtu huyo anauganisha kwa kuingia kwake mwenyewe, na ndipo tu ataona watoto walioungwa na mlezi huyu.",
   "stu.docsPrivate": "Nyaraka ni siri kwa wafanyakazi walioidhinishwa.", "stu.noDocs": "Hakuna nyaraka", "stu.docsUploadLater": "Kupakia nyaraka kunahitaji hifadhi salama ya mafaili, ambayo haijawashwa kwenye mazingira haya.",
   "stu.enrolmentHistory": "Historia ya usajili", "stu.noEnrolments": "Hakuna rekodi za usajili", "stu.changeLog": "Kumbukumbu za mabadiliko", "stu.changeLogHint": "Sehemu zipi zilibadilika na lini. Thamani hazihifadhiwi kwenye kumbukumbu.",
 
@@ -135,7 +135,7 @@ export const sw: Record<keyof typeof en, string> = {
   "fin.review": "Hakiki malipo", "fin.confirmTitle": "Thibitisha malipo", "fin.confirmHint": "Angalia taarifa hizi. Malipo yakirekodiwa, mtu aliyeidhinishwa pekee ndiye anaweza kuyabatilisha.", "fin.confirmRecord": "Rekodi malipo",
   "fin.receipt": "Risiti", "fin.receivedFrom": "Imepokelewa kutoka kwa", "fin.issuedAt": "Imetolewa", "fin.appliedTo": "Imewekwa kwenye ankara", "fin.totalReceived": "Jumla iliyopokelewa", "fin.receiptFooter": "Risiti hii inaweza kufuatiliwa hadi rekodi ya malipo kwenye daftari la fedha la shule.",
   "fin.print": "Chapisha", "fin.reverse": "Batilisha malipo", "fin.reverseTitle": "Batilisha malipo haya", "fin.reverseHint": "Malipo yanabaki kwenye rekodi kama yaliyobatilishwa na salio la ankara linarudishwa.",
-  "fin.reverseKind": "Aina", "fin.kind.reversal": "Kubatilisha (yaliingizwa kimakosa)", "fin.kind.refund": "Kurejesha pesa kwa mlipaji", "fin.balancesHint": "Wanafunzi wenye ankara ambazo hazijalipwa, wakubwa kwanza.",
+  "fin.reverseKind": "Aina", "fin.kind.reversal": "Kubatilisha (yaliingizwa kimakosa)", "fin.kind.refund": "Kurejesha pesa kwa mlipaji", "fin.refundReference": "Kumbukumbu ya marejesho ya mtoa huduma", "fin.refundReferenceHint": "Inahitajika kwa marejesho: muamala wa M-Pesa au benki uliorejesha pesa. Tumia Kubatilisha kwa ingizo la kimakosa.", "fin.balancesHint": "Wanafunzi wenye ankara ambazo hazijalipwa, wakubwa kwanza.",
   "fin.studentsOwing": "Wanafunzi wanaodaiwa", "fin.guardianPhone": "Simu ya mlezi", "fin.openInvoices": "Ankara wazi", "fin.noBalances": "Hakuna madeni", "fin.noBalancesHint": "Kila ankara iliyotolewa imelipwa kikamilifu.",
   "fin.expensesHint": "Matumizi ya shule. Matumizi yanabatilishwa, hayafutwi.", "fin.addExpenseCategory": "Ongeza kundi", "fin.addExpense": "Rekodi matumizi", "fin.vendor": "Muuzaji", "fin.voidExpense": "Batilisha matumizi",
   "fin.noExpenses": "Hakuna matumizi yaliyorekodiwa", "fin.noExpensesHint": "Rekodi matumizi ili kuanza kufuatilia gharama.", "fin.noExpenseCategories": "Ongeza kundi la matumizi kwanza.",

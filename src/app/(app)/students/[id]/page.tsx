@@ -13,7 +13,7 @@ import { can, getT, requireSchool } from "@/lib/context";
 import { formatDate, formatDateTime, formatMoney, formatNumber, formatPercent, formatPhone, fullName } from "@/lib/format";
 import type { Key } from "@/lib/i18n";
 import { correctAttendanceAction } from "../../attendance/actions";
-import { addGuardianAction, changeStatusAction, linkPortalAction, editGuardianAction, revokeGuardianAccessAction } from "../actions";
+import { addGuardianAction, changeStatusAction, editGuardianAction, revokeGuardianAccessAction } from "../actions";
 import { rows, withUser } from "@/lib/db";
 import { EnrollDialog } from "@/components/students/enroll-dialog";
 import { GenerateInviteButton } from "@/components/students/generate-invite-button";
@@ -262,12 +262,8 @@ export default async function StudentProfile({ params, searchParams }: { params:
                     </div>
                   ) : can(ctx, "guardians.manage") ? (
                     <div className="flex items-center gap-2">
-                      <ActionDialog action={linkPortalAction} title={t("stu.linkPortal")} description={t("stu.linkPortalHint")} trigger={t("stu.linkPortal")} submitLabel={t("stu.linkPortal")} triggerClassName="btn btn-ghost btn-sm">
-                        <input type="hidden" name="student_id" value={id} />
-                        <input type="hidden" name="record_id" value={g.id} />
-                        <input type="hidden" name="kind" value="guardian" />
-                        <TextField name="email" type="email" label={t("auth.email")} required />
-                      </ActionDialog>
+                      {/* Consent first: the account holder claims an invitation. The old
+                          "type an e-mail address" shortcut no longer grants access. */}
                       <GenerateInviteButton guardianId={g.id} studentId={id} />
                     </div>
                   ) : "—"}
