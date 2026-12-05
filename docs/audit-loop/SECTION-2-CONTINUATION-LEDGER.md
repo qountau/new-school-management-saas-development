@@ -1798,3 +1798,119 @@ proven on a clean cluster and on the upgrade path, not only on the working datab
 and real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
 `BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); `auth:preflight`
 `DATABASE_TARGET_FINGERPRINT` and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
+
+---
+
+## Session 9 — 2026-12-05: continuation baseline
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Repository | `qountau/new-school-management-saas-development` (`origin` verified) |
+| Branch | `arena/d5b46d4e-new-school-management-saas-dev` |
+| Starting HEAD | `a2af0c0` |
+| `origin/master` | `7cef41a` (merge of **PR #39**) |
+| Content diff HEAD ↔ `origin/master` | **none** — identical trees; PR #39 merged `2026-12-05T08:35:50Z` |
+| Session date/time | 2026-12-05 |
+| Node / npm | 22.22.3 / 10.9.8 (`engines: node 22.x`) |
+| Database | disposable PostgreSQL 16 on `127.0.0.1:55432`; `shuledesk_section1_test` |
+| Migrations | 105 |
+| Test baseline | `test:db` **408**, `test` **251**, `test:auth` 13, `test:storage` 9, `test:concurrency` 3 |
+
+**On the prompt's checkpoint `cf6fa5ec…` (recorded again for future sessions):** that commit is the
+merge of **PR #33**, superseded by PRs #34–#39. The current tip `7cef41a` contains every Session 6, 7
+and 8 change. Nothing is missing locally — the branch tree is byte-identical to `origin/master`.
+
+Completed cycles: R1 (S2-001…S2-008), Sessions 3–5 (S2-009…S2-027), Session 6 (S2-028…S2-031),
+Session 7 (S2-032, S2-033), Session 8 (S2-034, S2-035, S2-036). At this baseline no issue is `OPEN`,
+`IN_PROGRESS` or `FIXED_UNVERIFIED`; the outstanding items in §D are environmental or owner-side.
+
+### S2-037 — the verification suite poisoned the plan catalogue it verified against
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-037 |
+| **Severity** | **High** (test isolation; the plan catalogue offered to operators was 21/24 test fixtures, and the suite's own determinism was broken) |
+| **Original problem** | `tests/db/quota-integrity.test.mjs` created three synthetic `subscription_plans` — a `before`-hook `q…`, plus `zero…` and `retired…` created inside tests — and its `after` hook deleted only the first. Two of three leaked on every run. |
+| **Affected files** | `tests/db/quota-integrity.test.mjs`, `tests/db/section2-subscription-entitlements.test.mjs`, new `db/migrations/20261203000062_catalogue_plan_shape_guard.sql` |
+| **Root cause** | Two independent faults. (1) Fixtures created inside `test()` bodies were never registered for cleanup. (2) The `after` hook could not have worked even for the plan it did try to delete: it deleted the **school** row first, which is refused by `school_memberships.school_id ON DELETE RESTRICT` and by "a school must always keep at least one active owner", and every failure was `.catch(()=>{})`-swallowed. A cleanup that cannot fail silently is the whole point of the fix. |
+| **Why it is a real defect, not tidiness** | The two queries that render the plan catalogue — `src/dal/platform.ts:60` and `src/dal/subscription.ts:26` — are `select … where is_active order by sort_order`. Synthetic rows are inserted without `sort_order`, so they take the column default **0** and sort ahead of every real plan. Measured before the fix, that query returned **24 rows: 21 were "Quota test / TZS 0.00 / 20 students" fixtures**, and `trial`, `standard`, `growth` sat at positions 21–23. A platform operator choosing a plan for a school was offered test rows first. |
+| **Honest scope** | CI runs `test:db` on a fresh `postgres:16` service container, so **CI never sees this**. It affects long-lived shared databases and development snapshots/seeds taken from one. It also made `test:db` non-deterministic, which is what exposed S2-038 below. |
+| **Remediation** | (a) Every fixture is registered in a `created` structure and removed in `after`; the hook now reports failures instead of swallowing them. (b) Fixtures set an explicit `sort_order` (999/998/997) so they can never claim the catalogue's leading position. (c) `20261203000062` adds `guard_plan_is_a_product()`: an **ACTIVE, zero-priced plan at the default sort_order** is refused. Free plans are legitimate and pass by setting a real `sort_order`; inactive/retired plans are untouched. The migration **reports** pre-existing residue in a `raise notice` and modifies nothing. |
+| **Regression test** | `tests/db/section2-test-fixture-isolation.test.mjs` (3): every active plan is a real product or a seeded catalogue plan; the exact DAL query returns a real plan first; no synthetic zero-capacity plan is left active. Asserts the invariant, not fixture keys. |
+| **Verification** | Before fix: 2/3 red, naming all 21 leaked rows and `qffdaaafc (Quota test) at 0.00` as the first plan offered. Guard probes (rolled back): fixture shape **refused 23514**; free plan at `sort_order=5` **accepted**; paid plan at default sort **accepted**; inactive fixture **accepted**. After fix on a **pristine** database: quota suite 6/6, isolation 3/3. `test:db` on pristine DB **411/411**. `test:migrations` 39 + **67** upgrade; `test:migrations:populated` pass. |
+| **Commit** | see Session 9 change record |
+| **Status** | **VERIFIED** |
+
+### S2-038 — three entitlement tests only ever passed because of leaked fixtures
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-038 |
+| **Severity** | **Medium** (tests that could not fail were providing false assurance for S2-014) |
+| **Original problem** | `tests/db/section2-subscription-entitlements.test.mjs` selected `the smallest active non-trial plan` from the catalogue and asserted `trial.max_students > that plan`. On a clean database the catalogue is trial 150 / standard 600 / growth 2000, so the smallest non-trial plan is **larger** than trial and the literal assertion `trial > small` can never hold. |
+| **How it stayed green** | Leaked 20-seat fixtures from S2-037 satisfied the precondition. The suite was verifying S2-014's behaviour against **test residue**, and the moment the residue was cleaned (S2-037) it failed 3/7. |
+| **Root cause** | A test whose precondition is "the production catalogue happens to contain a paid plan smaller than trial" — an assumption about live data, not a fact the test establishes. |
+| **Remediation** | The suite now creates the precondition explicitly: one plan `ent_small_plan` (10 students, priced, `sort_order` 900) inside the file's single transaction, resolved by key rather than by "smallest". Nothing survives the suite (the file rolls back in `after`). No production behaviour and no assertion was weakened — the same assertions now run against a precondition that actually exists. |
+| **Regression test** | The suite itself: 7/7 on a pristine database, where it previously scored 4/7. |
+| **Verification** | Pristine DB: `section2-subscription-entitlements` **7/7**; full `test:db` **411/411**. Shared DB: also 7/7 (no longer dependent on residue either way). |
+| **Status** | **VERIFIED** |
+
+**The relationship between these two is the point worth recording.** S2-037 was found by inspecting a
+plan catalogue I had no reason to look at. S2-038 was then found *because* fixing S2-037 removed the
+contamination that had been hiding it: the suite had been green for months for the wrong reason. Both
+fit the same shape — the verification apparatus was passing on residue rather than on evidence — and
+neither would have been visible from a CI run, because CI always starts from an empty cluster.
+
+### Session 9 gate sweep
+
+Node 22.22.3, PostgreSQL 16 on `127.0.0.1:55432`, disposable databases, CI-equivalent environment.
+
+| Gate | Environment | Result | Evidence |
+| --- | --- | --- | --- |
+| `typecheck` | Node 22 | **PASS** | exit 0 |
+| `lint` | Node 22 | **PASS** | exit 0 |
+| `test` | Node 22 | **PASS** | 251 / 0 |
+| `test:db` (pristine DB) | fresh PG 16, 106 migrations | **PASS** | **411 / 0** |
+| `test:db` (shared DB) | PG 16 with residue | **2 fail** | both are S2-037 reporting genuine residue — see note below |
+| `test:auth` | disposable PG 16 | **PASS** | 13 / 0 |
+| `test:storage` | disposable PG 16 | **PASS** | 9 / 0 |
+| `test:concurrency` | disposable PG 16, 2 live sessions | **PASS** | 3 / 0 |
+| `test:migrations` | disposable PG 16 | **PASS** | 39 prerequisite/base + **67** upgrade, canonical contract, idempotent re-run |
+| `test:migrations:populated` | disposable PG 16 | **PASS** | 2 scenarios, 13 row classes, 8 post-upgrade invariants |
+| `check:rls` | disposable PG 16 | **PASS** | exit 0 |
+| `audit:rls` | disposable PG 16 | **PASS** | 0 violations |
+| `runtime:preflight` | least-privilege login | **PASS** | `{"ok":true,"loginVerified":true,"findings":[{"code":"ok"}]}` |
+| `auth:preflight` | disposable PG 16 | **PASS** | exit 0 |
+| `verify:neon-runtime` | — | **BLOCKED_ENVIRONMENT** | exit 2, no reachable hosted non-production branch |
+| `build` | Node 22 | **PASS** | exit 0 |
+
+**The shared-database result is reported honestly rather than hidden.** `test:db` fails 2 of 411 on the
+long-lived development database, and both failures are `section2-test-fixture-isolation` doing its job:
+that database still contains the 21 leaked fixture plans this session identified. It is a local
+environment condition, not a repository defect — a pristine database (which is what CI uses, and what
+any new clone gets) scores **411/411**. The residue cannot be removed here because every leaked plan is
+still referenced by a leaked test school, and `school_memberships.school_id` is `ON DELETE RESTRICT` by
+design; working around that would mean weakening a production guard to tidy a sandbox.
+
+### Session 9 — issue summary
+
+| ID | Severity | Verdict | Status |
+| --- | --- | --- | --- |
+| S2-037 | High | quota suite leaked `subscription_plans` into the shared DB; the operator-facing plan catalogue was 21/24 fixtures, sorted first | **VERIFIED** |
+| S2-038 | Medium | three entitlement tests (S2-014's guards) only passed because of that leaked residue; impossible on a clean catalogue | **VERIFIED** |
+
+No Critical issue. Nothing left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.
+
+### Session 9 change record
+
+- **Changed tests:** `tests/db/quota-integrity.test.mjs` (fixture registry, dependency-ordered cleanup
+  that reports instead of swallowing, explicit `sort_order` on fixtures);
+  `tests/db/section2-subscription-entitlements.test.mjs` (creates its own small paid plan rather than
+  selecting one from live data).
+- **New migration:** `20261203000062_catalogue_plan_shape_guard.sql` (105 → **106**). Transactional,
+  guard-first, reports but never modifies existing rows; rollback = drop trigger + function, lossless.
+- **New test:** `tests/db/section2-test-fixture-isolation.test.mjs` (3).
+- **Untouched by design:** every production money path, all S2-001…S2-008 behaviours, all Section 1
+  work, `docs/audit-loop/SECTION-2-CYCLE-R1.md`, and every already-applied migration.
