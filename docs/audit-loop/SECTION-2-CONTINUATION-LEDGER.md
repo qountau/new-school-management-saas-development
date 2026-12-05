@@ -25,6 +25,10 @@
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
 | Session 4 end | Session 4 commits. **101 migrations**; `test:db` **381/381**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 5 start | HEAD `985154d`, `origin/master` `2e68c58` (PR #36 merged); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 101 migrations, all gates green (`test:db` 381/381). |
+| Session 5 end | HEAD `b4b0732`. **102 migrations**; `test:db` **388/388**; unit 248; new gate `test:concurrency` 3/3. S2-023…S2-026 **VERIFIED**. PR #37 opened. |
+| **Session 6 start** | **2026-12-05 06:18 UTC.** HEAD `b4b0732`; `origin/master` **`e78b6c6`** (PR #37 **merged**). `git merge-base --is-ancestor HEAD origin/master` → true and `git diff --stat HEAD origin/master` **empty**: Session 5's work is fully in master and nothing needed integrating. 102 migrations applied, PG 16.16 :55432, `Etc/UTC`, Node v22.22.3 / npm 10.9.8. |
+| Session 6 baseline result | `typecheck`, `lint`, `test` 248, `test:auth` 13, `test:storage` 9, `test:concurrency` 3 all **PASS**; **`test:db` FAILED 387/388** — the S2-026 test from Session 5, with **no code change** since it passed. Root cause found and fixed as **S2-028**; `test:db` back to **388/388**. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -698,6 +702,32 @@ database instead of bypassing it.
 signature and callback format) remain **NOT VERIFIED** — owner-only. `auth:preflight`'s
 `DATABASE_TARGET_FINGERPRINT` check remains OWNER_ACTION_REQUIRED.
 
+### S2-028 — my own S2-026 regression test was time-of-day dependent
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (test integrity — a test that fails for reasons unrelated to the code is worse than no test) |
+| Found by | Cycle 1 baseline at the start of Session 6: `test:db` came back **387/388** with the S2-026 test red, on a tree whose code had not changed since it last passed |
+| Original problem | The S2-026 test asserted that `Africa/Dar_es_Salaam` (UTC+3) and `Pacific/Kiritimati` (UTC+14) disagree about "today", to prove the sweep no longer reads the session clock. **Those two dates coincide for part of every day.** Measured: over a full UTC day the pair matches for **781 of 1440 minutes (~54%)**. It passed when written at 18:42 UTC and failed at 06:18 UTC the next session, with no code change in between. |
+| Affected files | `tests/db/fee-engine.test.mjs` |
+| Root cause | I proved the *mechanism* at one instant and generalised it — exactly the error I had been auditing elsewhere. The assertion was about the wall clock, not about the behaviour. |
+| Remediation | Replaced the pair with **`Etc/GMT+12` (UTC-12) vs `Pacific/Kiritimati` (UTC+14)** — 26 hours apart, so the two calendar dates can never coincide. Verified exhaustively rather than assumed: sampling **every minute of a full UTC day**, the new pair differs in **0 of 1441** samples, while the old pair matches for **781 of 1440**. |
+| Stronger evidence | The rewritten test is now **behavioural, not textual**. It sets the school to UTC+14, uses an already-overdue invoice and a real `late_fee_rules` row, runs `run_late_fees_all()`, and reads `late_fee_applications.applied_on`. It asserts the penalty is dated on the **school's** calendar day while the caller's session sits on a different day, then repeats from the opposite side of the globe and asserts the applied date does not move. |
+| Bite evidence | Reverting the applied function to `v_on := coalesce(p_on, current_date)` at **06:18 UTC** — the hour at which the old test silently passed — now turns it **red (35/36)**. Restored: **36/36**. |
+| Verification | `test:db` **388/388**. |
+| Status | **VERIFIED** |
+
+### S2-029 — the eight original protections had no single executable contract
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (regression protection — Section 2 exit condition 5 requires S2-001…S2-008 to be rechecked, but there was no single command that answered it) |
+| Original problem | The eight original corrections were protected inside context-specific suites (`section2-money-integrity`, `settlement-concurrency`, `idempotency-key-render`, `online-payments`). Rechecking them meant reading four suites and cross-referencing the ledger — which is exactly the "trust the report, not the code" failure mode this audit exists to prevent. S2-003 in particular had **no test at all**: it was recorded as `NOT_A_DEFECT_WITH_EVIDENCE` and left to prose. |
+| Affected files | `tests/db/section2-protected-contracts.test.mjs` (new, 8 tests) |
+| Remediation | One file that asserts the contracts as **business invariants against the live database** wherever possible, falling back to source inspection only for TypeScript boundaries that need a live provider to exercise. |
+| Coverage | **S2-003** — the `invoices` status CHECK permits only `issued`/`void`, and inserting `'paid'` is refused by the database (`23514`); settlement remains derived, never stored. **S2-002** — a replay returns the *same* payment and creates no second row, while the same key aimed at a *different* invoice is rejected. **S2-006** — the whole-unit amount contract is still enforced inside `create_gateway_order`, while a fractional **manual cash** payment is still accepted (the restriction stays at the provider boundary). **S2-004/005/008** — no `CRON_SECRET` fallback, 503 on missing secret, `Buffer.byteLength(..., "utf8")` on both webhooks (and no `rawText.length` byte measure), idempotency key fixed at render. |
+| Bite evidence | Three independent saboteurs, each restoring cleanly afterwards: (a) reintroduced the `SCHOOL_WEBHOOK_SECRET ?? CRON_SECRET` fallback → **S2-004 red**; (b) added `'paid'` to the invoice status CHECK → **2 tests red**, including the attempt to insert a paid invoice; (c) deleted the cross-invoice guard from `record_payment` → **S2-002 red**. Restored: **8/8 green**. |
+| Verification | `test:db` **396/396**. |
+| Status | **VERIFIED** |
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -1056,6 +1086,8 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-029** | Medium | the S2-001…S2-008 protections had no single executable contract; S2-003 had no test at all | tests/db/section2-protected-contracts.test.mjs (new) | section2-protected-contracts (8) | **VERIFIED** |
+| **S2-028** | Medium | the S2-026 regression test used a timezone pair whose dates coincide for ~54% of every day, so it failed for wall-clock reasons, not code reasons | tests/db/fee-engine.test.mjs | fee-engine (rewritten) | **VERIFIED** |
 | **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` instead of the school's timezone; dormant at the 03:30 UTC schedule | db/migrations/…000058 | fee-engine (+1) | **VERIFIED** |
 | **S2-025** | Medium | a reversed (refunded) invoice is re-payable; the balance view must exclude reversed payments — behaviour correct, contract unpinned | tests only | section2-money-integrity (+1) | **VERIFIED** |
 | **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
