@@ -2242,3 +2242,47 @@ test pass?" check would have shipped it.
 | `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
 | `migrate` from empty | **PASS** | **111** migrations |
 | Production / real provider | **NOT VERIFIED** | out of scope by instruction |
+
+### S2-045 — a lost allowance race left a "queued" reminder in the history that never existed
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-045 |
+| **Severity** | **Medium** — reminder history reports a message that was never sent, and the day's reminder is silently unretryable |
+| **Found by** | Reading `run_reminder_generation`'s own comments against its code, after S2-042. The "belt and braces" comment describes a 54000 overtake; I asked what state that handler leaves behind. |
+| **Original problem** | The reminder_log claim is taken **before** the message_outbox insert (deliberately — S2-018's ordering is what stops a concurrent run double-sending). When `guard_sms_limit()` then raises `54000`, the handler only increments `v_suppressed`; it never corrects the row it already claimed with `status = 'queued'`. |
+| **Two harms** | (1) `reminder_log` says `queued` for a message that does not exist — and reminder history is what an operator reads to answer *"was this parent reminded?"*. (2) The dedup key is `school:invoice:stage:date`, and the claimed row keeps it, so every later run that day hits `ON CONFLICT DO NOTHING` and counts `skipped`; the reminder is never retried even after the allowance frees. |
+| **Measured** | Allowance fully consumed, pre-check forced to report "available" so the real trigger raises — exactly the overtake the comment describes: `{"failed":0,"queued":0,"schools":1,"skipped":0,"suppressed":1}`; `reminder_log` = `[{status: queued, suppress_reason: null}]`; messages actually queued = **0**. |
+| **Lineage** | The **S2-020 class**. S2-020 fixed the mirror case — a suppression that left *no* record — and has a test. This is the same lie in the other direction: a `queued` record naming no queued message. |
+| **Remediation** | `000068`: only the `54000` handler changes. It still increments `v_suppressed`, and now deletes the claimed `queued` row and records a `suppressed` row with the same `:quota` dedup key the pre-check path uses — so both quota paths become indistinguishable in the history — which also releases the day's key so a later run can retry. |
+| **Deliberately unchanged** | The claim still precedes the outbox insert (S2-018's anti-duplicate ordering). The pre-check suppression path is untouched. The `DELETE` is scoped to `status = 'queued'` and this exact dedup key, so a delivered reminder can never be deleted. |
+| **Regression test** | `section2-reminder-generation.test.mjs` → "a lost allowance race leaves no false 'queued' reminder in the history (S2-045)". It saves and restores `_sms_quota_available`'s definition in `finally`, because an earlier draft leaked the stub and broke the suite's own later assertions — caught by running the whole file, not just the new test. |
+| **Verification** | 11/11. Saboteur: re-applying `000065`'s body turns test 8 red and the other ten green; re-applying `000068` returns 11/11. |
+| **Status** | **VERIFIED** |
+
+### Areas probed this session with no defect found
+
+| Area | What I checked | Outcome |
+| --- | --- | --- |
+| Quota / entitlements | `_plan_internal`, `_sms_quota_available`, `guard_student_limit`, `guard_sms_limit` for a school whose subscription points at a now-**deactivated** plan (FK holds, plan inactive, so the lookup resolves to nothing) | **No capacity leak.** `_sms_quota_available` returns **NULL** rather than true, and every guard that branches on it uses `if not <null>` → NULL → treated as false, so it **blocks**. `message_outbox` insert was refused `54000` and the student insert was refused `54000`. The school cannot onboard or send until its plan is fixed — restrictive, not permissive, so no exploit. Recorded rather than "fixed": a NULL-handling cleanup would change entitlement behaviour without evidence of harm, and **S2-044 taught me what happens when I add a guard beyond the evidence.** |
+| Reconciliation queue | `claim_platform_orders_for_reconciliation` | Sound: `for update skip locked`, lease written as `now() + p_lease`, fair round-robin by `rn` |
+| SMS claim | `claim_sms_outbox` | Sound: `for update skip locked`, claim token, revocation-aware fanout preserved |
+| Money-exit functions | `refund_payment`, `reverse_payment`, `void_expense` | Sound: permission first, reason length enforced, provider reference required, `reverse_payment` is the single audited path |
+| Row guards | `payments_guard`, `invoices_guard`, `expenses_guard` | Sound: DELETE refused, monetary columns immutable, one-way status transitions |
+| Unmatched payments | all 13 CHECK constraints on `unmatched_payments` + `record_unmatched_payment` | Sound: `amount > 0`, currency format, reason domain, evidence provenance |
+| Input validation | `record_payment` amount/method/reference/idempotency guards | Sound: positive, 2dp, method allow-list, key length, reference uniqueness |
+
+### Session 11 — gate results (final)
+
+| Gate | Result | Note |
+| --- | --- | --- |
+| typecheck / lint | **PASS** | |
+| `npm test` | **PASS** | 251/251 |
+| `npm run test:db` | **PASS** | **430/430** on a fresh, provisioned database |
+| auth / storage / concurrency | **PASS** | 13/13, 9/9, 3/3 |
+| `test:migrations` | **PASS** | 39 base + **73** upgrade, idempotent |
+| `test:migrations:populated` | **PASS** | |
+| `check:rls` / `audit:rls` | **PASS** | |
+| `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
+| `migrate` from empty | **PASS** | **112** migrations |
+| Production / real provider | **NOT VERIFIED** | out of scope by instruction |

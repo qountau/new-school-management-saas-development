@@ -369,6 +369,105 @@ describe("S2-018 reminder generation", () => {
     assert.equal((await count(breaks)), 0, "the failing school queues nothing");
   });
 
+
+  test("a lost allowance race leaves no false 'queued' reminder in the history (S2-045)", async () => {
+    // The claim is taken BEFORE the outbox insert (S2-018's ordering, which must not
+    // change). When guard_sms_limit() then raises 54000, the handler used to only count
+    // the suppression, leaving the claimed row at status 'queued' for a message that was
+    // never created. Two consequences: the history (what an operator reads to answer "was
+    // this parent reminded?") names a message that does not exist, and the dedup key
+    // school:invoice:stage:date stays taken, so every later run that day is 'skipped' and
+    // the reminder is never retried.
+    //
+    // This reproduces the race the function's own comment describes, without needing a
+    // second session: consume the allowance so the real trigger raises, and make the
+    // pre-check report "available" so execution reaches the guarded insert.
+    const sfx = randomUUID().slice(0, 6);
+    const s = (await root(
+      `insert into public.schools (name, slug, school_type, status)
+       values ($1, $2, 'primary', 'active') returning id`,
+      [`Race ${sfx}`, `race-${sfx}`])).rows[0].id;
+    await root(
+      `insert into public.school_settings (school_id, currency, admission_number_prefix)
+       values ($1, 'TZS', 'ADM')`, [s]);
+    const y = (await root(
+      `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
+       values ($1, '2026', '2026-01-01', '2026-12-31', true) returning id`, [s])).rows[0].id;
+    const st = (await root(
+      `insert into public.students (school_id, first_name, last_name, gender, date_of_birth)
+       values ($1, 'Race', 'Pupil', 'female', '2018-01-01') returning id`, [s])).rows[0].id;
+    const g = (await root(
+      `insert into public.guardians (school_id, full_name, phone)
+       values ($1, 'Race Guardian', '+255700000051') returning id`, [s])).rows[0].id;
+    await root(
+      `insert into public.student_guardians (school_id, student_id, guardian_id, relationship, active)
+       values ($1, $2, $3, 'mother', true)`, [s, st, g]);
+    await root(
+      `insert into public.invoices (school_id, student_id, academic_year_id, invoice_number,
+                                    currency, total_amount, issued_on, due_on, status)
+       values ($1, $2, $3, $4, 'TZS', 90000, current_date - 5, current_date, 'issued')`,
+      [s, st, y, `RACE-${sfx}`]);
+
+    // Silence every other school so only this one is visited.
+    await root("update public.reminder_stages set is_active = false");
+    await root(
+      `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active)
+       values ($1, 'Due today', 0, 1, true)`, [s]);
+
+    // Consume the whole monthly allowance with an unrelated queued message.
+    const max = (await root("select (public._plan_internal($1)).max_sms_per_month m", [s])).rows[0].m;
+    await root(
+      `insert into public.sms_monthly_usage (school_id, usage_month, reserved)
+       values ($1, date_trunc('month', current_date)::date, $2)`, [s, max]);
+
+    // Make the pre-check report "available" so the run reaches the guarded insert and the
+    // real trigger raises 54000 — exactly the overtake the comment describes. The original
+    // definition is saved and restored in `finally`, because this suite's later tests assert
+    // on _sms_quota_available's real behaviour.
+    const originalFn = (await root(
+      `select pg_get_functiondef(p.oid) d from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = '_sms_quota_available'`)).rows[0].d;
+
+    await root("savepoint s2045");
+    let r;
+    try {
+      await root(
+        `create or replace function public._sms_quota_available(p_school uuid) returns boolean
+         language sql set search_path = '' as $$ select true $$`);
+      r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+      // Keep the job's effects: the assertions read them. Committed into the suite's
+      // enclosing transaction, so it still rolls back with everything else.
+      await root("release savepoint s2045");
+    } catch (e) {
+      await root("rollback to savepoint s2045");
+      throw e;
+    } finally {
+      await root(originalFn);
+    }
+
+    // The run must still be contained (S2-042) and must count the suppression.
+    assert.equal(typeof r, "object", "the quota race must not abort the job");
+    assert.equal(r.queued, 0, "nothing was actually queued");
+    assert.equal(r.suppressed >= 1, true, "the suppression is counted");
+
+    // THE REGRESSION: no row may claim to be queued for a message that does not exist.
+    const claimed = (await root(
+      "select count(*)::int n from public.reminder_log where school_id = $1 and status = 'queued'", [s])).rows[0].n;
+    const queuedMessages = (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [s])).rows[0].n;
+    assert.equal(claimed, 0, "the history must not record a reminder that was never queued");
+    assert.equal(queuedMessages, 0);
+
+    // And the day's dedup key must be released, so a later run can still retry.
+    const suppressed = (await root(
+      `select status, suppress_reason from public.reminder_log
+        where school_id = $1 and dedup_key like '%:quota'`, [s])).rows;
+    assert.equal(suppressed.length, 1, "the suppression is recorded with the :quota key");
+    assert.match(suppressed[0].suppress_reason, /message limit/i);
+    assert.equal(suppressed[0].status, "suppressed");
+  });
+
   test("_sms_quota_available gates the allowance and is worker-only", async () => {
     const open = (await root("select public._sms_quota_available($1) a", [school])).rows[0].a;
     assert.equal(open, true, "a school within its allowance reports available");
