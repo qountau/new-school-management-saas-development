@@ -127,10 +127,12 @@ now:
 | R11 blocker | Status | Evidence |
 | --- | --- | --- |
 | No committed Neon runtime evidence (§1.3 row NOT MET) | **STILL OPEN, and now substantiated but not formalised** | The owner reports `runtime-role-contract.test.mjs` 5/5 against a real Neon staging DB. That is genuine progress and it is exactly why this cycle exists. But `npm run verify:neon-runtime` — the instrument built for this row, which refuses a non-`*.neon.tech` endpoint and refuses to emit `verified` without `DATABASE_TARGET_FINGERPRINT` — has **not** been run, and no JSON output has been attached to the repo. The row's own evidence requirement is that instrument's output, not a test transcript. |
-| Vercel production deployment of `master` failing (§1.4) | **RESOLVED** | `master` CI runs are `success` for #39, #40, #41; Vercel reports **pass** on both open PRs. The R11 observation no longer holds. |
+| Vercel production deployment of `master` failing (§1.4) | **STILL OPEN — correction.** I first recorded this as RESOLVED on the strength of `master`'s CI runs being `success` and Vercel passing on PR #41's head. That was too quick. Checked per-commit: `master`'s tip `4b4632c` has Vercel **failure**, and it is a *merge commit whose tree is byte-identical to its green parent* `716609c` (`git diff` is empty). So the production deployment of `master` is genuinely failing, on a tree that previously deployed successfully — see S2-047. Not a code defect, not attributable to this branch, but **not resolved**. |
 
-So one blocker has cleared and one has not. **I am not marking Section 1 CLOSED**, and I want to be
-precise about why, because the distinction is easy to blur:
+So **both blockers remain open**: the Neon attestation has not been produced, and the production
+deployment of `master` is still failing (now shown to be hosting-side rather than code-side). **I am
+not marking Section 1 CLOSED**, and I want to be precise about why, because the distinction is easy to
+blur:
 
 - The *code* evidence for Section 1 is strong and now stronger: R10 + R11 clean, 438 DB tests,
   and a worker-boundary invariant that bites.
@@ -157,9 +159,11 @@ and I will close it in the same breath.
 
 ## 8. Recommendation
 
-1. Merge this branch (PR #42 carries S2-043/044/045 and this migration).
+1. Merge this branch (PR #42 carries S2-043/044/045/046 and this migration).
 2. Run `verify:neon-runtime` against the staging branch and commit the JSON.
-3. Then Section 1 closes — not before.
+3. Inspect the failing Vercel production deployment (`dpl_C8a1add7YJvA1CGicaXwP6ds674S`) —
+   `npx vercel inspect <dpl> --logs` — since an unchanged tree both passes and fails.
+4. Then Section 1 closes — not before, and not on a test transcript standing in for the attestation.
 
 Cycle R14 can then run as the formal closing cycle over the post-R13 tree, with Section 1's exit
 criteria all met rather than all-but-one.
