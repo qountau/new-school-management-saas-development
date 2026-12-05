@@ -3,7 +3,20 @@
 **Date:** 2026-12-03
 **Branch:** `arena/d5b46d4e-new-school-management-saas-dev` (uncommitted; no PR, no deployment)
 **Target:** disposable local PostgreSQL 16.16 on loopback + a CI-equivalent restricted runtime login
-**Verdict:** six of the seven requested evidence items are reproduced and passing; **Neon runtime security is NOT MET** (no hosted non-production database was available). Section 1 is therefore **NOT CLOSED**.
+**Verdict at the time of writing:** six of the seven requested evidence items were reproduced and passing; **Neon runtime security was NOT MET** (no hosted non-production database was available). Section 1 was therefore **NOT CLOSED**.
+
+> **Update — 2026-12-05 (Cycle R14).** The Neon row has since been MET: the operator ran
+> `npm run verify:neon-runtime` against a real hosted staging branch and attached a
+> `{"status":"verified","findings":[]}` artifact (fingerprint `02788e5f…2af20`,
+> `implicitTableGrants: 0`, `rlsTables == rlsEnabled == 93`, `tenantTablesOwnedByLogin: 0`,
+> 114 migrations). Production deployment is also green on three consecutive `master`
+> commits. Every exit condition is MET and **Section 1 is CLOSED**.
+>
+> See `docs/audit-loop/SECTION-1-CYCLE-R14-FORMAL-CLOSING-CYCLE.md` for the full record,
+> including **S2-052**: the verifier that produced that artifact could print a false
+> `verified` with an unenforced privileged-function list. That was fixed before the verdict
+> was accepted, and §3.2 of R14 explains why the artifact still supports the verdict. The
+> rows below are preserved as written, because they are the record of that cycle.
 
 This report answers one question only: for each evidence item the user listed, what was reproduced, where, and what did the assertion actually observe? Every row below names a real test that was executed in this session. Nothing here is inferred from source reading alone, and no provider, production database or hosted environment was contacted.
 

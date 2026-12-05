@@ -18,6 +18,7 @@
 import "dotenv/config";
 import pg from "pg";
 import { databaseTarget, checkDatabaseTargets } from "../src/lib/database-target.ts";
+import { assessAppExecutablePrivilegedFunctions } from "./lib/privileged-function-acl.ts";
 
 const url = (process.env.RUNTIME_DATABASE_URL ?? process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "").trim();
 const authUrl = (process.env.AUTH_DATABASE_URL ?? "").trim();
@@ -146,7 +147,7 @@ try {
 
     // Function ACLs: the privileged worker surfaces must not be callable as the app role.
     const functionAcl = (await client.query(
-      `select p.oid::regprocedure::text signature, has_function_privilege('authenticated', p.oid, 'execute') app_exec
+      `select p.proname, p.oid::regprocedure::text signature, has_function_privilege('authenticated', p.oid, 'execute') app_exec
        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname = 'public'
          and p.proname in ('cleanup_settlement_tokens','claim_sms_outbox','claim_platform_orders_for_reconciliation',
@@ -154,7 +155,12 @@ try {
                            'mark_lapsed_subscriptions_past_due','settle_verified_gateway_order')
        order by signature`,
     )).rows;
-    const tenantCallable = functionAcl.filter((row) => row.app_exec && !String(row.signature).startsWith("settle_verified_gateway_order"));
+    // S2-052: match on proname (search_path independent) and FAIL on anything unexpected.
+    // Before this, a granted worker entry point produced status "verified" with no finding.
+    const privileged = assessAppExecutablePrivilegedFunctions(
+      functionAcl as { proname: string; signature: string; app_exec: boolean }[],
+    );
+    for (const finding of privileged.findings) fail(finding.code, finding.detail);
 
     // The migration ledger must stay unreadable to the runtime login. The operator
     // connection (DATABASE_URL_UNPOOLED) supplies the count when one is provided.
@@ -194,7 +200,8 @@ try {
       rlsTables: rls.tables,
       rlsEnabled: rls.enforced,
       tenantTablesOwnedByLogin: rls.owned,
-      privilegedFunctionsWithAppExecute: tenantCallable.map((row) => row.signature),
+      privilegedFunctionsWithAppExecute: privileged.appExecutable,
+      privilegedFunctionsUnexpected: privileged.unexpected,
       migrationsApplied: ledgerApplied,
       statementSafety: "single read-only transaction; no rows read from business tables, nothing written",
     });

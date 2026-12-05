@@ -2517,3 +2517,73 @@ in this session can stand in for it.
 | `auth:preflight` | PASS |
 | `runtime:preflight` (as the runtime login) | `{"ok":true,"loginVerified":true}` |
 | Production / real provider | **NOT VERIFIED** |
+
+---
+
+## Session 14 — 2026-12-05: Neon row MET, and the verifier had a hole
+
+### S2-052 — the Neon verifier could report a false all-clear
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-052 |
+| **Severity** | **High (instrument)** — Section 1 is closed on this script's verdict. |
+| **Found by** | Reading the attached artifact rather than accepting it. It contained `"privilegedFunctionsWithAppExecute": ["public.settle_verified_gateway_order(text)"]`, which the code's own filter should have excluded. |
+| **Half (a)** | `verify-neon-runtime-acl.mts:157` computed `tenantCallable`, printed it as a field, and **nothing ever read it** — no `fail()` took it as input. A granted worker entry point still produced `"status": "verified"`, `findings: []`. |
+| **Half (b)** | The exclusion was `String(signature).startsWith("settle_verified_gateway_order")` on `oid::regprocedure::text`, which is schema-qualified only when `public` is absent from `search_path`. Measured: default → `settle_verified_gateway_order(text)` (excluded); `search_path='$user'` → `public.settle_verified_gateway_order(text)` (**not** excluded). |
+| **Fix** | `scripts/lib/privileged-function-acl.mts`: match on `proname` (search_path independent) and turn every unexpected app-executable privileged function into a finding via the existing `fail()` path, so the verdict becomes `violation` and exit code 1. The report now also emits `privilegedFunctionsUnexpected`. |
+| **Verification** | `tests/unit/neon-verifier-privileged-functions.test.mjs` **7/7**. End to end: clean DB → no finding; after `grant execute on function public.run_reminder_generation() to authenticated` → `{"code":"privileged_function_app_executable","detail":"run_reminder_generation"}`. |
+| **Status** | **VERIFIED** |
+
+### The Neon row — MET
+
+Artifact accepted after checking its key set and order against what the script emits (all 17
+keys, in order), `migrationsApplied: 114` against `master` (114), `rlsEnabled == rlsTables`
+(93), `implicitTableGrants: 0`, `tenantTablesOwnedByLogin: 0`, and the role shape. Fingerprint
+`02788e5f…2af20`.
+
+**The caveat, stated rather than buried.** The artifact came from the **pre-fix** verifier, and
+its own contents prove its `search_path` omitted `public` — so half (a) was live during that
+run. It cannot by itself prove no privileged worker function was app-executable. It does not
+have to: the printed list was the *complete* app-executable set, and it contains only
+`settle_verified_gateway_order`. Any of the seven worker entry points would have appeared in
+that same array. Re-running the fixed instrument adds `privilegedFunctionsUnexpected: []` and
+costs one connection; recommended, not made a condition, because the evidence already answers it.
+
+### R14 — zero new application findings
+
+`anon` → 0 definers · PUBLIC-executable functions 0 · RLS 93/93 tenant tables · worker edges
+closed · each worker keeps its own cron entry point · 9-arg `record_payment` usable ·
+settlement partial-credit intact.
+
+**A mistake in my own method, recorded:** my first probe reported "RLS missing on 1 of 94
+tables". It counted every `relkind='r'` relation rather than tenant tables; the one flagged was
+`schema_migrations`, the operator ledger, which correctly has no RLS and grants SELECT to no
+application role (`42501` on direct read). I verified the privileges before moving on rather
+than suppressing the number or "fixing" a non-defect.
+
+### Section 1 — CLOSED
+
+All five exit conditions MET (browser E2E only in CI, as recorded). Full record:
+`docs/audit-loop/SECTION-1-CYCLE-R14-FORMAL-CLOSING-CYCLE.md`.
+
+Closing Section 1 means: no known Critical/High tenant-boundary defect in the audited code,
+with the mechanisms that could hide one either tested or asserted at migration time. It does
+**not** mean the code is free of all bugs. Still outside this section's evidence and tracked
+separately: **production credentials and a real payment provider have never been exercised**
+(every AzamPay path ran against a provider double — `NOT VERIFIED`); browser E2E was not run in
+this sandbox; and **Section 2 continues**.
+
+### Session 14 gate results
+
+| Gate | Result |
+| --- | --- |
+| `test:db` | **455/455** on a fresh, provisioned 114-migration build |
+| `npm test` | **263/263** |
+| `test:migrations` | 39 base + 75 upgrade |
+| typecheck / lint / build | PASS |
+| auth / storage / concurrency | 13/13, 9/9, 3/3 |
+| `check:rls` / `audit:rls` / `test:migrations:populated` | PASS |
+| `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
+| Vercel (master `3dde8cd`, `0abb87d`, `7b11b4d`) | success, success, success |
+| Real provider / production credentials | **NOT VERIFIED** |
