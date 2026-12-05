@@ -1939,3 +1939,98 @@ does not reject the real `trial`/`standard`/`growth` catalogue.
 **Exit condition 13 respected.** What CI confirms is code verification. Production and real-provider
 acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains `BLOCKED_ENVIRONMENT`;
 `auth:preflight` fingerprint and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
+
+---
+
+## Session 10 — 2026-12-05: the owner's Neon workaround, audited
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Starting HEAD | `2e18243` |
+| `origin/master` | **`aa96877`** — PR #40 merged, then a direct commit to master |
+| Content diff HEAD ↔ master | `aa96877` only: an edit to `db/migrations/20261203000045_worker_least_privilege_lockdown.sql` |
+| Node / npm | 22.22.3 / 10.9.8 |
+| Database | disposable PostgreSQL 16 on `127.0.0.1:55432` |
+| Migrations at baseline | 106 |
+
+### S2-039 — the worker lockdown's "final verification" verifies one of the seven things it sets
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-039 |
+| **Severity** | **High** on a hosted branch (a worker role can hold `BYPASSRLS` and the system reports itself locked down); Low locally |
+| **Original problem** | `20261203000045` applies seven role attributes in one `alter role … noinherit nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls` statement, then verifies **only `rolinherit`**. Commit `aa96877` wrapped that statement in `exception when insufficient_privilege then raise notice … 'relying on final verification.'` because the Neon branch owner lacks `CREATEROLE`. That is only safe if the final verification covers what the skipped statement sets. It does not. |
+| **Affected files** | `db/migrations/20261203000045_worker_least_privilege_lockdown.sql` (owner's file — **not edited by this session**), new `db/migrations/20261203000063_worker_lockdown_full_verification.sql`, new `tests/db/section2-worker-lockdown-verification.test.mjs` |
+| **Root cause** | The verification block queries `where rolname in (…) and rolinherit`. `rolinherit` has been `false` on all three worker roles since creation, so that predicate can never be true on a healthy or unhealthy cluster alike — it is vacuous. Meanwhile `rolsuper`, `rolbypassrls`, `rolcanlogin`, `rolcreatedb`, `rolcreaterole` and `rolreplication` are set by the same statement and checked nowhere. |
+| **Proof** | Rolled-back probe: with `sms_service` carrying `BYPASSRLS` and `rolinherit = false`, the migration's only attribute check sees **0 violations**, so the migration commits and the role keeps `BYPASSRLS`. On the hosted branch the ALTER is skipped on *every* run by design, so nothing ever corrects it. `BYPASSRLS` makes every RLS policy in the system inapplicable to that role. |
+| **Remediation** | New forward migration `20261203000063` (the owner's file is applied and must not be edited). It (1) re-asserts the attributes best-effort, tolerating `insufficient_privilege` for exactly the reason `aa96877` does; then (2) verifies **all seven** and raises `42501` naming every offending attribute if any is wrong — deliberately **not** wrapped in an exception handler, so the failure is loud and fails in the direction of refusing to migrate rather than refusing to lock down; and (3) exposes `public.assert_worker_roles_least_privileged()`, executable by `postgres` only, for preflight reuse. |
+| **Regression test** | `tests/db/section2-worker-lockdown-verification.test.mjs` (4): no worker carries an elevated attribute; `BYPASSRLS` specifically absent; the lockdown *chain* references all seven columns; and the database **refuses** to certify a role holding `BYPASSRLS` (behavioural, exercised in a rolled-back transaction). |
+| **Verification** | Test 4/4. Saboteur (drop the check function) → test 4 red; restored → 4/4. Fresh database: **107** migrations apply; `test:migrations` 39 + **68** upgrade, idempotent re-run. |
+| **Status** | **VERIFIED** (local). The hosted-branch state of the worker roles is `OWNER_ACTION_REQUIRED` — see S2-040. |
+
+### S2-040 — a direct edit to an applied migration now blocks `npm run migrate` on the owner's Neon branch
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-040 |
+| **Severity** | **High** (documentation/workflow blocker: the branch can no longer migrate) |
+| **Original problem** | `aa96877` edited `20261203000045` after it had already been applied to the owner's Neon database. `scripts/lib/migrate.mjs:56` enforces an integrity checksum per applied migration and throws `Migration integrity failure: … checksum changed after application`. |
+| **Proof** | Reproduced locally by restoring the pre-edit checksum in `public.schema_migrations` for that file: `npm run migrate` → `Migration integrity failure: 20261203000045_worker_least_privilege_lockdown.sql checksum changed after application`. This is exactly the state of any environment that applied `000045` before `aa96877`, which includes the owner's hosted branch. |
+| **Why the guard exists** | It is correct and must not be weakened: it is what stops an already-applied migration from silently diverging between environments. The defect is the workflow that produced it, not the guard. |
+| **Remediation** | **Owner action**, because it requires privileged access to the hosted branch and a judgement about that environment's history. The safe, auditable options are: (a) `update public.schema_migrations set checksum = <new sha256> where name = '20261203000045_…'` after confirming the applied body matches the file — i.e. recording the edit deliberately; or (b) on a disposable/reseeded branch, re-apply from a clean cluster. What must **not** happen is deleting the `schema_migrations` row to force re-application, because `000045` is not idempotent enough to re-run blind and the guard would be bypassed twice over. The new `20261203000063` deliberately avoids the same trap by being a *new* file. |
+| **Status** | **OWNER_ACTION_REQUIRED** |
+
+**Recorded plainly:** the owner's change was a reasonable response to a real privilege problem, and the
+diagnosis in its comment ("if the role is already NOINHERIT, the verification will pass") is accurate
+about `rolinherit` specifically. What it missed is that `rolinherit` was already false *by
+construction*, so the verification was never going to say anything at all. The correction adds the
+missing half rather than reverting the workaround: on a branch owner who genuinely lacks `CREATEROLE`,
+tolerating the failed `ALTER` is the only option — but the outcome must then be proven, not assumed.
+
+### S2-041 — the late-fee sweep reports a different date than the one it charged on
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-041 |
+| **Severity** | **Medium** (wrong audit record; no incorrect money is charged) |
+| **Found by** | Running the full DB suite on a freshly provisioned database. The failure is date-dependent, which is why it had survived previous sessions. |
+| **Original problem** | `20261203000058` (the S2-026 fix) computes the sweep date per school inside the loop — `v_on := coalesce(p_on, (now() at time zone v_tz)::date)` — and passes that to `_apply_late_fees`. But the JSON it returns builds `'on'` from `coalesce(p_on, (now() at time zone 'Africa/Dar_es_Salaam')::date)`, a hardcoded platform timezone. |
+| **Consequence** | The applied penalty and the reported date come from two different calendars. `src/app/api/cron/late-fees/route.ts` returns the object verbatim, so the run's own record can name a day the school was not swept for. Measured on a UTC+14 school while Dar es Salaam was still on the previous date: school day `2026-12-06`, reported `on` `2026-12-05`. |
+| **Evidence it is an unfinished edit, not a design choice** | `000058`'s own header states the intent: *"The 'on' field is now the per-school date of the LAST school processed."* The literal predates the change and the summary line was not carried along with it. |
+| **Why S2-026's test missed it** | That test stages **one** school, then compares the reported value against *that same school's* date. With a single school the constant and the school's real date may coincide — they always do for a Dar school, and they do for a UTC+14 school whenever Dar has already rolled over. A one-tenant assertion cannot distinguish "per-school" from "platform-constant". |
+| **Remediation** | New forward migration `20261203000064` (forward-only: `000058` is on `master` and applied). The loop remembers the date of the last school it visited and the summary reports that; the hardcoded timezone survives only as the empty-sweep fallback. Two deliberate details: the date is recorded **before** `_apply_late_fees`, so a school whose application raises (contained by S2-022) still contributes the day it was attempted for; and an empty sweep keeps its previous result rather than returning null. |
+| **Protected contracts re-checked** | S2-022 per-school `begin … exception when others`, `v_failed` counting and the `raise warning` are byte-for-byte unchanged. S2-026 still looks the timezone up inside the loop, still honours an explicit `p_on` exactly, and still falls back to `Africa/Dar_es_Salaam` for a school with no settings row — the regression test asserts on those patterns in the function body. Signature unchanged, so the existing grants are preserved and re-asserted. |
+| **Regression test** | `tests/db/fee-engine.test.mjs` → "the sweep REPORTS the school's day, not a platform-wide constant (S2-041)". It stages exactly one rule-carrying school on `Pacific/Kiritimati`, suppresses every other active rule for the duration, and asserts the structural change plus that `sweep.on` equals the date computed independently in that school's zone. Restores all rule states and the school timezone in a `finally`. |
+| **Verification** | Full DB suite **416/416** on a provisioned fresh database (previously 415/415 with this test absent and 414/415 with it failing). Saboteur: re-applying the `000058` body turns test 9 red (and the pre-existing S2-026 test red with it); re-applying `000064` returns to green. |
+| **Status** | **VERIFIED** (local). |
+
+### Environment findings from this session (not defects)
+
+Recorded because they cost real time and are easy to mistake for regressions:
+
+- **`npm run test:db` needs `npm run db:provision-runtime` first.** Without it, `RUNTIME_DATABASE_URL` points at a login that does not exist and 4 acceptance tests fail with messages that read like authorization defects ("the runtime login can read …", "cannot escalate", "sees only its own tenant"). They are **provisioning**, not security, failures. Both logins (`app_runtime` and `shuledesk_app_test`) must be provisioned.
+- **`npm run runtime:preflight` inspects `DATABASE_URL`, not `RUNTIME_DATABASE_URL`.** Run it as `DATABASE_URL="$RUNTIME_DATABASE_URL" npm run runtime:preflight`; run against the owner connection it reports `inherit_enabled`, `elevated_privilege` and missing memberships — all true of an owner login and all irrelevant to the runtime contract.
+- **Long-lived databases accumulate pre-fix residue.** The section-1 development database still holds 21 `Quota test` rows inserted before the S2-037 hook fix; they trip the S2-037 catalogue assertions. The S2-037 detector is working correctly — those rows are exactly what it exists to find, and the `000062` migration deliberately does not delete them. On a fresh database the catalogue assertions pass. **Do not read a stale database's failures as a regression**; establish the state on a fresh one.
+- **One suite was date-dependent.** S2-041 only fails while the platform default and the school's zone disagree about the date, which is a minority of each day. A green run is not evidence here.
+
+### Session 10 gate results
+
+| # | Gate | Result | Note |
+| --- | --- | --- | --- |
+| 1 | `npm run typecheck` | **PASS** | |
+| 2 | `npm run lint` | **PASS** | |
+| 3 | `npm test` | **PASS** | 251/251 |
+| 4 | `npm run test:db` | **PASS** | **416/416** on a fresh, provisioned database |
+| 5 | `npm run test:auth` | **PASS** | 13/13 |
+| 6 | `npm run test:storage` | **PASS** | 9/9 |
+| 7 | `npm run test:concurrency` | **PASS** | 3/3 |
+| 8 | `npm run test:migrations` | **PASS** | 39 base + **69** upgrade, idempotent |
+| 9 | `npm run test:migrations:populated` | **PASS** | |
+| 10 | `npm run check:rls` | **PASS** | |
+| 11 | `npm run audit:rls` | **PASS** | |
+| 12 | `npm run auth:preflight` | **PASS** | |
+| 13 | `npm run runtime:preflight` | **PASS** | against the runtime login (`ok: true`) |
+| 14 | `npm run migrate` from empty | **PASS** | **108** migrations |
+| 15 | Production / real-provider acceptance | **NOT VERIFIED** | out of scope by instruction: no deploys, no real payments |
