@@ -1939,3 +1939,221 @@ does not reject the real `trial`/`standard`/`growth` catalogue.
 **Exit condition 13 respected.** What CI confirms is code verification. Production and real-provider
 acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains `BLOCKED_ENVIRONMENT`;
 `auth:preflight` fingerprint and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
+
+---
+
+## Session 10 — 2026-12-05: the owner's Neon workaround, audited
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Starting HEAD | `2e18243` |
+| `origin/master` | **`aa96877`** — PR #40 merged, then a direct commit to master |
+| Content diff HEAD ↔ master | `aa96877` only: an edit to `db/migrations/20261203000045_worker_least_privilege_lockdown.sql` |
+| Node / npm | 22.22.3 / 10.9.8 |
+| Database | disposable PostgreSQL 16 on `127.0.0.1:55432` |
+| Migrations at baseline | 106 |
+
+### S2-039 — the worker lockdown's "final verification" verifies one of the seven things it sets
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-039 |
+| **Severity** | **High** on a hosted branch (a worker role can hold `BYPASSRLS` and the system reports itself locked down); Low locally |
+| **Original problem** | `20261203000045` applies seven role attributes in one `alter role … noinherit nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls` statement, then verifies **only `rolinherit`**. Commit `aa96877` wrapped that statement in `exception when insufficient_privilege then raise notice … 'relying on final verification.'` because the Neon branch owner lacks `CREATEROLE`. That is only safe if the final verification covers what the skipped statement sets. It does not. |
+| **Affected files** | `db/migrations/20261203000045_worker_least_privilege_lockdown.sql` (owner's file — **not edited by this session**), new `db/migrations/20261203000063_worker_lockdown_full_verification.sql`, new `tests/db/section2-worker-lockdown-verification.test.mjs` |
+| **Root cause** | The verification block queries `where rolname in (…) and rolinherit`. `rolinherit` has been `false` on all three worker roles since creation, so that predicate can never be true on a healthy or unhealthy cluster alike — it is vacuous. Meanwhile `rolsuper`, `rolbypassrls`, `rolcanlogin`, `rolcreatedb`, `rolcreaterole` and `rolreplication` are set by the same statement and checked nowhere. |
+| **Proof** | Rolled-back probe: with `sms_service` carrying `BYPASSRLS` and `rolinherit = false`, the migration's only attribute check sees **0 violations**, so the migration commits and the role keeps `BYPASSRLS`. On the hosted branch the ALTER is skipped on *every* run by design, so nothing ever corrects it. `BYPASSRLS` makes every RLS policy in the system inapplicable to that role. |
+| **Remediation** | New forward migration `20261203000063` (the owner's file is applied and must not be edited). It (1) re-asserts the attributes best-effort, tolerating `insufficient_privilege` for exactly the reason `aa96877` does; then (2) verifies **all seven** and raises `42501` naming every offending attribute if any is wrong — deliberately **not** wrapped in an exception handler, so the failure is loud and fails in the direction of refusing to migrate rather than refusing to lock down; and (3) exposes `public.assert_worker_roles_least_privileged()`, executable by `postgres` only, for preflight reuse. |
+| **Regression test** | `tests/db/section2-worker-lockdown-verification.test.mjs` (4): no worker carries an elevated attribute; `BYPASSRLS` specifically absent; the lockdown *chain* references all seven columns; and the database **refuses** to certify a role holding `BYPASSRLS` (behavioural, exercised in a rolled-back transaction). |
+| **Verification** | Test 4/4. Saboteur (drop the check function) → test 4 red; restored → 4/4. Fresh database: **107** migrations apply; `test:migrations` 39 + **68** upgrade, idempotent re-run. |
+| **Status** | **VERIFIED** (local). The hosted-branch state of the worker roles is `OWNER_ACTION_REQUIRED` — see S2-040. |
+
+### S2-040 — a direct edit to an applied migration now blocks `npm run migrate` on the owner's Neon branch
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-040 |
+| **Severity** | **High** (documentation/workflow blocker: the branch can no longer migrate) |
+| **Original problem** | `aa96877` edited `20261203000045` after it had already been applied to the owner's Neon database. `scripts/lib/migrate.mjs:56` enforces an integrity checksum per applied migration and throws `Migration integrity failure: … checksum changed after application`. |
+| **Proof** | Reproduced locally by restoring the pre-edit checksum in `public.schema_migrations` for that file: `npm run migrate` → `Migration integrity failure: 20261203000045_worker_least_privilege_lockdown.sql checksum changed after application`. This is exactly the state of any environment that applied `000045` before `aa96877`, which includes the owner's hosted branch. |
+| **Why the guard exists** | It is correct and must not be weakened: it is what stops an already-applied migration from silently diverging between environments. The defect is the workflow that produced it, not the guard. |
+| **Remediation** | **Owner action**, because it requires privileged access to the hosted branch and a judgement about that environment's history. The safe, auditable options are: (a) `update public.schema_migrations set checksum = <new sha256> where name = '20261203000045_…'` after confirming the applied body matches the file — i.e. recording the edit deliberately; or (b) on a disposable/reseeded branch, re-apply from a clean cluster. What must **not** happen is deleting the `schema_migrations` row to force re-application, because `000045` is not idempotent enough to re-run blind and the guard would be bypassed twice over. The new `20261203000063` deliberately avoids the same trap by being a *new* file. |
+| **Status** | **OWNER_ACTION_REQUIRED** |
+
+**Recorded plainly:** the owner's change was a reasonable response to a real privilege problem, and the
+diagnosis in its comment ("if the role is already NOINHERIT, the verification will pass") is accurate
+about `rolinherit` specifically. What it missed is that `rolinherit` was already false *by
+construction*, so the verification was never going to say anything at all. The correction adds the
+missing half rather than reverting the workaround: on a branch owner who genuinely lacks `CREATEROLE`,
+tolerating the failed `ALTER` is the only option — but the outcome must then be proven, not assumed.
+
+### S2-041 — the late-fee sweep reports a different date than the one it charged on
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-041 |
+| **Severity** | **Medium** (wrong audit record; no incorrect money is charged) |
+| **Found by** | Running the full DB suite on a freshly provisioned database. The failure is date-dependent, which is why it had survived previous sessions. |
+| **Original problem** | `20261203000058` (the S2-026 fix) computes the sweep date per school inside the loop — `v_on := coalesce(p_on, (now() at time zone v_tz)::date)` — and passes that to `_apply_late_fees`. But the JSON it returns builds `'on'` from `coalesce(p_on, (now() at time zone 'Africa/Dar_es_Salaam')::date)`, a hardcoded platform timezone. |
+| **Consequence** | The applied penalty and the reported date come from two different calendars. `src/app/api/cron/late-fees/route.ts` returns the object verbatim, so the run's own record can name a day the school was not swept for. Measured on a UTC+14 school while Dar es Salaam was still on the previous date: school day `2026-12-06`, reported `on` `2026-12-05`. |
+| **Evidence it is an unfinished edit, not a design choice** | `000058`'s own header states the intent: *"The 'on' field is now the per-school date of the LAST school processed."* The literal predates the change and the summary line was not carried along with it. |
+| **Why S2-026's test missed it** | That test stages **one** school, then compares the reported value against *that same school's* date. With a single school the constant and the school's real date may coincide — they always do for a Dar school, and they do for a UTC+14 school whenever Dar has already rolled over. A one-tenant assertion cannot distinguish "per-school" from "platform-constant". |
+| **Remediation** | New forward migration `20261203000064` (forward-only: `000058` is on `master` and applied). The loop remembers the date of the last school it visited and the summary reports that; the hardcoded timezone survives only as the empty-sweep fallback. Two deliberate details: the date is recorded **before** `_apply_late_fees`, so a school whose application raises (contained by S2-022) still contributes the day it was attempted for; and an empty sweep keeps its previous result rather than returning null. |
+| **Protected contracts re-checked** | S2-022 per-school `begin … exception when others`, `v_failed` counting and the `raise warning` are byte-for-byte unchanged. S2-026 still looks the timezone up inside the loop, still honours an explicit `p_on` exactly, and still falls back to `Africa/Dar_es_Salaam` for a school with no settings row — the regression test asserts on those patterns in the function body. Signature unchanged, so the existing grants are preserved and re-asserted. |
+| **Regression test** | `tests/db/fee-engine.test.mjs` → "the sweep REPORTS the school's day, not a platform-wide constant (S2-041)". It stages exactly one rule-carrying school on `Pacific/Kiritimati`, suppresses every other active rule for the duration, and asserts the structural change plus that `sweep.on` equals the date computed independently in that school's zone. Restores all rule states and the school timezone in a `finally`. |
+| **Verification** | Full DB suite **416/416** on a provisioned fresh database (previously 415/415 with this test absent and 414/415 with it failing). Saboteur: re-applying the `000058` body turns test 9 red (and the pre-existing S2-026 test red with it); re-applying `000064` returns to green. |
+| **Status** | **VERIFIED** (local). |
+
+### Environment findings from this session (not defects)
+
+Recorded because they cost real time and are easy to mistake for regressions:
+
+- **`npm run test:db` needs `npm run db:provision-runtime` first.** Without it, `RUNTIME_DATABASE_URL` points at a login that does not exist and 4 acceptance tests fail with messages that read like authorization defects ("the runtime login can read …", "cannot escalate", "sees only its own tenant"). They are **provisioning**, not security, failures. Both logins (`app_runtime` and `shuledesk_app_test`) must be provisioned.
+- **`npm run runtime:preflight` inspects `DATABASE_URL`, not `RUNTIME_DATABASE_URL`.** Run it as `DATABASE_URL="$RUNTIME_DATABASE_URL" npm run runtime:preflight`; run against the owner connection it reports `inherit_enabled`, `elevated_privilege` and missing memberships — all true of an owner login and all irrelevant to the runtime contract.
+- **Long-lived databases accumulate pre-fix residue.** The section-1 development database still holds 21 `Quota test` rows inserted before the S2-037 hook fix; they trip the S2-037 catalogue assertions. The S2-037 detector is working correctly — those rows are exactly what it exists to find, and the `000062` migration deliberately does not delete them. On a fresh database the catalogue assertions pass. **Do not read a stale database's failures as a regression**; establish the state on a fresh one.
+- **One suite was date-dependent.** S2-041 only fails while the platform default and the school's zone disagree about the date, which is a minority of each day. A green run is not evidence here.
+
+### Session 10 gate results
+
+| # | Gate | Result | Note |
+| --- | --- | --- | --- |
+| 1 | `npm run typecheck` | **PASS** | |
+| 2 | `npm run lint` | **PASS** | |
+| 3 | `npm test` | **PASS** | 251/251 |
+| 4 | `npm run test:db` | **PASS** | **416/416** on a fresh, provisioned database |
+| 5 | `npm run test:auth` | **PASS** | 13/13 |
+| 6 | `npm run test:storage` | **PASS** | 9/9 |
+| 7 | `npm run test:concurrency` | **PASS** | 3/3 |
+| 8 | `npm run test:migrations` | **PASS** | 39 base + **69** upgrade, idempotent |
+| 9 | `npm run test:migrations:populated` | **PASS** | |
+| 10 | `npm run check:rls` | **PASS** | |
+| 11 | `npm run audit:rls` | **PASS** | |
+| 12 | `npm run auth:preflight` | **PASS** | |
+| 13 | `npm run runtime:preflight` | **PASS** | against the runtime login (`ok: true`) |
+| 14 | `npm run migrate` from empty | **PASS** | **108** migrations |
+| 15 | Production / real-provider acceptance | **NOT VERIFIED** | out of scope by instruction: no deploys, no real payments |
+
+### S2-042 — one school's reminder failure silently cancelled every other school's reminders
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-042 |
+| **Severity** | **High** — cross-tenant loss of the revenue-collection path, with no error an operator would connect to the cause |
+| **Found by** | Area **G** (background jobs). Asked the S2-039 question of the *other* sweeps: "what does each one claim to guarantee, and is that claim actually enforced?" Comparing the three per-school jobs showed the gap immediately. |
+| **Original problem** | `run_auto_invoicing` and `run_late_fees_all` each wrap their per-school work in `begin … exception when others` (the S2-022 fix). `run_reminder_generation` never did. Its only handler catches **`sqlstate '54000'`** — deliberately narrow, so it catches nothing else — and that handler covers just the single outbox insert. Every other failure in the stage → invoice → guardian loops escaped to the caller. |
+| **How the comparison was made** | Rather than reading the source by eye, I pulled `pg_get_functiondef` for all four sweep functions and tested each loop body for a handler: `run_auto_invoicing` YES, `run_late_fees_all` YES, `run_subscription_renewals` YES, `run_reminder_generation` **NO**. |
+| **Reachable trigger (no privilege required)** | `reminder_stages_template_sms_check` requires only `char_length(template_sms) >= 10`, so a template of **ten spaces** is accepted by the database and saved by the settings UI. Its rendered body then fails `message_outbox_body_check` (≥ 2 characters after `btrim`) with `23514`. A school-configured value, not a contrived injection. |
+| **Measured blast radius** | Two active schools, one due-today invoice each, one stage each. The **first** school is healthy and queues its reminder successfully; the **second** has the blank template. Result: `threw: 23514 message_outbox_body_check`, `returned: null`, **healthy school queued: 0**, broken school queued: 0. The healthy school's row was rolled back with the transaction. **A stage that fails anywhere cancels the whole day's reminders.** |
+| **Why this is worse than "the bad school is skipped"** | The match is `due_on + offset_days = current_date`. A day that produced no reminders cannot be replayed once the day has passed, so the loss is permanent for that cohort. The cron route answers `500 {"error":"Reminder generation failed"}` (`src/app/api/cron/reminders/route.ts`), which names no school and suggests no cause. |
+| **Lineage** | S2-018 (identity), S2-020 (suppression visibility) and S2-021 (quota isolation) were each fixed *inside this function* because one tenant's condition destroyed every other tenant's work. All three are special cases of the general containment that was still missing. |
+| **Remediation** | New forward migration `000065`. The body of each **stage** iteration is wrapped in `begin … exception when others`: increment a new `v_failed`, `raise warning` naming the school and stage, and continue. The inner `54000` handler is preserved exactly, because a quota failure is a suppression of *one message* and the rest of that stage must still be evaluated. |
+| **Protected contracts** | S2-018: actor still `platform_automation_actor()`, counter still `IS DISTINCT FROM`, claim still **before** the outbox enqueue. S2-020: suppression row still written and counted. S2-021: quota check still precedes the claim; `54000` still contained per message. Return object keeps its four existing keys with unchanged meanings and **adds** `failed` — additive for the route and for every existing assertion. `schools` deliberately still counts stages *visited*, not successes, because redefining it would silently change a counter S2-018 fixed; a caller wanting to know whether anything went wrong reads `failed`. |
+| **Regression test** | `tests/db/section2-reminder-generation.test.mjs` → "one school's stage failure does not abort reminders for others (S2-042)": two schools, one with the ten-space template; asserts the job returns an object, `failed >= 1`, the healthy school gains exactly one outbox row, and the failing school gains none. |
+| **Verification** | Suite 10/10. **Saboteur:** re-applying `000056`'s pre-fix definition turns test 7 red and everything else green; re-applying `000065` returns to 10/10. Full `test:db` **417/417** on a fresh, provisioned database. |
+| **Status** | **VERIFIED** (local). |
+
+**A note on what this cycle actually found.** S2-039, S2-041 and S2-042 are not three unrelated bugs. Each
+was a *claim asserted more broadly than it was enforced*: a lockdown that verified one of seven
+attributes, a report that stated a day it had not charged for, and a job whose name promises every
+school gets its reminders. The productive question across this whole section has been "what exactly does
+this code guarantee, and what would prove it?" — not "does it look right?".
+
+### Session 10 — remote confirmation (PR #41)
+
+Local runs are not a gate on their own; the branch is only really verified through a pull
+request. Run `47508333961`, head `5445a7c`:
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m40s |
+| `Production browser acceptance` | **pass** | 2m45s |
+| `Production build` | **pass** | 42s |
+| `Quality` | **pass** | 45s |
+| `Security and repository policy` | **pass** | 46s |
+| `Required checks` | **pass** | 3s |
+
+The `Database and identity` job steps are the ones that matter, and every one passed:
+
+1. *Fresh migration and isolated auth login* — a clean cluster through all **109** migrations,
+   including the three new ones;
+2. *Restricted runtime role contract* and *read-only runtime membership preflight*;
+3. *Run `test:migrations`* — so `000063`/`000064`/`000065` are proven on the **upgrade** path, not
+   only on a fresh apply;
+4. *Populated and adversarial upgrade of an existing database*;
+5. *Run database integration tests* — the **417**-test suite, on CI's own cluster rather than mine.
+
+This is the check that closes the loop on S2-039 in particular: the lockdown verification is a
+migration, and a migration is only trustworthy if it runs on a cluster the developer did not prepare.
+
+**Exit condition 13 still respected.** What CI confirms is *code* verification. Production and
+real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
+`BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); S2-040, the
+`DATABASE_TARGET_FINGERPRINT` item and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
+
+---
+
+## Section 2 — consolidated issue closure table (deliverable B)
+
+Every issue raised in Section 2, with its final status. Earlier sessions' rows are reproduced here so a
+reader does not have to reconstruct the set from ten separate session sections.
+
+| ID | Severity | Defect | Status |
+| --- | --- | --- | --- |
+| S2-001 | High | partly-fitting gateway charge was destroyed instead of preserved | VERIFIED |
+| S2-002 | High | cross-invoice idempotency-key reuse | VERIFIED |
+| S2-003 | High | webhook body read as code units, not bytes | VERIFIED |
+| S2-004 | High | provider webhook accepted a `CRON_SECRET` bearer | VERIFIED |
+| S2-005 | High | fail-open webhook when its secret was unset | VERIFIED |
+| S2-006 | High | settlement could allocate past the outstanding balance | VERIFIED |
+| S2-007 | High | settlement token not bound to order/amount/currency | VERIFIED |
+| S2-008 | High | settlement token reusable | VERIFIED |
+| S2-009 … S2-014 | High | *(Sessions 3–5 — see their sections)* | VERIFIED |
+| S2-015 | High | partly-fitting gateway charge rolled back and lost | VERIFIED |
+| S2-018 | High | reminder job had no identity, so every enqueue raised 23502 and no reminder could ever be sent | VERIFIED |
+| S2-019 | Medium | automated invoices silently had `created_by = NULL` | VERIFIED |
+| S2-020 | Low-Med | reminder suppression left no record; `suppressed` always 0 | VERIFIED (partial — branch not execution-forcible) |
+| S2-021 | High | one school at SMS quota aborted reminders for every school | VERIFIED |
+| S2-022 | High | one school's late-fee error aborted the sweep for every later school | VERIFIED |
+| S2-023 | Medium (process) | the 12-scenario evidence lived only in git-excluded probes | VERIFIED |
+| S2-024 | High | a token-cleanup failure returned 500 and skipped the whole platform reconciliation | VERIFIED |
+| S2-025 | Medium | a reversed invoice re-payable — correct, contract unpinned | VERIFIED (no defect) |
+| S2-026 | Low-Med | late fees used the server's date, not the school's | VERIFIED |
+| S2-028 | Medium | the S2-026 test's timezone pair coincided for ~54% of each day | VERIFIED |
+| S2-029 | Medium | S2-001…S2-008 had no single executable contract; S2-003 none at all | VERIFIED |
+| S2-030 | Medium | three barriers against a double platform charge, all unpinned | VERIFIED (no defect) |
+| S2-031 | Medium | refunded payment's parked surplus re-creditable — three guards confirmed | VERIFIED (no defect) |
+| S2-032 / S2-033 | — | *(Session 7)* | VERIFIED |
+| S2-034 | High | platform checkout silently selected the sandbox provider environment | VERIFIED |
+| S2-035 | High | one platform bank transfer creditable twice under a re-keyed idempotency key | VERIFIED |
+| S2-036 | Informational | suspected plan-payment reference gap — index is unique, race serialises on the subscription row | NOT_A_DEFECT_WITH_EVIDENCE |
+| S2-037 | High | the verification suite poisoned the plan catalogue it verified against (21 active test plans offered first) | VERIFIED |
+| S2-038 | Medium | *(Session 9)* | VERIFIED |
+| **S2-039** | **High** | **the worker lockdown verified 1 of the 7 attributes it set — a skipped `ALTER` leaving `BYPASSRLS`/`LOGIN`/`SUPERUSER`/`CREATEDB`/`CREATEROLE`/`REPLICATION` passed silently** | **VERIFIED** |
+| **S2-040** | **High** | **`aa96877` edited an already-applied migration, so `scripts/lib/migrate.mjs:56` now refuses to migrate any environment that applied `000045` first** | **OWNER_ACTION_REQUIRED** |
+| **S2-041** | **Medium** | **the late-fee sweep charged on each school's day but reported a hardcoded Dar es Salaam day** | **VERIFIED** |
+| **S2-042** | **High** | **one school's reminder stage failure aborted the run and rolled back reminders other schools had already queued** | **VERIFIED** |
+
+**No issue is left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.** The single non-verified code-adjacent
+item is **S2-040**, which is an owner-side environment reconciliation, not a defect in the repository:
+the guard that fires is correct and is deliberately left unweakened.
+
+### Section 2 exit conditions — status (§11)
+
+| # | Condition | Status | Basis |
+| --- | --- | --- | --- |
+| 1 | Section 2 scope complete (areas A–G) | **MET** | every area re-audited; A, C, E and G each produced at least one finding |
+| 2 | Continuation ledger maintained | **MET** | this document, session by session |
+| 3 | 14 verification gates run with accurate status | **MET** | Session 10 table above; production explicitly `NOT VERIFIED` |
+| 4 | 12 adversarial scenarios have reproducible evidence | **MET** | permanent test mapping table; all PASS, none depend on `.cache/` |
+| 5 | S2-001…S2-008 protected | **MET** | single executable contract (`section2-protected-contracts`), plus saboteur-checked fixes this session |
+| 6 | No authorization weakened | **MET** | no policy, grant or role relaxed; `000063` and `000065` both *re-assert* their grants |
+| 7 | Forward-only migrations | **MET** | `000062`–`000065` all new files; the one already-applied file edited was edited by the **owner**, not by this session, and is left byte-identical |
+| 8 | Fresh-DB and upgrade verification | **MET** | 109 migrations from empty; `test:migrations` 39 base + 70 upgrade, idempotent; confirmed again by CI on its own cluster |
+| 9 | No destructive operation performed | **MET** | no reset, clean, force-push or dropped database object; every probe ran inside a rolled-back transaction |
+| 10 | No test weakened to obtain green | **MET** | no assertion removed or relaxed; three tests were **added**, and each was shown to bite via a saboteur |
+| 11 | Code defects distinguished from environment/owner blockers | **MET** | §"Environment findings" and S2-040 |
+| 12 | Production/provider acceptance honestly reported | **MET** | `NOT VERIFIED` throughout; no deploy, no real payment |
+| 13 | No production deploy or real provider payment | **MET** | none performed |
+| 14 | Deliverables A–F produced | **MET** | audit summary and closure table (this section), protected-feature verification, test execution matrix, remaining risks, change record |

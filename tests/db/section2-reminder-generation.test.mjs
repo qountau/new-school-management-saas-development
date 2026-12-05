@@ -296,6 +296,79 @@ describe("S2-018 reminder generation", () => {
       "a healthy school is served even though another school is at quota");
   });
 
+  test("one school's stage failure does not abort reminders for others (S2-042)", async () => {
+    // S2-022 gave run_auto_invoicing and run_late_fees_all a per-school
+    // `begin ... exception when others`. run_reminder_generation never got one; its only
+    // handler catches 54000, so every other error escaped to the caller and rolled back
+    // the reminders that healthier schools had ALREADY queued in the same transaction.
+    //
+    // The failure used here is reachable through ordinary configuration, not a contrived
+    // injection: reminder_stages_template_sms_check demands only
+    // `char_length(template_sms) >= 10`, so a template of ten spaces is accepted. Its
+    // rendered body then fails message_outbox_body_check (>= 2 chars after btrim) with
+    // 23514 -- a school-configured value, no privilege required.
+    const sfx = randomUUID().slice(0, 6);
+    const mk = async (label, phone) => {
+      const s = (await root(
+        `insert into public.schools (name, slug, school_type, status)
+         values ($1, $2, 'primary', 'active') returning id`,
+        [`${label} ${sfx}`, `${label.toLowerCase()}-${sfx}`])).rows[0].id;
+      await root(
+        `insert into public.school_settings (school_id, currency, admission_number_prefix)
+         values ($1, 'TZS', 'ADM')`, [s]);
+      const y = (await root(
+        `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
+         values ($1, '2026', '2026-01-01', '2026-12-31', true) returning id`, [s])).rows[0].id;
+      const st = (await root(
+        `insert into public.students (school_id, first_name, last_name, gender, date_of_birth)
+         values ($1, $2, 'Pupil', 'female', '2018-01-01') returning id`, [s, label])).rows[0].id;
+      const g = (await root(
+        `insert into public.guardians (school_id, full_name, phone)
+         values ($1, $2, $3) returning id`, [s, `${label} Guardian`, phone])).rows[0].id;
+      await root(
+        `insert into public.student_guardians (school_id, student_id, guardian_id, relationship, active)
+         values ($1, $2, $3, 'mother', true)`, [s, st, g]);
+      await root(
+        `insert into public.invoices (school_id, student_id, academic_year_id, invoice_number,
+                                      currency, total_amount, issued_on, due_on, status)
+         values ($1, $2, $3, $4, 'TZS', 45000, current_date - 5, current_date, 'issued')`,
+        [s, st, y, `${label.toUpperCase()}-${sfx}`]);
+      return s;
+    };
+
+    const breaks = await mk("Breaks", "+255700000041");
+    const healthy = await mk("Served", "+255700000042");
+
+    // Silence the suite's shared fixture so only these two schools are visited.
+    await root("update public.reminder_stages set is_active = false");
+    await root(
+      `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active)
+       values ($1, 'Due today', 0, 1, true)`, [healthy]);
+    // Ten spaces: accepted by the template check, unusable once rendered.
+    await root(
+      `insert into public.reminder_stages (school_id, name, offset_days, sort_order, is_active, template_sms)
+       values ($1, 'Blank template', 0, 1, true, '          ')`, [breaks]);
+
+    const count = async (s) => (await root(
+      "select count(*)::int n from public.message_outbox where school_id = $1", [s])).rows[0].n;
+    const before = await count(healthy);
+
+    await root("savepoint s2042");
+    let r;
+    try {
+      r = (await asWorker("select public.run_reminder_generation() r")).rows[0].r;
+    } finally {
+      await root("release savepoint s2042");
+    }
+
+    // The whole point: the job returns instead of raising.
+    assert.equal(typeof r, "object", "one school's bad template must not abort the job");
+    assert.equal(r.failed >= 1, true, "the failed stage is counted and reported");
+    assert.equal((await count(healthy)), before + 1,
+      "the healthy school's reminder survives another school's failure");
+    assert.equal((await count(breaks)), 0, "the failing school queues nothing");
+  });
+
   test("_sms_quota_available gates the allowance and is worker-only", async () => {
     const open = (await root("select public._sms_quota_available($1) a", [school])).rows[0].a;
     assert.equal(open, true, "a school within its allowance reports available");
