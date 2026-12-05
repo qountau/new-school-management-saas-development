@@ -1775,3 +1775,26 @@ No Critical issue found. No issue is left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERI
   `tests/db/section2-platform-reference-uniqueness.test.mjs` (6).
 - **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md`, every already-applied migration,
   all settlement/amount/idempotency/refund logic, and the S2-001…S2-008 behaviours.
+
+### Session 8 — remote confirmation (PR #39)
+
+CI is a genuine gate on this branch only via a pull request, so the Session 8 work was put through
+one rather than declared verified from local runs alone. Run `47498997351`, head `5608c4e`:
+
+| Check | Result |
+| --- | --- |
+| `Database and identity` | **pass** (1m18s) |
+| `Required checks` | **pass** (2s) |
+| `Quality` | pass (51s) |
+| `Production build` | pass (40s) |
+| `Production browser acceptance` | pass (2m48s) |
+| `Security and repository policy` | pass (36s) |
+
+The `Database and identity` job is the one that matters here: it migrated a **fresh** cluster to 105
+migrations, ran the new partial unique index migration, and passed `test:db` — so S2-035's index is
+proven on a clean cluster and on the upgrade path, not only on the working database.
+
+**Section 2 exit condition 13 respected:** what is confirmed by CI is code verification. Production
+and real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
+`BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); `auth:preflight`
+`DATABASE_TARGET_FINGERPRINT` and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
