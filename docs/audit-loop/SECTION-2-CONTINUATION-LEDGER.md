@@ -1563,3 +1563,51 @@ unchanged from Session 6 and not an application defect). Production and provider
   `docs/audit-loop/SECTION-1-CATALOG.local.json` (regenerated), this ledger.
 - **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md` and every already-applied
   migration.
+
+---
+
+## S2-032 — remote confirmation (PR #38): CI is green for the first time
+
+**Status: VERIFIED (was NOT VERIFIED at the time of the local fix).**
+
+The local proof of S2-032 was on a disposable cluster built to match the CI service container,
+and it left one honest gap: the GitHub run itself. PR #38
+([`#38`](https://github.com/qountau/new-school-management-saas-development/pull/38)) closed it,
+because `on: pull_request` is one of the two triggers.
+
+Run `47496286103`, head `cfbb136`:
+
+| Check | Result | Duration |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m25s |
+| `Required checks` | **pass** | 2s |
+| `Quality` | pass | 41s |
+| `Security and repository policy` | pass | 47s |
+| `Production build` | pass | 36s |
+| `Production browser acceptance` | pass | 2m36s |
+
+Whole run: `completed / success`. The `Database and identity` job ran every step in order —
+`npm run auth:preflight`, read-only runtime membership preflight, restricted runtime role
+contract, `test:migrations`, `test:migrations:populated`, **`Run database integration tests`**,
+`test:auth`, `test:storage` — all green, and the failure-evidence/diagnostics steps were skipped
+because there was no failure to capture. Zero annotations on the job that previously carried two.
+
+This is the meaningful part: the same job that failed on `e78b6c6`, `b4b0732`, `2e68c58` and
+`985154d` — i.e. on **every run in the repository's history** — passes on a fresh cluster. The
+root cause was the provisioning-order dependency, and the outcome no longer depends on ordering.
+
+Two claims testable only by this run are now settled:
+
+- the `42501` on `public.public_gateway_order(text)` was a genuine permission gap and not a
+  mis-scoped test — a fresh CI cluster now grants the runtime login correctly;
+- `Required checks` really is only an aggregator: with its dependency green it passes in 2s
+  without any change to its own logic.
+
+Production and provider acceptance remain **NOT VERIFIED** — nothing was deployed and no real
+payment was made.
+
+### Note for future sessions
+
+CI is a genuine gate on this branch **only via a pull request**. Pushes to `arena/*` produce
+just Vercel checks, which is why the local-only verification in Session 7 was unavoidable at the
+time. If a change touches the database job, open the PR before claiming it is verified.
