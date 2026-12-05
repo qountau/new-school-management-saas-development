@@ -8,10 +8,37 @@ import { done, parseForm, safe } from "@/lib/actions";
 import { getT, requireSchool } from "@/lib/context";
 import { one, withUser } from "@/lib/db";
 import { PAYMENT_METHODS } from "@/dal/finance";
+import { todayIn } from "@/lib/format";
 import { dateStr, money, optDate, optText, text, uuid } from "@/lib/validation";
 
 const refresh = () => { revalidatePath("/finance", "layout"); revalidatePath("/dashboard"); };
-const todayMax = () => new Date(Date.now() + 14 * 3600_000).toISOString().slice(0, 10);
+// S2-054: "today" is the school's own date. The old constant added a flat 14 hours and then
+// took the UTC date, which is right only for UTC+14 -- Dar es Salaam (UTC+3) got a window in
+// which tomorrow was accepted by the form and refused by the database.
+const paymentSchema = (tz: string) =>
+  z.object({
+    student_id: uuid,
+    amount: money,
+    method: z.enum(PAYMENT_METHODS, { message: "v.required" }),
+    reference: z.string().min(2, { message: "v.required" }).max(100, { message: "v.tooLong" }).optional(),
+    received_on: dateStr.refine((v) => v <= todayIn(tz), { message: "v.date" }),
+    payer_name: optText(160),
+    invoice_id: uuid.optional(),
+    idempotency_key: z.string({ message: "v.required" }).min(8, { message: "v.required" }).max(100),
+  });
+
+const expenseSchema = (tz: string) =>
+  z.object({
+    category_id: uuid,
+    description: text(2, 300),
+    vendor: optText(160),
+    amount: money,
+    incurred_on: dateStr.refine((v) => v <= todayIn(tz), { message: "v.date" }),
+  });
+
+/** The database raises 22023 for a date outside the school's period; show it on the field. */
+const isDateError = (e: unknown) =>
+  e instanceof Error && /future date|accounting begins|cannot be dated/i.test(e.message);
 
 export async function createCategoryAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
@@ -65,26 +92,17 @@ export async function generateInvoicesAction(_p: ActionState, fd: FormData): Pro
   });
 }
 
-const paymentSchema = z.object({
-  student_id: uuid,
-  amount: money,
-  method: z.enum(PAYMENT_METHODS, { message: "v.required" }),
-  reference: z.string().min(2, { message: "v.required" }).max(100, { message: "v.tooLong" }).optional(),
-  received_on: dateStr.refine((v) => v <= todayMax(), { message: "v.date" }),
-  payer_name: optText(160),
-  invoice_id: uuid.optional(),
-  idempotency_key: z.string({ message: "v.required" }).min(8, { message: "v.required" }).max(100),
-});
-
 export async function recordPaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
     const ctx = await requireSchool("finance.record_payment");
-    const p = parseForm(paymentSchema, fd);
+    const p = parseForm(paymentSchema(ctx.settings.timezone), fd);
     if (!p.ok) return p.state;
     const d = p.data;
     if (d.method !== "cash" && !d.reference) return { ok: false, errors: { reference: "v.required" }, messageKey: "err.fixFields", ts: Date.now() };
     const row = await withUser(ctx.userId, (db) => one<{ id: string }>(db, "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8,$9) as id",
-      [ctx.schoolId, d.student_id, d.amount, d.method, d.reference ?? null, d.received_on, d.payer_name ?? null, d.idempotency_key, d.invoice_id ?? null]));
+      [ctx.schoolId, d.student_id, d.amount, d.method, d.reference ?? null, d.received_on, d.payer_name ?? null, d.idempotency_key, d.invoice_id ?? null]))
+      .catch((e: unknown) => { if (isDateError(e)) return null; throw e; });
+    if (!row) return { ok: false, errors: { received_on: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
     refresh();
     redirect(`/finance/payments/${row!.id}`);
   });
@@ -159,11 +177,15 @@ export async function createExpenseCategoryAction(_p: ActionState, fd: FormData)
 export async function createExpenseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
     const ctx = await requireSchool("finance.manage_expenses");
-    const p = parseForm(z.object({ category_id: uuid, description: text(2, 300), vendor: optText(160), amount: money, incurred_on: dateStr.refine((v) => v <= todayMax(), { message: "v.date" }) }), fd);
+    const p = parseForm(expenseSchema(ctx.settings.timezone), fd);
     if (!p.ok) return p.state;
     const d = p.data;
-    await withUser(ctx.userId, (db) => db.query("insert into public.expenses (school_id, category_id, description, vendor, amount, currency, incurred_on) values ($1,$2,$3,$4,$5,$6,$7)",
-      [ctx.schoolId, d.category_id, d.description, d.vendor ?? null, d.amount, ctx.settings.currency, d.incurred_on]));
+    // S2-054: the date is the accounting period, and the database is the authority on it.
+    // Surface a refusal on the field instead of failing the whole action.
+    const bad = await withUser(ctx.userId, (db) => db.query("insert into public.expenses (school_id, category_id, description, vendor, amount, currency, incurred_on) values ($1,$2,$3,$4,$5,$6,$7)",
+      [ctx.schoolId, d.category_id, d.description, d.vendor ?? null, d.amount, ctx.settings.currency, d.incurred_on]))
+      .then(() => false, (e: unknown) => { if (isDateError(e)) return true; throw e; });
+    if (bad) return { ok: false, errors: { incurred_on: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
     refresh();
     return done("msg.saved");
   });
