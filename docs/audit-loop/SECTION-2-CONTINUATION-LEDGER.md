@@ -3204,3 +3204,238 @@ Two earlier drafts of this fix were wrong and were measured wrong, not guessed: 
 `is_school_member` (no execute privilege for `sms_service`), the second inverted the
 "worker is not a school member" check into the same function. Both failed loudly, which is why
 the final version only uses functions the worker may call.
+
+---
+
+## Session 20 — the three surfaces around the parking queue
+
+**Severity: High for S2-063 (money leaving with no record), High for S2-062 (a false "Settled"), Medium for S2-064. Status: all fixed and verified. Migrations `…000080`, `…000081`, `…000082`.**
+
+### 1. Is there a UI for the parking queue? — Yes, and it already worked
+
+`/finance/unmatched-payments` (linked from `/finance/payments` as "Unmatched review") lists every
+parked charge with expected vs **provider-confirmed** evidence, a status filter, and a detail page
+with the observations and the decision history. Decisions are `applied`, `refund_required` and
+`dismissed`, each with a mandatory note, written to `unmatched_payment_resolutions` and audited.
+The `late_after_closure` / `closed_period` parks from S2-060 land in exactly that list.
+
+What was **missing** was on the money side, not the review side — see S2-063 and S2-064.
+
+There is one thing the queue does **not** do: it cannot move a charge into a specific open month.
+Applying a charge credits an invoice *now*; the money is dated the day it is recorded, with the
+S2-055 backdating reason. Assigning money to an arbitrary period would be a restatement, which
+this product does not have. Recorded as a deliberate limit, not a gap in the UI.
+
+### 2. Expense approvals — there is no approval workflow at all
+
+`expenses.status` is `recorded | voided`. There is no `submitted`, no `approved`, no approver
+column. Measured on the live schema:
+
+```
+expenses.status check  ->  ('recorded','voided')
+void_expense           ->  requires finance.manage_expenses, i.e. the same permission that creates it
+```
+
+So a bursar with `finance.manage_expenses` can create an expense, and can void their own
+expense with a reason. `headmaster` cannot see expenses at all (`finance.manage_expenses` is held
+by `accountant` and `school_owner` only; the headmaster has `finance.view`, `finance.approve_refund`).
+
+**This is a feature gap, not a defect**, and it is recorded rather than built: a maker-checker
+expense workflow changes who can spend the school's money, and that is a product decision the
+user has not made. The one honest control that exists is the trail — every expense and every void
+is audited, and a void needs a written reason.
+
+### 3. Refunds and the parked queue — two real defects
+
+**S2-062 — parked money was reported as paid.** A parked charge is `gateway_orders.status='paid'`
+with `payment_id = null` (S2-060 needs that so a later poll does not settle it twice). Both
+idempotent replay guards answered from the status alone:
+
+```
+replay settle -> {status:'paid', payment_id:null}   -> webhook.ts answered "Settled"
+```
+
+The school was told the invoice was credited while the money sat in the review queue. The same
+class of lie S2-007 fixed for refunded orders, reintroduced by the park. Fixed by naming the
+parked shape — the queue is authoritative, and a replay answers
+`{status:'unmatched', reason:'awaiting_review'}`, which the caller reports as
+*"held for review; it has not been credited"* (409, EN+SW).
+
+Also closed: a refund decided in the queue left the order saying `paid`, so a replay after a
+refund would claim it was paid. Refunded-in-queue now answers `{status:'rejected',
+reason:'payment_refunded'}`, the same terminal refusal as an order refunded through
+`reverse_payment`.
+
+**S2-063 — "refund required" was a status, not a fact.** A parked charge has no payment row, so
+the normal refund path cannot reach it (`refund_payment(unmatched_id)` answers `P0002`). The
+queue's `refund_required` decision only flipped the row:
+
+```
+resolve_unmatched_payment(id,'refund_required','parent asked for a refund')
+  -> status='refund_required', resolved_at=now()
+  -> no reversal, no provider reference, no amount, no record that money left
+```
+
+If the refund was then done in the M-Pesa app, nothing in this product showed it. Fixed with a
+two-step state machine, mirroring the period close:
+
+| Step | Who | What it records |
+| --- | --- | --- |
+| request (`refund_required`) | `finance.record_payment` (accountant) | intent + note + audit `payments.unmatched_refund_requested` |
+| complete (`complete_unmatched_refund`) | `finance.approve_refund` (headmaster) | provider reference + amount + time + actor + audit `payments.unmatched_refunded` |
+
+A reference is required (4+ chars), a completion cannot be repeated (`55000`), and a
+completeness check makes a reference without a completion impossible. The UI shows the
+completion form only to the holder of `finance.approve_refund`, and shows the recorded reference
+once it exists.
+
+**S2-064 — applying a charge left the order pointing at nothing.** `resolve_unmatched_payment(...,
+'applied', payment)` credited the invoice and closed the queue row but never wrote the payment
+onto `gateway_orders`, so the order kept `payment_id = null` and
+`close_reason = 'closed_period_held_for_review'` forever. Measured: after `applied`, a replay
+still answered `{status:'paid', payment_id:null}` — the amount was right and the reference was
+missing, which is exactly what a later refund needs to reach real money. The applied decision now
+links the payment and clears the review reason.
+
+### Two self-inflicted regressions, caught by the suite
+
+Both were mine, both were caught by existing tests rather than by review:
+
+1. **I granted `authenticated` EXECUTE on `sync_gateway_order`** while re-creating it. S2-050
+   deliberately keeps that allocation core owner-only. Caught by the S2-050 test; the migration
+   now restores the revoke and grants nothing.
+2. **My first "undecided" predicate was too blunt.** "Any pending queue row" fired on the
+   partial-capacity branch (S2-015), which legitimately settles what an invoice absorbs **and**
+   parks the remainder on the same order — and which calls `sync_gateway_order` *after* writing
+   the queue row. Measured: a valid partial settlement answered `awaiting_review` with the order
+   stuck at `pending`. The predicate now names the parked shape (order `paid`, no payment,
+   queue row pending), which is invisible to the internal follow-up and catches the replay.
+
+### Measured evidence
+
+```
+S2-062 replay of a parked order      before {status:'paid',payment_id:null}   after {status:'unmatched',reason:'awaiting_review'}
+        replay after a queue refund  before claimed paid                      after {status:'rejected',reason:'payment_refunded'}
+S2-063 request refund                before status only                        after intent + audit, no money claimed
+        complete without reference   before n/a                               after 22023
+        complete as accountant       before n/a                               after 42501 (needs finance.approve_refund)
+        complete properly            before n/a                               after reference+amount+actor+audit
+        complete twice               before n/a                               after 55000
+S2-064 apply a parked charge         before order.payment_id=null              after linked, close_reason cleared
+```
+
+**Sabotage:** queue guards neutered -> 3 failures; refund completion removed -> 5 failures;
+applied-payment link removed -> 6 failures.
+
+**Regression tests:** `tests/db/section2-parked-money-state.test.mjs` (10) plus an e2e test that
+completes a refund through the UI as the headmaster and asserts the accountant has no such control.
+**Gates on a fresh database (`s20b`, 126 migrations):** db **512/512**, unit **263/263**,
+`typecheck`, `lint`, `next build` clean.
+
+### Not verified, and recorded rather than fixed
+
+- **Production behaviour is NOT VERIFIED.** No real AzamPay callback (the endpoint ignores them by
+  design), no real tenant, no real refund executed against a provider.
+- **Expenses have no approval workflow** — recorded above, deliberately not built.
+- The queue cannot assign a charge to a chosen open month; applying records money today.
+- `complete_unmatched_refund` does not talk to any provider API: it records the reference the
+  operator provides. Whether that reference is genuine is a reconciliation question this cycle
+  did not touch.
+
+### S2-065 — the queue was invisible to the person who must release the money
+
+The first CI run of this cycle failed one browser test: the headmaster saw no
+"Confirm refund completed" button. That was not a locator problem.
+
+The review queue was readable only with `finance.record_payment`, in the **RLS policy** as well as
+the page. The headmaster holds `finance.view` and `finance.approve_refund` but not
+`finance.record_payment`, and alone holds the permission that completes a refund (S2-063). So the
+one person who could finish a refund could not see what needed finishing:
+
+```
+headmaster: finance.view = true, finance.record_payment = false
+select from public.unmatched_payments as the headmaster -> 0 rows (RLS, no error)
+```
+
+Which means S2-063's fix was, in practice, reachable only by the school owner. A silent empty
+list is the worst shape for this bug: no error, no warning, just nothing to do.
+
+Fixed at the source (`…000083`): reading the queue is `finance.view` work; deciding a charge stays
+`finance.record_payment`; completing a refund stays `finance.approve_refund`. The page hides each
+control accordingly, so a headmaster sees the charge and the completion form but no decision form.
+
+Verified the widening did not overreach:
+
+```
+headmaster of school A sees 1 row (A's), not the other school's
+teacher (no finance permissions) sees 0
+owner of school B cannot read A's row
+headmaster can see the charge but resolve_unmatched_payment -> 42501
+```
+
+**Regression tests:** three more in `section2-parked-money-state.test.mjs` (13 total), including a
+cross-school isolation check, and the browser test that found it now completes a refund as the
+headmaster and asserts the accountant has no such control.
+
+### S2-066 — a queue row without an expected amount blanked the whole review page
+
+The refund test could not get past the first assertion: the review page did not render for
+anyone, not just the headmaster. The body was the app's error boundary, so this was a render
+failure, not the permission failure it looked like at first.
+
+`unmatched_payments.expected_amount` and `expected_currency` are **nullable** — the original
+`record_unmatched_payment` inserted neither, and only the evidence-aware writers fill them. The
+detail page called `item.expected_currency.trim()`, and the DAL typed both as non-null strings,
+so the type did not warn anyone. Any row lacking them threw and the page was replaced wholesale.
+
+The webhook and platform-settlement paths (the only callers in `src/`) always pass both, so no
+live traffic could hit this. It was reachable through data that the schema permits, and one bad
+row would hide an entire queue from the people responsible for the money.
+
+**Fix:** the list and detail reads coalesce to the queue row's own `amount` and `currency`, which
+are NOT NULL, so the page can never divide by a missing value.
+
+**Regression tests:** `tests/unit/unmatched-review-render.test.mjs` asserts both queries carry the
+coalesce; reverting the read to the raw nullable columns fails it (measured: 2 pass / 1 fail).
+
+### S2-067 — the headmaster could read the refund queue and had no way to reach it
+
+S2-065 made the queue readable with `finance.view`, which the headmaster holds. The only link to
+it lives on the payments page and was rendered for `finance.record_payment`, which the headmaster
+does not hold. The permission was fixed in the database and the page, but the door was still
+locked — the capability existed and was unreachable.
+
+**Fix:** the link follows the same gate as the page it points at (`finance.view` or
+`finance.record_payment`). Recording a payment stays restricted to `finance.record_payment`.
+
+**Regression tests:** the same file asserts the link's gate and that the refund-completion control
+stays on `finance.approve_refund`. Sabotage: narrowing the link back to `record_payment` fails it
+(measured 2 pass / 1 fail).
+
+### S2-068 — the database test suite was green in the morning and red after 21:00 UTC
+
+While re-verifying, `test:db` went from 515/515 to 463/515 with no product change. The cause was
+the clock, not the code: the school day is `Africa/Dar_es_Salaam` (UTC+3), so between 21:00 and
+24:00 UTC the school's today is the server's tomorrow. Tests that date money with `current_date`
+were then asking `record_payment` for an entry one day in the past, and S2-055 correctly refused
+it as a backdated payment without a reason. Seventeen suites shared the root cause.
+
+This is the test harness disagreeing with the product about what "today" means — S2-026 and
+S2-054 already established that the school's calendar day is the product's day. The tests were
+pinned to the school's zone at connect time (`tests/db/session-timezone.mjs`, loaded by
+`test:db`), not the product changed.
+
+Measured: without the pin, 463/515; with it, **515/515** with the database default deliberately
+reset to UTC, so the pin is doing the work rather than a local database setting.
+
+One test also restored the session to a hardcoded `"UTC"` after deliberately moving it. Because
+the whole file runs inside a single transaction, that leaked into every later test. It now calls
+`reset timezone`.
+
+**Not a product change:** production always passes an explicit date
+(`recordPaymentAction` → `record_payment(..., d.received_on, ...)`), so no user-visible behaviour
+changed here. One latent inconsistency is recorded rather than silently repaired: inside
+`record_payment`, a *missing* date falls back to the server's `current_date` while the future-date
+check uses the school's day, so the two would disagree for three hours a day if a caller ever
+omitted the date. No caller in `src/` does. Not fixed, because an unapplied behaviour change is
+worse than a recorded gap.

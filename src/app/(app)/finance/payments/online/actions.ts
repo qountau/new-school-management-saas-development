@@ -223,6 +223,12 @@ export async function syncOrderAction(_p: ActionState, fd: FormData): Promise<Ac
       if (result.status === 502 || result.status === 500) {
         return { ok: false, messageKey: "err.gateway", ts: Date.now() };
       }
+      // S2-062: 409 means the provider took money we have deliberately NOT credited — a
+      // refund, or a charge still in the review queue. Telling the operator "saved" here
+      // would make them believe the invoice was paid.
+      if (result.status === 409) {
+        return failed("err.heldForReview");
+      }
       // Not yet paid (still processing) — that's fine
     }
 

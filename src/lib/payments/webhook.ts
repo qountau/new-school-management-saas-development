@@ -213,6 +213,14 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
         }
         if (r?.status === "unmatched") {
           const rr = r as { order_status?: string; reason?: string };
+          // S2-062: a charge still in the review queue must never be reported as settled.
+          // Before this, a replay of a parked order answered {status:'paid', payment_id:null}
+          // and this function said "Settled" -- so the school believed the invoice was
+          // credited while the money was still waiting for a human.
+          if (rr.reason === "awaiting_review") {
+            await log(client, config.school_id, orderId, "sync", { reason: rr.reason }, "unmatched-awaiting-review");
+            return { ok: false, status: 409, message: "This charge is still held for review; it has not been credited" };
+          }
           // S2-060: a verified charge that lands in a CLOSED month is parked, and the caller
           // must say so — the money is real and finance has to look at it. Reporting
           // "Settled" here would tell the school the invoice was credited when it was not.

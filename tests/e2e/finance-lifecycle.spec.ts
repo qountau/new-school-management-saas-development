@@ -68,3 +68,47 @@ test("accountant closes a month and only the headmaster can reopen it",async({br
  expect(await query<{status:string}>("select status from public.financial_periods where school_id=$1 and period_year=2026 and period_month=3",[f.school_id])).toEqual([{status:"open"}]);
  await accountant.close();await head.close();
 });
+
+// S2-063: "refund required" is a request. The headmaster sees the completion form on the queue
+// item; the accountant -- who may request it -- never does, and completing it records the
+// provider reference that proves the money went back.
+test("a refund-required charge can only be completed by the headmaster",async({browser})=>{
+ const f=await schoolFixture();
+ // the queue item is created explicitly so this test always runs: a conditionally skipped
+ // assertion would prove nothing
+ // (domain, order_id) is UNIQUE across the whole database, not per school, so the reference
+ // must be unique per run -- a collision here looked like a permission failure, because the
+ // insert error rolled the whole statement away and the page then had nothing to render.
+ const orderRef=`pay999999-e2e${Date.now().toString(36)}`;
+ const [item]=await query<{id:string}>(`insert into public.unmatched_payments
+   (domain,school_id,order_id,amount,currency,reason,status,seen_count,first_seen_at,last_seen_at,
+    resolved_at,resolution_note,expected_amount,expected_currency,provider_amount,provider_currency,
+    evidence_status,evidence_confirmed_at)
+   values ('school_fee',$1,$2,10000,'TZS','late_after_closure','refund_required',1,now(),now(),
+    now(),'parent asked for the money back',10000,'TZS',10000,'TZS','provider_confirmed',now())
+   returning id`,[f.school_id,orderRef]);
+ const href=`/finance/unmatched-payments/${item.id}`;
+
+ const accountant=await browser.newPage();await login(accountant,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await accountant.goto(href);
+ // the accountant CAN read the queue, so this proves the fixture row and the URL are right; if
+ // this fails the problem is the fixture, not the headmaster's permissions
+ // report what the page actually says: a bare heading assertion hides whether we were
+ // redirected, served a 404, or shown a server error
+ const main=await accountant.evaluate(()=>document.querySelector("main")?.innerText??"(no main)");
+ expect({main}).toMatchObject({main:expect.stringContaining(orderRef)});
+ await expect(accountant.getByRole("button",{name:/confirm refund completed/i})).toHaveCount(0);
+
+ const head=await browser.newPage();await login(head,E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD);await head.goto(href);
+ // staged assertions: if the page did not render for the headmaster at all, say so here rather
+ // than failing on the button and leaving the cause ambiguous
+ expect(head.url()).toContain(`/finance/unmatched-payments/${item.id}`);
+ await expect(head.getByRole("heading",{name:new RegExp(`Review ${orderRef}`)})).toBeVisible();
+ await expect(head.getByText(/refund required/i).first()).toBeVisible();
+ await expect(head.getByRole("button",{name:/confirm refund completed/i})).toBeVisible();
+ await head.getByLabel("Provider refund reference").fill("E2E-MPESA-REF-1");
+ await head.getByRole("button",{name:/confirm refund completed/i}).click();
+ await expect(head.getByText(/^Refunded — E2E-MPESA-REF-1/)).toBeVisible();
+ expect(await query<{refund_reference:string}>("select refund_reference from public.unmatched_payments where id=$1",[item.id]))
+   .toEqual([{refund_reference:"E2E-MPESA-REF-1"}]);
+ await accountant.close();await head.close();
+});

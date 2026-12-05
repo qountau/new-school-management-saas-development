@@ -68,6 +68,12 @@ const due = (days) => new Date(Date.now() + days * 86400000).toISOString().slice
 
 before(async () => {
   await c.connect();
+  // The products' "today" is the SCHOOL's calendar day (Africa/Dar_es_Salaam, UTC+3). A test that
+  // dates money with current_date, run when the server clock is still on the previous UTC day,
+  // is asking the product to accept a backdated payment without a reason -- the product refuses,
+  // correctly. Pin the session to the school's timezone so the tests and the product agree on
+  // what "today" means.
+  await c.query("set time zone 'Africa/Dar_es_Salaam'");
   await c.query("begin");
   for (const n of ["platform", "owner", "plain"]) U[n] = await newUser(n);
   await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
@@ -491,7 +497,10 @@ describe("P1-10 late fees: one application per invoice x rule x period", () => {
     } finally {
       await root("update public.late_fee_rules set is_active = false where id = $1", [rule]);
       await root("update public.school_settings set timezone = 'Africa/Dar_es_Salaam' where school_id = $1", [S]);
-      await setTz("UTC");
+      // restore the session to the database's own zone, NOT a hardcoded UTC: this whole file
+      // runs inside one transaction, so a leftover UTC would leak into every later test that
+      // dates money with current_date and make them look like backdated entries.
+      await c.query("reset timezone");
     }
   });
 
