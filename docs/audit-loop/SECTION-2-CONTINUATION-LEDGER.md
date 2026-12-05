@@ -2091,3 +2091,69 @@ migration, and a migration is only trustworthy if it runs on a cluster the devel
 real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
 `BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); S2-040, the
 `DATABASE_TARGET_FINGERPRINT` item and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
+
+---
+
+## Section 2 — consolidated issue closure table (deliverable B)
+
+Every issue raised in Section 2, with its final status. Earlier sessions' rows are reproduced here so a
+reader does not have to reconstruct the set from ten separate session sections.
+
+| ID | Severity | Defect | Status |
+| --- | --- | --- | --- |
+| S2-001 | High | partly-fitting gateway charge was destroyed instead of preserved | VERIFIED |
+| S2-002 | High | cross-invoice idempotency-key reuse | VERIFIED |
+| S2-003 | High | webhook body read as code units, not bytes | VERIFIED |
+| S2-004 | High | provider webhook accepted a `CRON_SECRET` bearer | VERIFIED |
+| S2-005 | High | fail-open webhook when its secret was unset | VERIFIED |
+| S2-006 | High | settlement could allocate past the outstanding balance | VERIFIED |
+| S2-007 | High | settlement token not bound to order/amount/currency | VERIFIED |
+| S2-008 | High | settlement token reusable | VERIFIED |
+| S2-009 … S2-014 | High | *(Sessions 3–5 — see their sections)* | VERIFIED |
+| S2-015 | High | partly-fitting gateway charge rolled back and lost | VERIFIED |
+| S2-018 | High | reminder job had no identity, so every enqueue raised 23502 and no reminder could ever be sent | VERIFIED |
+| S2-019 | Medium | automated invoices silently had `created_by = NULL` | VERIFIED |
+| S2-020 | Low-Med | reminder suppression left no record; `suppressed` always 0 | VERIFIED (partial — branch not execution-forcible) |
+| S2-021 | High | one school at SMS quota aborted reminders for every school | VERIFIED |
+| S2-022 | High | one school's late-fee error aborted the sweep for every later school | VERIFIED |
+| S2-023 | Medium (process) | the 12-scenario evidence lived only in git-excluded probes | VERIFIED |
+| S2-024 | High | a token-cleanup failure returned 500 and skipped the whole platform reconciliation | VERIFIED |
+| S2-025 | Medium | a reversed invoice re-payable — correct, contract unpinned | VERIFIED (no defect) |
+| S2-026 | Low-Med | late fees used the server's date, not the school's | VERIFIED |
+| S2-028 | Medium | the S2-026 test's timezone pair coincided for ~54% of each day | VERIFIED |
+| S2-029 | Medium | S2-001…S2-008 had no single executable contract; S2-003 none at all | VERIFIED |
+| S2-030 | Medium | three barriers against a double platform charge, all unpinned | VERIFIED (no defect) |
+| S2-031 | Medium | refunded payment's parked surplus re-creditable — three guards confirmed | VERIFIED (no defect) |
+| S2-032 / S2-033 | — | *(Session 7)* | VERIFIED |
+| S2-034 | High | platform checkout silently selected the sandbox provider environment | VERIFIED |
+| S2-035 | High | one platform bank transfer creditable twice under a re-keyed idempotency key | VERIFIED |
+| S2-036 | Informational | suspected plan-payment reference gap — index is unique, race serialises on the subscription row | NOT_A_DEFECT_WITH_EVIDENCE |
+| S2-037 | High | the verification suite poisoned the plan catalogue it verified against (21 active test plans offered first) | VERIFIED |
+| S2-038 | Medium | *(Session 9)* | VERIFIED |
+| **S2-039** | **High** | **the worker lockdown verified 1 of the 7 attributes it set — a skipped `ALTER` leaving `BYPASSRLS`/`LOGIN`/`SUPERUSER`/`CREATEDB`/`CREATEROLE`/`REPLICATION` passed silently** | **VERIFIED** |
+| **S2-040** | **High** | **`aa96877` edited an already-applied migration, so `scripts/lib/migrate.mjs:56` now refuses to migrate any environment that applied `000045` first** | **OWNER_ACTION_REQUIRED** |
+| **S2-041** | **Medium** | **the late-fee sweep charged on each school's day but reported a hardcoded Dar es Salaam day** | **VERIFIED** |
+| **S2-042** | **High** | **one school's reminder stage failure aborted the run and rolled back reminders other schools had already queued** | **VERIFIED** |
+
+**No issue is left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.** The single non-verified code-adjacent
+item is **S2-040**, which is an owner-side environment reconciliation, not a defect in the repository:
+the guard that fires is correct and is deliberately left unweakened.
+
+### Section 2 exit conditions — status (§11)
+
+| # | Condition | Status | Basis |
+| --- | --- | --- | --- |
+| 1 | Section 2 scope complete (areas A–G) | **MET** | every area re-audited; A, C, E and G each produced at least one finding |
+| 2 | Continuation ledger maintained | **MET** | this document, session by session |
+| 3 | 14 verification gates run with accurate status | **MET** | Session 10 table above; production explicitly `NOT VERIFIED` |
+| 4 | 12 adversarial scenarios have reproducible evidence | **MET** | permanent test mapping table; all PASS, none depend on `.cache/` |
+| 5 | S2-001…S2-008 protected | **MET** | single executable contract (`section2-protected-contracts`), plus saboteur-checked fixes this session |
+| 6 | No authorization weakened | **MET** | no policy, grant or role relaxed; `000063` and `000065` both *re-assert* their grants |
+| 7 | Forward-only migrations | **MET** | `000062`–`000065` all new files; the one already-applied file edited was edited by the **owner**, not by this session, and is left byte-identical |
+| 8 | Fresh-DB and upgrade verification | **MET** | 109 migrations from empty; `test:migrations` 39 base + 70 upgrade, idempotent; confirmed again by CI on its own cluster |
+| 9 | No destructive operation performed | **MET** | no reset, clean, force-push or dropped database object; every probe ran inside a rolled-back transaction |
+| 10 | No test weakened to obtain green | **MET** | no assertion removed or relaxed; three tests were **added**, and each was shown to bite via a saboteur |
+| 11 | Code defects distinguished from environment/owner blockers | **MET** | §"Environment findings" and S2-040 |
+| 12 | Production/provider acceptance honestly reported | **MET** | `NOT VERIFIED` throughout; no deploy, no real payment |
+| 13 | No production deploy or real provider payment | **MET** | none performed |
+| 14 | Deliverables A–F produced | **MET** | audit summary and closure table (this section), protected-feature verification, test execution matrix, remaining risks, change record |
