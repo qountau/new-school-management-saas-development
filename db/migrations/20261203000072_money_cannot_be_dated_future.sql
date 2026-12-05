@@ -44,7 +44,15 @@
 create or replace function public.money_date_not_after_today()
 returns trigger
 language plpgsql
-security definer
+-- SECURITY INVOKER on purpose: this function only reads. The role test below must answer
+-- "who is writing this row", so it must see the writer's role, not the owner's. Inside a
+-- SECURITY DEFINER function `current_user` becomes the OWNER, and the predicate then
+-- depends on the owner's memberships -- today that is postgres (a member of every role, so
+-- the guard still enforces, which is why this is a hardening and not a live bypass), but a
+-- future definer function owned by a least-privilege role would be silently exempt.
+-- Verified both ways: a definer function writing a future-dated payment is refused under
+-- either setting today, and the regression test keeps it that way.
+security invoker
 set search_path to ''
 as $function$
 declare

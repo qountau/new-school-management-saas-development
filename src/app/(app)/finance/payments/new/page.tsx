@@ -31,6 +31,11 @@ export default async function NewPaymentPage({ searchParams }: { searchParams: P
           <SelectField name="method" label={t("fin.method")} required defaultValue="cash" options={PAYMENT_METHODS.map((x) => ({ value: x, label: t(`method.${x}` as Key) }))} />
           <TextField name="reference" label={t("fin.reference")} hint={t("fin.referenceHint")} maxLength={100} autoComplete="off" />
           <TextField name="payer_name" label={t("fin.payerName")} maxLength={160} />
+          {/* S2-055: only needed when the date is before today; the database refuses a late
+              entry that does not say why. */}
+          <div className="sm:col-span-2">
+            <TextField name="backdate_reason" label={t("fin.lateReason")} hint={t("fin.lateReasonHint")} maxLength={300} />
+          </div>
           <SelectField name="invoice_id" label={t("fin.allocateTo")} placeholder={t("fin.autoAllocate")} hint={t("fin.allocateHint")}
             options={invoices.map((i) => ({ value: i.invoice_id, label: `${i.invoice_number} · ${formatMoney(i.balance, cur, ctx.lang)}` }))} />
         </div>

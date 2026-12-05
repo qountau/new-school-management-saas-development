@@ -2795,3 +2795,109 @@ caught it: `forge probe error: 42703 column s.timezone does not exist`. Fixed by
   one-day window near UTC midnight; today no shipped UI edit path exists and every page derives
   dates through `todayIn(school tz)`, so this is recorded rather than changed.
 - **Real provider / production behaviour: NOT VERIFIED.**
+
+---
+
+## Session 17 — S2-055: backdated money rewrote a reported month in silence
+
+**Severity: High. Status: fixed, verified. Migrations `…000073` (payments), `…000074` (expenses), plus a hardening of `…000072`.**
+
+### Where the audit went
+
+The user asked for two things: ways to **bypass the S2-054 date triggers**, and ways to exploit
+the **lack of Period Close**.
+
+### 1. Can the date triggers be bypassed?
+
+| Vector tried | Result |
+| --- | --- |
+| Writing `payments` directly as `authenticated` | Impossible — `payments` is **SELECT-only**; the RPC is the only door. Pinned by a test. |
+| A **SECURITY DEFINER** function inserting on the caller's behalf | Refused (`22023`). This is the shape of the platform's own write paths, so it was tested explicitly. |
+| The guard being `SECURITY DEFINER` itself | **Hardened.** Under a definer guard, `current_user` becomes the owner and the "is the writer the app role" test depends on the *owner's* memberships. Today the owner is `postgres` (a member of every role), so it still enforced — a latent hazard, not a live bypass. Changed to `SECURITY INVOKER` and pinned by an assertion on `prosecdef`. |
+| Dropping/altering the trigger | Requires owner DDL; not reachable by `authenticated`. |
+
+### 2. Exploiting the missing Period Close
+
+S2-054 stopped money being dated **forward**. Going **backward** was still open, and worse:
+
+```
+record_payment(..., p_received_on => '2026-03-15', 900000, 'cash')  -> ACCEPTED
+March 2026 report                                                    -> 900000
+today's cash report                                                  -> 0
+audit row: action='insert', metadata={}          <- nothing says it was backdated
+```
+
+The school's March report silently differs from the March report it already issued, and the
+only evidence is the row's `created_at` — not the report that changed.
+
+Also measured, about the school-controlled clock: a school may set its own `timezone`, and the
+**maximum** reachable drift of "today" is **+1 day** (`Pacific/Kiritimati`, UTC+14 against a UTC
+server). So the timezone is not a way to bury money — it can only move it by a day, and the
+owner-only RPC is the one that computes it. Recorded, not changed: it is inherent to deriving
+"today" per school.
+
+### The fix — disclosure, not blockage
+
+Money dated before the school's local today must be **justified in words** — the same contract
+`void_invoice`, `adjust_invoice` and `reverse_payment` already impose on every correction. The
+reason is stored on the row (`payments.backdate_reason`, `expenses.backdate_reason`) and the
+audit entry records `received_on`, `entered_on`, `days_back` and the reason, so a past month can
+be explained **from the month that changed**.
+
+Deliberately **not** refused: a school must be able to enter Saturday's takings on Monday, and a
+migrating school must be able to load its history. A same-day entry needs nothing and is never
+marked as late. The property gained is that there is **no silent path**.
+
+The reason travels on a transaction-local setting (`app.money_backdate_reason`) rather than a new
+function parameter, because `record_payment` must keep exactly one signature — see the mistake
+below.
+
+### A mistake I made inside this fix (caught by an existing test)
+
+My first attempt added a tenth parameter to `record_payment` (a `record_payment_late` overload).
+`test:db` went red on **S2-049**: that defect was precisely a ten-argument `record_payment` that
+accepted an allocation cap, and its regression test pins that `record_payment(…, null, <cap>)`
+resolves to **no function at all (42883)**. My overload made that call resolve again — reviving
+the shape of a closed defect. A second attempt (a differently *named* function) broke the "only
+`sync_gateway_order` may reach the capped body" assertion. Final design: **no new function, no
+new parameter**; the action sets the transaction-local reason on the connection it already holds.
+`schema_migrations` then refused to re-apply an edited migration, so I had to reset those three
+entries — the same trap as Session 15, now recorded.
+
+### Verification
+
+| Gate | Result |
+| --- | --- |
+| `tests/db/section2-backdating.test.mjs` | **9/9** |
+| Saboteur (rules removed, expense trigger dropped, guard made definer) | **6 of 9 red**; the 3 "must still work" controls stay green |
+| `test:db` | **478/478** on a fresh, provisioned **118**-migration build (baseline 469, +9) |
+| `npm test` | **263/263** |
+| `test:migrations` / `test:migrations:populated` | PASS / PASS |
+| typecheck / lint | PASS |
+| auth / storage / concurrency | PASS |
+| `check:rls` / `audit:rls` | PASS |
+| `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
+
+### UI: the `22023` contract
+
+`finance/actions.ts` now maps each refusal onto the field that caused it, with a localised
+message (EN + SW), instead of collapsing every date error into "Enter a valid date":
+
+| Database refusal | Field shown | Message key |
+| --- | --- | --- |
+| future date | `received_on` / `incurred_on` | `v.dateFuture` |
+| before the school's accounting | `received_on` / `incurred_on` | `v.dateBeforeAccounting` |
+| late entry with no reason | `backdate_reason` | `v.lateReason` |
+
+Every finance server action is wrapped in `safe()` → `dbError()`, which already returns the
+database's own `22023` sentence as a toast for refusals it cannot attribute to a field. The
+payments form and the expenses dialog gained the optional reason field, so the ordinary
+same-day entry is unchanged.
+
+### Still open (unchanged conclusions)
+
+- **No period close.** The control is now disclosure. A real close (immutable, operator-approved
+  reporting locks) remains a feature, not a silent repair.
+- **Expired academic year** still permits backdating within it — now disclosed.
+- **Timezone drift** ±1 day maximum, measured above.
+- Real provider / production behaviour: **NOT VERIFIED.**

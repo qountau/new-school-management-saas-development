@@ -85,6 +85,13 @@ const record = (invoice, date, amount = 900000, key = `dt-${randomUUID().slice(0
     "select public.record_payment($1,$2,$3,'cash',null,$4::date,'Payer',$5,$6)",
     [S, student, amount, date, key, invoice]);
 
+/** S2-055: a payment dated before today is a late entry and must name its reason. */
+const recordLate = (invoice, date, reason, amount = 900000) =>
+  as(U.owner, "select set_config('app.money_backdate_reason', $1, true)", [reason]).then(() =>
+    as(U.owner,
+      "select public.record_payment($1,$2,$3,'cash',null,$4::date,'Payer',$5,$6)",
+      [S, student, amount, date, `dt-${randomUUID().slice(0, 10)}`, invoice]));
+
 before(async () => {
   await c.connect();
   await c.query("begin");
@@ -141,18 +148,20 @@ describe("S2-054 money cannot be dated outside its period", () => {
 
   test("a payment dated before the school's accounting began is refused", async () => {
     const inv = await newInvoice();
-    const e = await record(inv, "2019-01-01").then(() => null, (err) => err);
+    // Even WITH a reason: the accounting lower bound is not something a sentence can waive.
+    const e = await recordLate(inv, "2019-01-01", "opening balances").then(() => null, (err) => err);
     assert.ok(e, "a payment dated before the academic year must not be recordable");
     assert.equal(e.code, "22023");
     assert.match(e.message, /before this school's accounting begins/i);
+    assert.doesNotMatch(e.message, /needs a reason/i, "the reason rule must not mask the lower bound");
   });
 
   test("the bound is the academic year, not the day the school row was created", async () => {
     // The school is created today but its year began on 2026-01-01: backfilling January
     // must still work. This is the false positive that a naive `created_at` bound caused.
     const inv = await newInvoice();
-    const r = (await record(inv, "2026-01-15", 900000)).rows[0];
-    assert.ok(r, "a date inside the school's own academic year must be accepted");
+    const r = (await recordLate(inv, "2026-01-15", "fees collected before the system went live", 900000)).rows[0];
+    assert.ok(r, "a date inside the school's own academic year must still be accepted");
     const p = await q1(
       `select received_on::text d from public.payments
         where school_id=$1 and received_on = '2026-01-15' order by created_at desc limit 1`, [S]);
@@ -207,21 +216,25 @@ describe("S2-054 money cannot be dated outside its period", () => {
   });
 
   test("an expense cannot be dated in the future or before the accounting began", async () => {
-    const ins = (d) => as(U.owner,
-      `insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on)
-       values ($1,$2,'Ream of paper',75000,'TZS',$3::date)`,
-      [S, category, d]);
+    const ins = (d, reason = null) => {
+      const run = () => as(U.owner,
+        `insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on)
+         values ($1,$2,'Ream of paper',75000,'TZS',$3::date)`,
+        [S, category, d]);
+      return reason === null ? run()
+        : as(U.owner, "select set_config('app.money_backdate_reason', $1, true)", [reason]).then(run);
+    };
 
     const fwd = await ins("2036-01-01").then(() => null, (err) => err);
     assert.ok(fwd, "an expense dated in the future must be refused");
     assert.equal(fwd.code, "22023");
     assert.match(fwd.message, /future date/i);
 
-    const back = await ins("2019-01-01").then(() => null, (err) => err);
+    const back = await ins("2019-01-01", "opening balances").then(() => null, (err) => err);
     assert.ok(back, "an expense dated before the academic year must be refused");
     assert.match(back.message, /accounting begins/i);
 
-    const ok = await ins(String(await localToday()).slice(0, 10)).then(() => true, () => false);
+    const ok = await ins(await localToday()).then(() => true, () => false);
     assert.equal(ok, true, "a same-day expense is still recordable");
   });
 });

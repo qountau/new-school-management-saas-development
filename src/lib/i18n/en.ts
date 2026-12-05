@@ -120,6 +120,7 @@ export const en = {
   "fin.amountDue": "Amount due", "fin.paid": "Paid", "fin.dueOn": "Due date", "fin.issuedOn": "Issued on", "fin.invoiceNo": "Invoice no.", "fin.receiptNo": "Receipt no.", "fin.method": "Method",
   "fin.reference": "Reference", "fin.fees": "Fee structures", "fin.feesHint": "Define what each class pays, then generate invoices for enrolled students.", "fin.addCategory": "Add fee category",
   "fin.addStructure": "Add fee structure", "fin.addItem": "Add fee item", "fin.category": "Fee category", "fin.everyTerm": "Every term", "fin.termHint": "Choose a term to bill this item in that term only.",
+  "fin.lateReason": "Reason for the earlier date", "fin.lateReasonHint": "Required when the date is before today, so a past month can be explained where it changed.",
   "fin.amountHint": "Numbers only, up to 2 decimals.", "fin.structureClassHint": "Leave empty to apply to every class.", "fin.noStructures": "No fee structures", "fin.noStructuresHint": "Create a fee structure, add items, then generate invoices.",
   "fin.noItems": "No fee items yet.", "fin.generate": "Generate invoices", "fin.generateHint": "Creates one invoice per enrolled student. Students who already have one for this term are skipped.",
   "fin.invoicesGenerated": "{n} invoice(s) generated", "fin.noNewInvoices": "No new invoices: every eligible student already has one.", "fin.invoicesFromStructure": "{n} invoice(s) generated from this structure.",
@@ -271,6 +272,8 @@ export const en = {
   "err.pageTitle": "This page could not be loaded", "err.signIn": "The email or password is incorrect.", "err.emailTaken": "An account with this email already exists.",
   "msg.saved": "Saved", "msg.linked": "Portal account linked",
   "v.required": "This field is required.", "v.tooLong": "This is too long.", "v.invalid": "This value is not valid.", "v.email": "Enter a valid email address.", "v.phone": "Enter a valid Tanzanian number, e.g. 0712 345 678.",
+  "v.dateFuture": "Money cannot be dated in the future. Use the day it was actually received.",
+  "v.dateBeforeAccounting": "That date is before this school's accounting begins. Check the year.",
   "v.date": "Enter a valid date.", "v.amount": "Enter an amount greater than zero, with up to 2 decimals.", "v.number": "Enter a valid number.", "v.password": "Use at least 8 characters with letters and numbers.",
   "v.accept": "You must accept to continue.", "v.slug": "Use 3–60 letters, numbers and hyphens.", "v.prefix": "Use 2–8 capital letters or numbers.", "v.endAfterStart": "The end date must be after the start date.",
 

@@ -30,6 +30,29 @@ async function as(user, text, params = []) {
     await c.query("select set_config('request.jwt.claim.sub', '', true)");
   }
 }
+/**
+ * S2-055: money dated before the school's local today now needs a reason for the late entry.
+ * Set the transaction-local reason and record the payment in ONE savepoint, so the setting
+ * cannot leak out of the call (it is transaction-local, and the harness never commits).
+ */
+async function asLate(user, reason, text, params = []) {
+  await c.query("savepoint late");
+  try {
+    await c.query("set local role authenticated");
+    await c.query("select set_config('request.jwt.claim.sub', $1, true)", [user ?? ""]);
+    await c.query("select set_config('app.money_backdate_reason', $1, true)", [reason]);
+    const r = await c.query(text, params);
+    await c.query("release savepoint late");
+    return r;
+  } catch (e) {
+    await c.query("rollback to savepoint late");
+    throw e;
+  } finally {
+    await c.query("reset role");
+    await c.query("select set_config('request.jwt.claim.sub', '', true)");
+    await c.query("select set_config('app.money_backdate_reason', '', true)");
+  }
+}
 /** Run SQL as the database owner (setup / verification only). Savepoint-protected. */
 async function root(text, params = []) {
   await c.query("savepoint r");
@@ -316,15 +339,25 @@ describe("finance integrity", () => {
   test("payment is idempotent: the same key never creates a second payment or receipt", async () => {
     const key = `idem-${tag}-1`;
     const args = [A, s1, "50000.10", "mobile_money", "MPESA123ABC", "2026-02-10", "Parent A", key];
-    const p1 = (await as(U.accountantA, "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8) p", args)).rows[0].p;
-    const p2 = (await as(U.accountantA, "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8) p", args)).rows[0].p;
+    // 2026-02-10 is in the past, so this is a late entry and names its reason (S2-055).
+    const p1 = (await asLate(U.accountantA, "bank statement arrived late", "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8) p", args)).rows[0].p;
+    const p2 = (await asLate(U.accountantA, "bank statement arrived late", "select public.record_payment($1,$2,$3,$4,$5,$6,$7,$8) p", args)).rows[0].p;
     assert.equal(p1, p2);
     assert.equal(Number((await root("select count(*) n from public.payments where idempotency_key=$1", [key])).rows[0].n), 1);
     assert.equal(Number((await root("select count(*) n from public.receipts where payment_id=$1", [p1])).rows[0].n), 1);
     await denied(as(U.accountantA, "select public.record_payment($1,$2,'1.00','cash',null,null,null,$3)", [A, s1, key]), /different payment/);
   });
   test("the same bank/mobile reference cannot be recorded twice", async () => {
-    await denied(as(U.accountantA, "select public.record_payment($1,$2,'1000','mobile_money','mpesa123abc',null,null,$3)", [A, s1, `idem-${tag}-2`]), /unique|duplicate|already been used/i);
+    // A same-day reference is used so the duplicate check, not the late-entry rule, is
+    // what answers here. It gets its own invoice so the balance asserted below is
+    // untouched by this test.
+    const own = (await root(
+      `insert into public.invoices (school_id,student_id,academic_year_id,invoice_number,currency,total_amount,issued_on,due_on,status)
+       values ($1,$2,$3,$4,'TZS',1000,current_date,current_date + 30,'issued') returning id`,
+      [A, s1, year, `DUP-${tag}`])).rows[0].id;
+    const ref = `MPESA-DUP-${tag}`;
+    await as(U.accountantA, "select public.record_payment($1,$2,'1000','mobile_money',$3,current_date,null,$4,$5)", [A, s1, ref, `idem-${tag}-refA`, own]);
+    await denied(as(U.accountantA, "select public.record_payment($1,$2,'1000','mobile_money',$3,current_date,null,$4,$5)", [A, s1, ref, `idem-${tag}-refB`, own]), /unique|duplicate|already been used/i);
   });
   test("allocation, balance, overpayment protection and reversal", async () => {
     const bal = async () => (await root("select balance::text b, payment_status s from public.invoice_balances where invoice_id=$1", [inv1])).rows[0];

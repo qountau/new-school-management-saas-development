@@ -122,7 +122,8 @@ export const sw: Record<keyof typeof en, string> = {
   "fin.amountDue": "Kiasi kinachodaiwa", "fin.paid": "Kilicholipwa", "fin.dueOn": "Tarehe ya mwisho", "fin.issuedOn": "Ilitolewa tarehe", "fin.invoiceNo": "Namba ya ankara", "fin.receiptNo": "Namba ya risiti", "fin.method": "Njia",
   "fin.reference": "Namba ya kumbukumbu", "fin.fees": "Miundo ya ada", "fin.feesHint": "Bainisha kila darasa hulipa nini, kisha tengeneza ankara kwa wanafunzi waliosajiliwa.", "fin.addCategory": "Ongeza aina ya ada",
   "fin.addStructure": "Ongeza muundo wa ada", "fin.addItem": "Ongeza kipengele cha ada", "fin.category": "Aina ya ada", "fin.everyTerm": "Kila muhula", "fin.termHint": "Chagua muhula ili kipengele kitozwe kwenye muhula huo pekee.",
-  "fin.amountHint": "Namba tu, hadi desimali 2.", "fin.structureClassHint": "Acha wazi ili itumike kwa kila darasa.", "fin.noStructures": "Hakuna miundo ya ada", "fin.noStructuresHint": "Tengeneza muundo wa ada, ongeza vipengele, kisha tengeneza ankara.",
+  "fin.amountHint": "Namba tu, hadi desimali 2.",
+  "fin.lateReason": "Sababu ya tarehe ya awali", "fin.lateReasonHint": "Inahitajika tarehe ikiwa kabla ya leo, ili mwezi uliopita uweze kuelezwa mahali ulibadilika.", "fin.structureClassHint": "Acha wazi ili itumike kwa kila darasa.", "fin.noStructures": "Hakuna miundo ya ada", "fin.noStructuresHint": "Tengeneza muundo wa ada, ongeza vipengele, kisha tengeneza ankara.",
   "fin.noItems": "Bado hakuna vipengele vya ada.", "fin.generate": "Tengeneza ankara", "fin.generateHint": "Inatengeneza ankara moja kwa kila mwanafunzi aliyesajiliwa. Wanafunzi wenye ankara ya muhula huu wanarukwa.",
   "fin.invoicesGenerated": "Ankara {n} zimetengenezwa", "fin.noNewInvoices": "Hakuna ankara mpya: kila mwanafunzi anayestahili ana ankara tayari.", "fin.invoicesFromStructure": "Ankara {n} zimetengenezwa kutoka muundo huu.",
   "fin.invoicesHint": "Ankara zote pamoja na hali yake ya malipo ya sasa.", "fin.searchInvoices": "Tafuta ankara, mwanafunzi au namba ya uandikishaji", "fin.noInvoices": "Hakuna ankara", "fin.noInvoicesHint": "Tengeneza ankara kutoka muundo wa ada.",
@@ -273,6 +274,8 @@ export const sw: Record<keyof typeof en, string> = {
   "err.pageTitle": "Ukurasa huu haukuweza kupakiwa", "err.signIn": "Barua pepe au nenosiri si sahihi.", "err.emailTaken": "Akaunti yenye barua pepe hii tayari ipo.",
   "msg.saved": "Imehifadhiwa", "msg.linked": "Akaunti ya tovuti imeunganishwa",
   "v.required": "Sehemu hii inahitajika.", "v.tooLong": "Hii ni ndefu mno.", "v.invalid": "Thamani hii si sahihi.", "v.email": "Weka barua pepe sahihi.", "v.phone": "Weka namba sahihi ya Tanzania, mfano 0712 345 678.",
+  "v.dateFuture": "Pesa haiwezi kuwekewa tarehe ya baadaye. Tumia siku ilipopokelewa.",
+  "v.dateBeforeAccounting": "Tarehe hiyo ni kabla ya hesabu za shule hii kuanza. Angalia mwaka.",
   "v.date": "Weka tarehe sahihi.", "v.amount": "Weka kiasi kikubwa kuliko sifuri, hadi desimali 2.", "v.number": "Weka namba sahihi.", "v.password": "Tumia angalau herufi 8 zenye herufi na namba.",
   "v.accept": "Lazima ukubali ili kuendelea.", "v.slug": "Tumia herufi, namba na vistari 3–60.", "v.prefix": "Tumia herufi kubwa au namba 2–8.", "v.endAfterStart": "Tarehe ya mwisho lazima iwe baada ya ya kuanza.",
 
