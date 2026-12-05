@@ -2059,3 +2059,35 @@ was a *claim asserted more broadly than it was enforced*: a lockdown that verifi
 attributes, a report that stated a day it had not charged for, and a job whose name promises every
 school gets its reminders. The productive question across this whole section has been "what exactly does
 this code guarantee, and what would prove it?" — not "does it look right?".
+
+### Session 10 — remote confirmation (PR #41)
+
+Local runs are not a gate on their own; the branch is only really verified through a pull
+request. Run `47508333961`, head `5445a7c`:
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m40s |
+| `Production browser acceptance` | **pass** | 2m45s |
+| `Production build` | **pass** | 42s |
+| `Quality` | **pass** | 45s |
+| `Security and repository policy` | **pass** | 46s |
+| `Required checks` | **pass** | 3s |
+
+The `Database and identity` job steps are the ones that matter, and every one passed:
+
+1. *Fresh migration and isolated auth login* — a clean cluster through all **109** migrations,
+   including the three new ones;
+2. *Restricted runtime role contract* and *read-only runtime membership preflight*;
+3. *Run `test:migrations`* — so `000063`/`000064`/`000065` are proven on the **upgrade** path, not
+   only on a fresh apply;
+4. *Populated and adversarial upgrade of an existing database*;
+5. *Run database integration tests* — the **417**-test suite, on CI's own cluster rather than mine.
+
+This is the check that closes the loop on S2-039 in particular: the lockdown verification is a
+migration, and a migration is only trustworthy if it runs on a cluster the developer did not prepare.
+
+**Exit condition 13 still respected.** What CI confirms is *code* verification. Production and
+real-provider acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains
+`BLOCKED_ENVIRONMENT` (needs a reachable hosted non-production branch); S2-040, the
+`DATABASE_TARGET_FINGERPRINT` item and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
