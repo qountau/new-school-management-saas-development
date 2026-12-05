@@ -3376,3 +3376,66 @@ headmaster can see the charge but resolve_unmatched_payment -> 42501
 **Regression tests:** three more in `section2-parked-money-state.test.mjs` (13 total), including a
 cross-school isolation check, and the browser test that found it now completes a refund as the
 headmaster and asserts the accountant has no such control.
+
+### S2-066 — a queue row without an expected amount blanked the whole review page
+
+The refund test could not get past the first assertion: the review page did not render for
+anyone, not just the headmaster. The body was the app's error boundary, so this was a render
+failure, not the permission failure it looked like at first.
+
+`unmatched_payments.expected_amount` and `expected_currency` are **nullable** — the original
+`record_unmatched_payment` inserted neither, and only the evidence-aware writers fill them. The
+detail page called `item.expected_currency.trim()`, and the DAL typed both as non-null strings,
+so the type did not warn anyone. Any row lacking them threw and the page was replaced wholesale.
+
+The webhook and platform-settlement paths (the only callers in `src/`) always pass both, so no
+live traffic could hit this. It was reachable through data that the schema permits, and one bad
+row would hide an entire queue from the people responsible for the money.
+
+**Fix:** the list and detail reads coalesce to the queue row's own `amount` and `currency`, which
+are NOT NULL, so the page can never divide by a missing value.
+
+**Regression tests:** `tests/unit/unmatched-review-render.test.mjs` asserts both queries carry the
+coalesce; reverting the read to the raw nullable columns fails it (measured: 2 pass / 1 fail).
+
+### S2-067 — the headmaster could read the refund queue and had no way to reach it
+
+S2-065 made the queue readable with `finance.view`, which the headmaster holds. The only link to
+it lives on the payments page and was rendered for `finance.record_payment`, which the headmaster
+does not hold. The permission was fixed in the database and the page, but the door was still
+locked — the capability existed and was unreachable.
+
+**Fix:** the link follows the same gate as the page it points at (`finance.view` or
+`finance.record_payment`). Recording a payment stays restricted to `finance.record_payment`.
+
+**Regression tests:** the same file asserts the link's gate and that the refund-completion control
+stays on `finance.approve_refund`. Sabotage: narrowing the link back to `record_payment` fails it
+(measured 2 pass / 1 fail).
+
+### S2-068 — the database test suite was green in the morning and red after 21:00 UTC
+
+While re-verifying, `test:db` went from 515/515 to 463/515 with no product change. The cause was
+the clock, not the code: the school day is `Africa/Dar_es_Salaam` (UTC+3), so between 21:00 and
+24:00 UTC the school's today is the server's tomorrow. Tests that date money with `current_date`
+were then asking `record_payment` for an entry one day in the past, and S2-055 correctly refused
+it as a backdated payment without a reason. Seventeen suites shared the root cause.
+
+This is the test harness disagreeing with the product about what "today" means — S2-026 and
+S2-054 already established that the school's calendar day is the product's day. The tests were
+pinned to the school's zone at connect time (`tests/db/session-timezone.mjs`, loaded by
+`test:db`), not the product changed.
+
+Measured: without the pin, 463/515; with it, **515/515** with the database default deliberately
+reset to UTC, so the pin is doing the work rather than a local database setting.
+
+One test also restored the session to a hardcoded `"UTC"` after deliberately moving it. Because
+the whole file runs inside a single transaction, that leaked into every later test. It now calls
+`reset timezone`.
+
+**Not a product change:** production always passes an explicit date
+(`recordPaymentAction` → `record_payment(..., d.received_on, ...)`), so no user-visible behaviour
+changed here. One latent inconsistency is recorded rather than silently repaired: inside
+`record_payment`, a *missing* date falls back to the server's `current_date` while the future-date
+check uses the school's day, so the two would disagree for three hours a day if a caller ever
+omitted the date. No caller in `src/` does. Not fixed, because an unapplied behaviour change is
+worse than a recorded gap.

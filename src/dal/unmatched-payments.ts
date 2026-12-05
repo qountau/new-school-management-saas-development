@@ -8,7 +8,7 @@ export async function listUnmatchedPayments(ctx:SchoolCtx,page:number,status="pe
   need(ctx,["finance.view","finance.record_payment"]);const selected=["pending_review","applied","refund_required","dismissed"].includes(status)?status:"pending_review";
   return withUser(ctx.userId,async(db)=>({
     total:(await one<{n:number}>(db,"select count(*)::int n from public.unmatched_payments where school_id=$1 and domain='school_fee' and status=$2",[ctx.schoolId,selected]))?.n??0,
-    list:await rows<UnmatchedRow>(db,`select u.id,u.order_id,u.invoice_id,u.expected_amount::text,u.expected_currency,u.provider_amount::text,u.provider_currency,
+    list:await rows<UnmatchedRow>(db,`select u.id,u.order_id,u.invoice_id,coalesce(u.expected_amount,u.amount)::text expected_amount,coalesce(u.expected_currency,u.currency) expected_currency,u.provider_amount::text,u.provider_currency,
       u.evidence_status,u.gateway_transid,u.gateway_reference,u.reason,u.status,u.first_seen_at,u.last_seen_at,u.seen_count,
       case when s.id is null then null else s.first_name||' '||s.last_name end student_name,s.admission_number
       from public.unmatched_payments u left join public.invoices i on i.school_id=u.school_id and i.id=u.invoice_id
@@ -19,7 +19,7 @@ export async function listUnmatchedPayments(ctx:SchoolCtx,page:number,status="pe
 export async function unmatchedPaymentDetail(ctx:SchoolCtx,id:string){
   need(ctx,["finance.view","finance.record_payment"]);if(!isUuid(id))return null;
   return withUser(ctx.userId,async(db)=>{
-    const item=await one<UnmatchedRow&{order_status_at_receipt:string|null;resolution_note:string|null;resolved_at:Date|null;resolved_by_name:string|null;refund_reference:string|null;refunded_at:Date|null}>(db,`select u.id,u.order_id,u.invoice_id,u.expected_amount::text,u.expected_currency,u.provider_amount::text,u.provider_currency,u.evidence_status,
+    const item=await one<UnmatchedRow&{order_status_at_receipt:string|null;resolution_note:string|null;resolved_at:Date|null;resolved_by_name:string|null;refund_reference:string|null;refunded_at:Date|null}>(db,`select u.id,u.order_id,u.invoice_id,coalesce(u.expected_amount,u.amount)::text expected_amount,coalesce(u.expected_currency,u.currency) expected_currency,u.provider_amount::text,u.provider_currency,u.evidence_status,
       u.gateway_transid,u.gateway_reference,u.reason,u.status,u.first_seen_at,u.last_seen_at,u.seen_count,u.order_status_at_receipt,u.resolution_note,u.resolved_at,u.refund_reference,u.refunded_at,
       p.full_name resolved_by_name,case when s.id is null then null else s.first_name||' '||s.last_name end student_name,s.admission_number
       from public.unmatched_payments u left join public.invoices i on i.school_id=u.school_id and i.id=u.invoice_id

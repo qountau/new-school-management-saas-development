@@ -82,9 +82,10 @@ test("a refund-required charge can only be completed by the headmaster",async({b
  const orderRef=`pay999999-e2e${Date.now().toString(36)}`;
  const [item]=await query<{id:string}>(`insert into public.unmatched_payments
    (domain,school_id,order_id,amount,currency,reason,status,seen_count,first_seen_at,last_seen_at,
-    resolved_at,resolution_note,provider_amount,provider_currency,evidence_status,evidence_confirmed_at)
+    resolved_at,resolution_note,expected_amount,expected_currency,provider_amount,provider_currency,
+    evidence_status,evidence_confirmed_at)
    values ('school_fee',$1,$2,10000,'TZS','late_after_closure','refund_required',1,now(),now(),
-    now(),'parent asked for the money back',10000,'TZS','provider_confirmed',now())
+    now(),'parent asked for the money back',10000,'TZS',10000,'TZS','provider_confirmed',now())
    returning id`,[f.school_id,orderRef]);
  const href=`/finance/unmatched-payments/${item.id}`;
 
