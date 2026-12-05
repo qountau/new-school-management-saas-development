@@ -140,6 +140,70 @@ describe("verified settlement: payment, receipt, invoice, renewal with the chose
     // never touches school-fee tables
     assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1", [A])).n, 0);
   });
+  // The replay test below proves the SAME token cannot settle twice. The remaining
+  // route a double-charge could take is a SECOND order on an invoice that is already
+  // paid. Three independent barriers exist; this pins all three, because a future
+  // edit could remove any one and the others would still leave a hole:
+  //   1. create_platform_checkout refuses a non-'issued' invoice
+  //   2. _platform_apply_payment refuses a non-'issued' invoice (status guard)
+  //   3. settle_verified_platform_order parks a charge on a closed invoice as
+  //      `invoice_not_open` for review instead of applying or discarding it
+  test("an already-paid platform invoice cannot be paid a second time", async () => {
+    const paidInvoice = await q1(
+      "select total_amount::text a, currency, status from public.platform_subscription_invoices where id=$1", [invA]);
+    assert.equal(paidInvoice.status, "paid", "precondition: the invoice is already paid");
+
+    const paymentsBefore = (await q1(
+      "select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [invA])).n;
+    const receiptsBefore = (await q1(
+      "select count(*)::int n from public.platform_receipts where school_id=$1", [A])).n;
+
+    // Barrier 1: no second checkout can even be opened against a paid invoice.
+    await assert.rejects(
+      as(U.ownerA, "select * from public.create_platform_checkout($1,$2,'Airtel')", [A, invA]),
+      /Invoice not found/i,
+      "checkout refuses an invoice that is no longer open");
+
+    // Barrier 2: even the internal apply function refuses it directly.
+    await assert.rejects(
+      root(`select public._platform_apply_payment($1,$2,'pay-forced',$3,$4,'REF','TX',$5,$6)`,
+        [A, invA, paidInvoice.a, paidInvoice.currency, U.platform, `forced-${invA}`]),
+      /not open/i,
+      "_platform_apply_payment refuses a non-open invoice");
+
+    assert.equal((await q1(
+      "select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [invA])).n,
+      paymentsBefore, "no second payment row exists");
+    assert.equal((await q1(
+      "select count(*)::int n from public.platform_receipts where school_id=$1", [A])).n,
+      receiptsBefore, "no second receipt exists");
+  });
+
+  test("a charge arriving against a closed invoice is parked for review, never applied", async () => {
+    // Barrier 3, exercised through the public settlement path. Build a school with an
+    // invoice that gets voided while a checkout is still open: the provider can still
+    // take the money, so the charge must land in the review queue rather than vanish.
+    const sch = await school(U.ownerB, "ClosedInv");
+    const iv = await mkInvoice(sch, 5, "monthly");
+    const o = await checkout(U.ownerB, sch, iv);
+    await root("update public.platform_subscription_invoices set status='void', void_reason='probe' where id=$1", [iv]);
+
+    const ordAmt = (await q1(
+      "select amount::text a, currency from public.platform_checkout_orders where order_id=$1", [o.order_id]));
+    const paymentsBefore = (await q1(
+      "select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [iv])).n;
+    const r = (await settle(await token(sch, o.order_id, ordAmt.a, ordAmt.currency))).rows[0].r;
+
+    assert.equal(r.status, "unmatched", "the charge is parked, not applied");
+    assert.equal(r.reason, "invoice_not_open");
+    assert.equal((await q1(
+      "select count(*)::int n from public.platform_subscription_payments where invoice_id=$1", [iv])).n,
+      paymentsBefore, "no payment was created for a closed invoice");
+    assert.equal((await q1(
+      "select count(*)::int n from public.unmatched_payments where invoice_id=$1 and status='pending_review'", [iv])).n,
+      1, "the money is preserved in the review queue");
+  });
+
   test("replaying a verified settlement is idempotent", async () => {
     const ord = await q1("select order_id from public.platform_checkout_orders where invoice_id=$1 and status='paid'", [invA]);
     const r = (await settle(await token(A, ord.order_id, "71250"))).rows[0].r;

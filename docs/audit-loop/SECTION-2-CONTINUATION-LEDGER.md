@@ -728,6 +728,41 @@ signature and callback format) remain **NOT VERIFIED** — owner-only. `auth:pre
 | Verification | `test:db` **396/396**. |
 | Status | **VERIFIED** |
 
+### The 12 adversarial scenarios — permanent test mapping (Session 6)
+
+Exit condition 4 requires evidence for all 12 scenarios. R1 recorded them, but much of that evidence lived in
+git-excluded `.cache/` probes (see **S2-023**). This table maps every scenario to a test that runs as part of
+`npm run test:db` / `test:concurrency`, so the claim is reproducible from the repository alone. **All 12 now
+have permanent coverage**; no scenario depends on a `.cache/` script any more.
+
+| # | Scenario | Permanent evidence | Status |
+|---|---|---|---|
+| 1 | Duplicate valid webhook → exactly one payment/receipt/allocation | `online-payments.test.mjs` ("replaying a verified settlement is idempotent"); `section2-settlement-concurrency` (replay produces no second effect) | **PASS** |
+| 2 | Concurrent duplicate webhook + poll → one settlement | `tests/s8n/section2-settlement-concurrency.test.mjs` — two real sessions, same token, `Promise.all`: exactly one `paid`, loser refused on the token | **PASS** |
+| 3 | Invalid/missing signature or bearer → no state change | `section2-money-integrity` (503/401 before any DB write, no `CRON_SECRET` fallback); `section2-protected-contracts` (S2-004 fence) | **PASS** |
+| 4 | Valid auth, wrong amount/currency/order/school/invoice → no settlement | `section2-money-integrity`; `unmatched-payments.test.mjs` (cross-invoice, wrong amount, wrong currency, provenance forgery); `settlement-concurrency` (single-use token) | **PASS** |
+| 5 | Over / under / partial / late each follow defined behaviour | `section2-money-integrity` (S2-001 over-payment preserved); `settlement-concurrency` (over-balance held, not destroyed); `section2-protected-contracts` (S2-006 boundary) | **PASS** |
+| 6 | Same idempotency key across different school/invoice → rejected | `section2-protected-contracts` (replay idempotent **and** cross-invoice reuse refused); `section2-money-integrity` (S2-002) | **PASS** |
+| 7 | Two concurrent settlements on one invoice cannot double-pay | `test:concurrency` (three tests: in-flight serialisation, racing settle, structural lock ordering before the balance read) | **PASS** |
+| 8 | Duplicate/overlapping cron runs do not duplicate invoices, late fees, reminders, renewals | `billing.test.mjs` ("term generation and the daily job are idempotent"); `fee-engine` ("each run twice… apply exactly once per week", "duplicate period row rejected — overlapping cron safety"); `platform-settlement` (renewal idempotency) | **PASS** |
+| 9 | Unmatched resolution cannot credit another school's or a closed/paid invoice | `unmatched-payments.test.mjs` (cross-school, wrong payment, reused payment, already-resolved, evidence required); S2-025 reversal test | **PASS** |
+| 10 | Fee calc and installment sums exact across rounding edges | `section2-settlement-concurrency` ("sum exactly at every edge, never negative" — full grid); `fee-calculator` unit suite | **PASS** |
+| 11 | Entitlement only after trusted settlement or authorised platform action | `section1-tenant-boundaries` (owner cannot call `record_platform_payment`/`_platform_apply_payment`, cannot update `school_subscriptions`); `quota-integrity` | **PASS** |
+| 12 | Quota races cannot exceed capacity | `quota-integrity.test.mjs` — real two-session `Promise.allSettled`, final slot → one `fulfilled`, loser `54000` | **PASS** |
+
+### S2-030 — the three barriers against a double platform charge were unpinned (area D)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (no defect found; the protections are correct but none had a permanent test) |
+| Found by | area **D** (state machines) — the platform *subscription* invoice machine had replay coverage but no coverage of a second charge on an **already-paid** invoice |
+| Original problem | `settle_verified_platform_order` is protected against re-settling the *same* order (`already_settled`) and the same *token* (single use). But a double charge could also arrive as a **second order on an already-paid invoice**, where neither of those fires. Three independent barriers actually stop it, and **none was tested**: (1) `create_platform_checkout` requires `status='issued'`; (2) `_platform_apply_payment` refuses `status <> 'issued'`; (3) `settle_verified_platform_order` parks a charge on a closed invoice as `invoice_not_open` in the review queue rather than applying or discarding it. |
+| Affected files | `tests/db/platform-settlement.test.mjs` (+2 tests) |
+| Remediation | No production change — all three barriers are correct as written. Added tests pinning each, so a future edit removing any one of them fails loudly instead of silently relying on the other two. |
+| Bite evidence | Guard removed from `_platform_apply_payment` → **2 tests red** (including the pre-existing unmatched-refund test, a genuine second-order dependency). `invoice_not_open` branch disabled in `settle_verified_platform_order` → **1 test red**. Each restored to green: **36/36**. |
+| Note on a wrong first attempt | My first version of this test asserted that a second settlement must *throw*. It does not, and that is **correct**: the provider really did take the money, so it is parked as `invoice_not_open` for review — the same evidence-preserving rule as S2-001. I corrected the assertion to the real behaviour rather than "fixing" correct code to match a wrong expectation. |
+| Verification | `test:db` **398/398**. |
+| Status | **VERIFIED** |
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -1086,6 +1121,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-030** | Medium | the three barriers against a double charge on an already-paid platform invoice were all unpinned | tests/db/platform-settlement.test.mjs (+2) | platform-settlement (36) | **VERIFIED** |
 | **S2-029** | Medium | the S2-001…S2-008 protections had no single executable contract; S2-003 had no test at all | tests/db/section2-protected-contracts.test.mjs (new) | section2-protected-contracts (8) | **VERIFIED** |
 | **S2-028** | Medium | the S2-026 regression test used a timezone pair whose dates coincide for ~54% of every day, so it failed for wall-clock reasons, not code reasons | tests/db/fee-engine.test.mjs | fee-engine (rewritten) | **VERIFIED** |
 | **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` instead of the school's timezone; dormant at the 03:30 UTC schedule | db/migrations/…000058 | fee-engine (+1) | **VERIFIED** |
