@@ -212,7 +212,15 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
           return { ok: false, status: 409, message: "This payment was refunded; it cannot be settled again" };
         }
         if (r?.status === "unmatched") {
-          await log(client, config.school_id, orderId, "sync", { order_status: (r as { order_status?: string }).order_status }, "unmatched-late-payment");
+          const rr = r as { order_status?: string; reason?: string };
+          // S2-060: a verified charge that lands in a CLOSED month is parked, and the caller
+          // must say so — the money is real and finance has to look at it. Reporting
+          // "Settled" here would tell the school the invoice was credited when it was not.
+          if (rr.reason === "closed_period") {
+            await log(client, config.school_id, orderId, "sync", { reason: rr.reason }, "unmatched-closed-period");
+            return { ok: true, status: 200, message: "The month is closed; the payment is held for review" };
+          }
+          await log(client, config.school_id, orderId, "sync", { order_status: rr.order_status }, "unmatched-late-payment");
           return { ok: true, status: 200, message: "Late payment held for staff review" };
         }
         await log(client, config.school_id, orderId, "sync", { amount, currency: providerCurrency }, "settled");
