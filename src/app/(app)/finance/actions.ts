@@ -251,6 +251,20 @@ export async function voidExpenseAction(_p: ActionState, fd: FormData): Promise<
 }
 
 
+// S2-072: restructuring an approval is a correction, not a decision. It needs its own
+// permission (the owner's), a written reason, and it is refused to whoever recorded the spend
+// and to every closed month -- the database enforces all three; this action gates the request.
+export async function voidApprovedExpenseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool("finance.void_approved_expense");
+    const p = parseForm(z.object({ id: uuid, reason: text(5, 300) }), fd);
+    if (!p.ok) return p.state;
+    await withUser(ctx.userId, (db) => db.query("select public.void_approved_expense($1,$2)", [p.data.id, p.data.reason]));
+    refresh();
+    return done("fin.expenseVoided");
+  });
+}
+
 export async function generateTermInvoicesAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
     const ctx = await requireSchool("finance.manage_fees");

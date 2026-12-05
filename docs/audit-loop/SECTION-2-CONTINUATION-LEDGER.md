@@ -3600,3 +3600,143 @@ cannot decide it".
 
 **Unverified:** production behaviour, real AzamPay traffic, real provider refunds, real tenants.
 All of the above is a local PostgreSQL 16 and a local browser.
+
+## Session 22 — the guided adversarial audit of the money path, and its four defects
+
+Cycle 21 shipped expense approval (S2-069), the school's booking day (S2-070) and the
+silent-mutation sweep (S2-071), and every suite was green. This session ran the Cloudflare
+`security-audit` skill's attack-class checklists against the financial money path as a targeted,
+guided audit — no artifact, findings in chat, one narrow surface. It found four defects that the
+green suites had not.
+
+Every probe below ran as the role a browser session becomes (`set local role authenticated` plus
+a JWT claim), inside a rolled-back transaction, on a freshly migrated database.
+
+### S2-072 F1 — a closed month accepted expense decisions
+
+The period gate on `expenses` is a trigger declared `before update of incurred_on`, but
+`expenses_guard` forbids changing `incurred_on` on any existing row and `authenticated` holds
+column-level UPDATE on only `(status, void_reason)`. **That trigger can never fire.**
+`decide_expense` had no period check of its own, so the one path that actually moves a month's
+spend — the status transition — was the one path the gate did not cover.
+
+Measured in one school:
+
+```
+pending expense, 75,000, dated in month M
+accountant closes M (finance.manage_fees)            accepted
+headmaster approves it AFTER the close                ACCEPTED
+approved spend dated in M:  0  ->  75,000.00
+```
+
+The close was audited, the approval was audited, and the figure that had just been signed off
+moved anyway. Inserting a *new* expense into M was correctly refused (22023), so the gap was
+precisely the decision.
+
+**Fix:** `decide_expense` refuses a decision whose `incurred_on` sits in a closed period (22023,
+with a hint naming the reopen). Measured after: the approval is refused, the month stays at 0,
+the row stays `pending`; rejecting is refused too; reopening the month lets the same approval
+through and the figure moves exactly once.
+
+### S2-072 F2 — a refund on a charge the provider never confirmed
+
+`resolve_unmatched_payment` demanded `evidence_status='provider_confirmed'` with a non-null
+provider amount and currency only on the `applied` branch. The `refund_required` branch demanded
+nothing, and `complete_unmatched_refund` checked status, `refunded_at` and reference length —
+never evidence. The UI made it easy: the "Confirm refund completed" form rendered whenever
+`status='refund_required'` and `refund_reference` was null, while the evidence section on the
+*same page* printed "Not provider-confirmed".
+
+Measured through the real path (webhook parks a charge the provider called "paid" with no amount,
+transaction id or reference → `evidence_status='unverified'`, `provider_amount` null):
+
+```
+owner marks it refund_required                    ACCEPTED
+owner completes the refund (MPESA-XX-771)         ACCEPTED
+refunded_amount                                   20,000.00
+payments ever credited for that school            0
+```
+
+The books recorded 20,000.00 going back out on money that was never received or verified. An
+earlier probe of mine concluded this was unreachable because the queue has no INSERT policy — but
+my hand-made row was inserted as the superuser, bypassing RLS. Re-probing through
+`record_unmatched_payment_evidence` under `settlement_service`, which is what `webhook.ts` does,
+proved it reachable. That self-correction is the reason it is a finding and not a rejected one.
+
+**Fix:** both functions now require confirmed evidence — the request *and* the completion. The
+detail page's completion form also requires it. Measured after: `refund_required` → 22023 "Provider
+amount and currency are not verified"; a row forced into `refund_required` by root is still
+refused at the completion door; a genuinely provider-confirmed charge still refunds normally.
+
+### S2-072 F3 — the dashboard reported zero spending, always
+
+`financeOverview` still filtered `status = 'recorded'`. S2-069 had replaced the status set with
+`check (status in ('pending','approved','rejected','voided'))`, so no row could ever match, and the
+metric degraded to a constant 0 with no error anywhere.
+
+Measured on a school with one approved 125,000.00 expense dated today:
+
+```
+DAL as shipped (status = 'recorded')   0
+DAL with status = 'approved'           125,000.00
+```
+
+Surfaced at `dashboards.tsx:232` as the sub-line of "collected this month". This is a regression
+cycle 21 introduced and no test caught.
+
+**Fix:** the query says `status = 'approved'`, and the test asserts both that the DAL contains no
+`status = 'recorded'` and that a newly approved expense moves the same predicate.
+
+### S2-072 F4 — the Void button could never work
+
+The expenses page rendered "Void expense" for `status === 'approved'`. Every route to voiding an
+approved expense was closed:
+
+```
+void_expense (what the button called)   55000 Only a pending expense can be decided
+decide_expense(...,'voided')            55000 same
+update ... status='voided'              42501 A approved expense is final
+delete                                  42501
+```
+
+A mis-approved expense was permanent, and the UI advertised a correction that did not exist.
+
+**Fix:** a real correction path. `void_approved_expense(p_expense, p_reason)` requires the new
+permission `finance.void_approved_expense` — held by `school_owner` only, never by the approver or
+the recorder — a written reason, an open month, and never the person who recorded the spend. The
+transition `approved -> voided` is allowed by the guard, `voided_by`/`voided_at` are recorded, and
+`expense.voided_after_approval` goes to the audit log with who approved and who corrected it.
+
+The regression test then found a second way in that the audit had not probed: `authenticated`
+holds column-level UPDATE on `(status, void_reason)`, so an owner could write
+`update public.expenses set status='voided' ...` straight from the client. Measured: **ACCEPTED** —
+no `voided_by`, no `voided_at`, no audit row, and no closed-period check, i.e. F1 re-opened through
+another door. S2-072b fixes it: the guard refuses the transition unless a transaction-local token
+that only `void_approved_expense` sets is present. Measured after: the hand-written UPDATE is
+42501, the function still works.
+
+### Evidence
+
+| suite | cycle 21 | cycle 22 |
+|---|---|---|
+| db | 528 | **542** |
+| unit | 266 | **266** |
+| browser | 27 | 28 (spec added; runs in CI) |
+| tsc / lint / build | clean | clean |
+
+**Sabotage:** each fix was removed individually in the live database and the new suite re-run.
+Removing the F1 period check, the F2 evidence check, the F4 guard token (both the 087 version and
+the function-only form) and restoring F3's `'recorded'` each turned exactly the corresponding test
+red; restoring the fix turned it green again. 14/14.
+
+**Self-corrections:**
+- probes 3/4/7 of the expense-edge script were inconclusive because a helper returned the whole
+  result and fixtures silently produced `undefined`, whose downstream `P0002`s read like security
+  refusals;
+- F2 was first read as "unreachable" from a superuser-inserted row, then proven reachable through
+  the real function;
+- `close_financial_period` refuses a month that has not ended, so the F4 closed-month probe had to
+  move to the previous month and reopen it — the first version of that test was wrong, not the code.
+
+**Not verified:** production behaviour, real AzamPay traffic, real provider refunds, real tenants,
+and the browser spec (Chromium cannot be downloaded in this sandbox; it runs in CI).
