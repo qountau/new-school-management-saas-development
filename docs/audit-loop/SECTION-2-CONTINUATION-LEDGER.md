@@ -2671,3 +2671,127 @@ This is the value of the existing tests: they caught me changing a signature in 
 | `check:rls` / `audit:rls` | PASS |
 | `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
 | Production / real provider | **NOT VERIFIED** |
+
+---
+
+## Session 16 — S2-054: money could be dated into the future, so the period was chosen by whoever typed it
+
+**Severity: High. Status: fixed, verified. Migration `20261203000072_money_cannot_be_dated_future.sql`.**
+
+### The question this session started from
+
+The lead carried over from Session 15 was "`fee_structures` / `fee_items` have only audit triggers" —
+the theory being that editing a fee structure could retroactively move invoices already issued.
+**That theory is closed as sound.** `_invoice_engine` snapshots each line at issue time:
+`compute_fee_lines()` is resolved once inside the loop and the result is written to **three**
+tables — `invoice_items` (the printable lines), `invoice_fee_snapshots` (original / discount /
+scholarship / net, per `fee_item_id`) and `fee_item_charges` (the billing ledger). `invoice_balances`
+reads only `invoices` + `financial_adjustments` + `payment_allocations`; it never touches
+`fee_structures`, `fee_items`, `discount_rules` or `late_fee_rules`. Editing a structure changes
+the *next* run, not an issued invoice. The duplicate-run backstop is real too:
+`fee_item_charges` is keyed `(school_id, fee_item_id, student_id, period_key)`.
+
+Late fees are the one intentionally live value, and `_apply_late_fees` is idempotent per period.
+
+### How the defect was found
+
+After the fee-structure lead closed, the sweep moved to the direction the user named first:
+**"shifting payment periods"**. `_record_payment_capped` wrote
+`coalesce(p_received_on, current_date)` with **no bound on `p_received_on`**;
+`expenses.incurred_on` had none either. There is no period-close table anywhere in the schema
+(`relname ~ 'period|close|lock|deposit|reconcil'` → empty), so **the date is the only period
+control that exists**, and both finance reports are built directly on it:
+
+```
+payments/today : sum(amount) where received_on = today
+payments/month : sum(amount) where date_trunc('month', received_on) = …
+expenses/month : sum(amount) where date_trunc('month', incurred_on) = …
+```
+
+### Reproduced, both roles
+
+```
+school today: 2026-12-05
+ACCEPTED  future +1 day      2026-12-06  ->  period cash report: 0        invoice says paid: 900000
+ACCEPTED  future +1 year     2027-12-31  ->  period cash report: 0        invoice says paid: 900000
+ACCEPTED  future +10 years   2036-01-01  ->  period cash report: 0        invoice says paid: 900000
+ACCEPTED  before school      2019-01-01  ->  period cash report: 900000   invoice says paid: 900000
+ACCEPTED  expense incurred_on 2036-01-01 / 2019-01-01
+```
+
+A cashier takes 900,000 in cash, books it for next year, and **this month's report says nothing
+was taken while the parent's receipt and the child's balance say the fees are paid in full.**
+One-sided: the school loses the money and the ledger looks correct. The mirror trick hides an
+expense in a later month or resurrects it in a closed one.
+
+It is not the UI's fault — `finance/actions.ts` already refined `v <= todayMax()` and the date
+picker has `max={today}`. The hole was reachable by any server-side caller, and `todayMax()` itself
+was a constant that added a flat **14 hours** and took the UTC date (correct only for UTC+14).
+
+### The fix
+
+Two triggers (`payments.received_on`, `expenses.incurred_on`) refuse a date in the future and a
+date before the school's accounting begins, evaluated in the school's own timezone (same principle
+as S2-026). The RPC raises its own `22023` first, so the UI maps it to a field error instead of a
+constraint message. `todayMax()` is replaced by `todayIn(ctx.settings.timezone)` — the same helper
+the pages already use.
+
+**Lower bound = the school's earliest academic year, not `schools.created_at`.** My first version
+keyed on `created_at`, which produced a false positive I caught myself: a school that joins in
+December could not backfill the fees it collected since January. Anchored to the academic year,
+`2026-01-15` is accepted for a school created today — and the test asserts exactly that.
+
+`payments` is **SELECT-only** for `authenticated`, so the RPC really is the only door today; the
+trigger is there because a future write path must not silently reopen the hole, and the suite
+asserts *both* facts so granting INSERT later is a test failure, not a silent hole.
+
+### A mistake I made inside this fix
+
+The fallback branch of the trigger read `s.timezone` from **`public.schools`**, which has no such
+column. It looked fine because `school_settings` is created with every school — it only fired for a
+school with no settings row, which the adversarial-upgrade fixture seeds. `test:migrations:populated`
+caught it: `forge probe error: 42703 column s.timezone does not exist`. Fixed by selecting from
+`schools left join school_settings` and defaulting the timezone.
+
+### Verification
+
+| Gate | Result |
+| --- | --- |
+| `tests/db/section2-money-date-bounds.test.mjs` | **8/8** |
+| Saboteur (drop triggers + restore unguarded RPC) | **6 of 8 red**; the 2 "must still work" controls stay green |
+| `test:db` | **469/469** on a fresh, provisioned **116**-migration build (baseline 461, +8) |
+| `npm test` | **263/263** |
+| `test:migrations` / `test:migrations:populated` | PASS / PASS (2 scenarios, 13 row classes, 8 invariants) |
+| typecheck / lint | PASS |
+| auth / storage / concurrency | PASS |
+| `check:rls` / `audit:rls` | PASS |
+| `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
+
+### Also probed this session, no defect found
+
+| Probe | Outcome |
+| --- | --- |
+| Global invariant under adversarial sequences | `received == credited + parked` and `billed + fees − disc − credited == owed` held across partial payment, over-payment refusal, penalty, waiver, refund + re-pay, gateway partial settlement, expense void. 9/9. |
+| `adjust_invoice` ceilings | Waiver needs `finance.approve_refund` (not `manage_fees`); penalty capped by **principal**, not the running balance (so penalties cannot raise their own ceiling); same-reason-same-day penalty rejected; reason ≥ 5 chars. |
+| `void_invoice` on touched money | Refused on **any** allocation history, including reversed/refunded allocations; also refuses with an installment plan. |
+| Double refund / refund twice | `for update` + `status = 'reversed'`; reversal amount is derived from the payment, never supplied. |
+| Expense attribution | `expenses_insert` policy pins `recorded_by = auth.uid()`; `authenticated` holds **no** UPDATE on `expenses`; DELETE refused by `expenses_guard`. Blaming a colleague is impossible. |
+| Receipt forgery | `receipts` = SELECT only, `finance_immutable()`, `UNIQUE(payment_id)`, `UNIQUE(school_id, receipt_number)`. |
+| Audit trail | `audit_logs` = SELECT only, UPDATE/DELETE trigger-refused; `write_audit` is **not** executable by `authenticated`, so rows cannot be forged — only the triggers write. |
+| Ledger privileges (28 tables) | Every ledger table is **SELECT-only** for `authenticated`; the guards hold by privilege *and* by trigger. |
+| Composite tenant FKs | `(school_id, student_id)` / `(school_id, invoice_id)` on `payments`, `invoices`, `payment_allocations`, `financial_adjustments`, `expenses` — cross-school mixing is structurally impossible. |
+| Platform invoice writes | `platform_subscription_invoices` writable only by `is_platform_admin()`; a school admin cannot forgive what it owes the platform. |
+| `invoice_balances` / `_installment_rows` | Pure ledger arithmetic; installment cents split leaves a remainder of 0 by construction. |
+
+### Known remaining gaps (not fixed, deliberately)
+
+- **No period close.** A correction can still be booked for a *past* period inside the academic
+  year. Bounding the future removes the "hide it this month" move; a true close (reporting-period
+  locks) is a feature, not a silent repair.
+- **Stale academic year.** The lower bound uses the *earliest* academic year, so an expired year
+  still permits backdating within it.
+- **`timezone` accepts any UTC offset (not UTC+14).** `school_settings.timezone` is updatable by
+  `settings.manage` and used to decide "today". Bounding it to `±12:00` would still permit a
+  one-day window near UTC midnight; today no shipped UI edit path exists and every page derives
+  dates through `todayIn(school tz)`, so this is recorded rather than changed.
+- **Real provider / production behaviour: NOT VERIFIED.**
