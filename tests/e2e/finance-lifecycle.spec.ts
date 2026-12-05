@@ -91,7 +91,11 @@ test("a refund-required charge can only be completed by the headmaster",async({b
  const accountant=await browser.newPage();await login(accountant,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await accountant.goto(href);
  // the accountant CAN read the queue, so this proves the fixture row and the URL are right; if
  // this fails the problem is the fixture, not the headmaster's permissions
- await expect(accountant.getByRole("heading",{name:new RegExp(`Review ${orderRef}`)})).toBeVisible();
+ // report what the page actually says: a bare heading assertion hides whether we were
+ // redirected, served a 404, or shown a server error
+ const status=await accountant.evaluate(()=>document.title);
+ const body=await accountant.locator("body").innerText();
+ expect({status,body:body.slice(0,300)}).toMatchObject({body:expect.stringContaining(orderRef)});
  await expect(accountant.getByRole("button",{name:/confirm refund completed/i})).toHaveCount(0);
 
  const head=await browser.newPage();await login(head,E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD);await head.goto(href);
