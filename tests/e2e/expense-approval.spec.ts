@@ -20,6 +20,8 @@ test("a bursar's expense is a request until the headmaster approves it",async({b
  await dlg.getByLabel(/Amount/).fill("45000");
  await dlg.getByLabel("Date").fill(today);
  await dlg.getByRole("button",{name:"Save",exact:true}).click();
+ // the dialog closes only after the action succeeds, so this is the insert having landed
+ await expect(dlg).toBeHidden();
 
  const [row]=await query<{id:string;status:string}>("select id,status from public.expenses where school_id=$1 and description=$2",[f.school_id,`Generator diesel ${tag}`]);
  expect(row.status,"recording must not book the spend").toBe("pending");
@@ -38,6 +40,7 @@ test("a bursar's expense is a request until the headmaster approves it",async({b
  const approveDlg = head.locator("dialog[open]");
  await expect(approveDlg).toContainText(`Generator diesel ${tag}`);
  await approveDlg.getByRole("button",{name:"Approve",exact:true}).click();
+ await expect(approveDlg).toBeHidden();
 
  await expect.poll(async()=>{
    const [r]=await query<{status:string;approved_by:string|null}>("select status,approved_by from public.expenses where id=$1",[row.id]);
