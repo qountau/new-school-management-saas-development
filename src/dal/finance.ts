@@ -123,6 +123,15 @@ export async function listBalances(ctx: SchoolCtx, f: { q?: string; page: number
   }));
 }
 
+
+/** S2-056: the months this school has closed. Read-only; closing happens through the RPCs. */
+export async function listClosedPeriods(ctx: SchoolCtx, limit = 6) {
+  need(ctx, "finance.view");
+  return withUser(ctx.userId, (db) => rows<{ period_year: number; period_month: number; status: string; closed_reason: string | null }>(db,
+    `select period_year, period_month, status, closed_reason from public.financial_periods
+      where school_id = $1 order by period_year desc, period_month desc limit ${Number(limit)}`, [ctx.schoolId]));
+}
+
 export async function listPayments(ctx: SchoolCtx, f: { q?: string; method?: string; status?: string; page: number }) {
   need(ctx, ["finance.view", "finance.record_payment"]);
   const where = ["p.school_id = $1"];

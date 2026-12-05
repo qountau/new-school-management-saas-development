@@ -43,10 +43,11 @@ const expenseSchema = (tz: string) =>
  * the field that caused them, with a localised message, instead of leaking a database
  * sentence or collapsing every refusal into "Enter a valid date".
  */
-function dateFieldError(e: unknown): "v.dateFuture" | "v.dateBeforeAccounting" | "v.lateReason" | null {
+function dateFieldError(e: unknown): "v.dateFuture" | "v.dateBeforeAccounting" | "v.lateReason" | "v.periodClosed" | null {
   if (!(e instanceof Error)) return null;
   if (/future date|cannot be dated in the future/i.test(e.message)) return "v.dateFuture";
-  if (/accounting begins/i.test(e.message)) return "v.dateBeforeAccounting";
+  if (/accounting begins|accounting start/i.test(e.message)) return "v.dateBeforeAccounting";
+  if (/period .* is closed|billing period .* is closed/i.test(e.message)) return "v.periodClosed";
   if (/needs a reason for the late entry/i.test(e.message)) return "v.lateReason";
   return null;
 }
@@ -266,5 +267,39 @@ export async function verifyPaymentAction(_p: ActionState, fd: FormData): Promis
     await withUser(ctx.userId, (db) => one(db, "select public.verify_payment($1,$2,$3)", [ctx.schoolId, p.data.payment_id, p.data.note ?? null]));
     refresh();
     return { ok: true, message: (await getT())("fin.paymentVerified"), ts: Date.now() };
+  });
+}
+
+// ---- financial periods (S2-056) -----------------------------------------------------------------
+
+/** A closed month admits no new money. Closing needs finance.manage_fees; reopening needs
+ *  finance.approve_refund, so the person who records the money is not the person who reopens. */
+const periodSchema = z.object({
+  period_year: z.coerce.number().int().min(2000).max(2100),
+  period_month: z.coerce.number().int().min(1).max(12),
+  reason: text(5, 300),
+});
+
+export async function closePeriodAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool("finance.manage_fees");
+    const p = parseForm(periodSchema, fd);
+    if (!p.ok) return p.state;
+    await withUser(ctx.userId, (db) => db.query("select public.close_financial_period($1,$2,$3,$4)",
+      [ctx.schoolId, p.data.period_year, p.data.period_month, p.data.reason]));
+    refresh();
+    return done("fin.periodClosed");
+  });
+}
+
+export async function reopenPeriodAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool("finance.approve_refund");
+    const p = parseForm(periodSchema, fd);
+    if (!p.ok) return p.state;
+    await withUser(ctx.userId, (db) => db.query("select public.reopen_financial_period($1,$2,$3,$4)",
+      [ctx.schoolId, p.data.period_year, p.data.period_month, p.data.reason]));
+    refresh();
+    return done("fin.periodReopened");
   });
 }

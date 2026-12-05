@@ -2929,3 +2929,123 @@ first one still failing differently, second one green. That is a slower loop tha
 is recorded here as such.
 
 **Result:** Production browser acceptance **PASS** (24 tests, 2m42s) on `14a2ea0`.
+
+---
+
+## Session 18 — S2-056 Period Close, plus two defects it exposed
+
+**Severity: Medium (S2-056 was a recorded gap), High for S2-058. Status: both fixed and verified. Migrations `…000075` (periods), `…000076` (gate), `…000077` (accounting floor).**
+
+### What the user asked for, and what each answer is
+
+| Ask | Answer |
+| --- | --- |
+| Close the expired-academic-years / backdating loophole, or disclose it | **It was a real hole, and worse than disclosed.** See S2-058 below. Closed. |
+| Build Period Close, or at least a table of closed months | **Built.** Closed months refuse new money in the database, with a trail and a permission split. |
+| Do expenses and invoice adjustments carry the same disclosure rules as payments? | **Expenses: yes.** **Adjustments: not applicable, and that is sound.** Adjustments and reversals have *no business date at all* — `_apply_late_fees`, `_apply_early_payment` and `adjust_invoice` never set `created_at`, and `authenticated` cannot insert into those tables. There is no date to backdate, so there is nothing to disclose. |
+
+### S2-058 — the accounting floor was derived from a table the school could widen
+
+S2-054 refuses money dated before "the school's accounting begins", computed as
+`min(academic_years.starts_on)`. `academic_years` is writable by the app role with plain
+`INSERT`/`UPDATE`/`DELETE` under **`academics.manage`** — a permission the `academic_officer`
+role holds with **no finance rights at all**. Measured on a fresh migrated database:
+
+```
+1. record_payment(received_on => '2019-01-01')          -> refused (22023)
+2. update academic_years set starts_on = '2019-01-01'   -> ACCEPTED
+   audit row: action='update', metadata={changed_columns:[starts_on]}
+3. the SAME 2019 payment                                -> ACCEPTED
+4. insert a brand-new 2018 academic year                -> ACCEPTED, floor now 2018-01-01
+```
+
+The S2-055 disclosure still captured the reason, but the **boundary it was measured against was
+moved by someone who cannot record money**. Two permissions leaked into each other: an academic
+desk could widen a financial control.
+
+**Fix (`…000077`)**: the accounting start is append-only through the app role. Creating a later
+year, renaming, and moving a start **later** (all tightening) stay free; moving a start
+**earlier**, or creating a year that starts before the current floor, is refused (`42501`). The
+lower bound is now exposed once as `school_accounting_start(school)` so the guard and any future
+reader cannot disagree.
+
+### Two self-corrections in this cycle
+
+Both are the same failure mode: a control that *reported* success while doing nothing.
+
+1. **The invoice gate watched the wrong date.** `generate_invoices_v2(billing_on => '2026-03-01')`
+   writes `issued_on = today` and `billing_period = 2026-03-01`. The first version of the gate
+   checked `issued_on` only, so:
+
+   ```
+   generate_invoices_v2 billing_on=2026-03-01 into a closed 2026-03 -> n=1
+   invoice_number INV-2026-000001, issued_on 2026-12-05, billing_period 2026-03-01
+   ```
+
+   A closed month was billed, and the probe I had written reported **ACCEPTED** because it ran
+   as the owner and the invoice run created nothing at all until the fee fixture was complete
+   (`n=0`). "Accepted" and "did nothing" look identical unless you count rows. Fixed: the guard
+   checks `billing_period` as well, for insert and for `update of billing_period`.
+
+2. **The platform-admin exemption was unreachable, making the floor a one-way door.**
+   A platform administrator is not a member of the school and holds no `academics.manage`, so
+   the RLS policy on `academic_years` filtered the row away and the `UPDATE` affected **zero
+   rows and raised no error** (`rowCount=0`). The exemption could never fire, and a school
+   onboarded in December could never load its January takings. Measured, then replaced with a
+   real door: `platform_set_accounting_start(school, date, reason)` — platform-admin only,
+   reason required (5+ chars), **widening only**, audited as `finance.accounting_start_widened`.
+
+### S2-056 — what a closed month actually means
+
+- **Close** needs `finance.manage_fees` (accountant). **Reopen** needs `finance.approve_refund`
+  (headmaster) — so the desk that records the money is not the desk that reopens the month.
+  The owner holds `*` and can do both; that is stated, not hidden.
+- A month with no row is **open**. Closing a **future** month is refused (`22023`); closing an
+  already-closed month or reopening an open one is refused (`55000`).
+- **Gated**: `payments.received_on`, `expenses.incurred_on`, `invoices.issued_on`,
+  `invoices.billing_period`.
+- **Deliberately not gated**: `_apply_late_fees` (gating it would silently stop penalties), and
+  refunds/reversals of a closed month (they correct real money and are audited).
+- `financial_periods` has **no direct write for `authenticated`** — SELECT only, so the RPCs
+  cannot be bypassed by writing the table.
+- Trail: `financial_period_events` (append-only, reason + actor) and audit actions
+  `finance.period_closed` / `finance.period_reopened`.
+- This is an **admission gate plus a trail**, not an accounting close with carried balances.
+
+### Measured evidence
+
+```
+probe before fix        generate_invoices_v2 billing_on=2026-03 (closed)  -> n=1, invoice created
+probe after fix         same                                             -> 22023 billing period 2026-03 is closed
+                        generate_invoices_v2 billing_on=2026-05 (open)    -> n=1, repeat run -> n=0 (still dedupes)
+                        record_payment 2026-03-15 (closed)                -> 22023
+                        insert expense  2026-03-20 (closed)               -> 22023
+                        record_payment 2026-05-15 (open)                  -> ACCEPTED
+                        reopen by accountant                              -> 42501 finance.approve_refund required
+                        reopen by headmaster                              -> ACCEPTED, payment into March now accepted
+                        widen academic year 2026 -> 2019                  -> 42501 (was ACCEPTED)
+                        insert new 2018 year                              -> 42501 (was ACCEPTED)
+                        legitimate: later year / rename / narrow start    -> ACCEPTED
+                        platform_set_accounting_start with reason         -> ACCEPTED + audit row
+                        platform_set_accounting_start to narrow           -> 22023 (widening only)
+```
+
+**Regression test:** `tests/db/section2-financial-periods.test.mjs` — 15 tests.
+**Sabotage:** removing the accounting-floor trigger → 4 failures; reverting the invoice gate to
+`issued_on` only → 6 failures; dropping the payments trigger → 6 failures. The tests fail when
+the fix is removed, which is the only proof that they test anything.
+
+**Gates on a fresh database (`s18b`, 121 migrations):** db suite **493/493**, unit **263/263**,
+`typecheck`, `lint`, `next build` all clean. Runtime role `shuledesk_app_test` verified to be a
+member of `authenticated` with `EXECUTE` on both new functions — otherwise every guard here would
+silently skip in production while passing as the owner in tests.
+
+### Not verified, and recorded rather than fixed
+
+- **Production behaviour is NOT VERIFIED.** Everything above was measured against a local
+  PostgreSQL 16.16 with a fixture school; no real provider, real tenant or real money was used.
+- **DELETE on `academic_years` is still free** and cascades into terms, enrollments, fee
+  structures and exams. It can only *tighten* the accounting bound, so it is not a bypass, but
+  the cascade itself deserves its own look (S2-059, recorded, not fixed).
+- A closed month is not a legal close: nothing carries balances forward, and an expense can
+  still be *corrected* by reopening. The gate stops silent additions, not restatement.
