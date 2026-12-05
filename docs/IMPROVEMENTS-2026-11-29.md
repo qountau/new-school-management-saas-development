@@ -1,8 +1,12 @@
 # Improvements shipped 2026-11-29
 
 This pass closes the risky/incomplete parts of the ShuleDesk app code. Nothing here enables a gateway or SMS
-provider by itself: production still requires the environment variables below to be set, and the Selcom sandbox to
+provider by itself: production still requires the environment variables below to be set, and an AzamPay sandbox to
 verify an end-to-end payment before `ONLINE_PAYMENTS_ENABLED=on`.
+
+> **Provider note (updated):** these notes were written while the gateway was Selcom. Selcom was replaced by
+> AzamPay in `20261130000001_azampay_provider_switch.sql` and the retired identity was removed in
+> `20261203000060_retire_selcom_provider.sql`. Read every provider reference below as AzamPay.
 
 ## 1. Tenant isolation is actually enforced now
 - `withUser()` drops to `DB_APP_ROLE` (`authenticated`) so PostgreSQL applies RLS to the app itself.
@@ -14,9 +18,9 @@ verify an end-to-end payment before `ONLINE_PAYMENTS_ENABLED=on`.
 - Database tests cover all of the above (`tests/db/rls-hardening.test.mjs`).
 
 ## 2. Online payments are a real, gated implementation (still off by default)
-- The mock `ORD-` order flow is gone. Real flow: `create_gateway_order()` → Selcom create-order → optional USSD push →
+- The mock `ORD-` order flow is gone. Real flow: `create_gateway_order()` → AzamPay create-order → optional USSD push →
   `sync_gateway_order()` → idempotent `record_payment()`. Webhook never trusts the callback: order is re-checked
-  with Selcom, the amount must match, settlement is idempotent, and `sync_gateway_order()` re-verifies amount vs the order.
+  with the provider, the amount must match, settlement is idempotent, and `sync_gateway_order()` re-verifies amount vs the order.
 - Double safety gate: `ONLINE_PAYMENTS_ENABLED=on` **and** `ONLINE_PAYMENTS_PILOT_SCHOOL` (comma-separated ids/slugs).
   `create_gateway_order()` also refuses to mint orders while the platform flag is off (defence in depth).
 - Gateway credentials are AES-256-GCM encrypted at rest (`enc:v1:` format, `PAYMENT_SECRET_KEY`).
@@ -51,7 +55,7 @@ verify an end-to-end payment before `ONLINE_PAYMENTS_ENABLED=on`.
 4. Set `PAYMENT_SECRET_KEY` (`openssl rand -base64 32`). If payment_gateways has legacy plaintext rows, run (on staging first):
    `npm run secrets:reencrypt` then `npm run secrets:reencrypt -- --apply`.
 5. Enable SMS: set `SMS_DISPATCH_ENABLED=on`, `BEEM_API_KEY`, `BEEM_SECRET_KEY`, `BEEM_SENDER_ID`, and `CRON_SECRET`; deploy.
-6. Enable online payments only after the Selcom sandbox verifies create → USSD/checkout → webhook → payment row:
+6. Enable online payments only after the AzamPay sandbox verifies create → USSD/checkout → webhook → payment row:
    set `ONLINE_PAYMENTS_ENABLED=on`, set `ONLINE_PAYMENTS_PILOT_SCHOOL=<pilot id or slug>`, run one real transaction,
    then widen the pilot gradually.
 7. Verify `/api/cron/sms` returns 200 (or 503 until enabled) and `/api/health`.

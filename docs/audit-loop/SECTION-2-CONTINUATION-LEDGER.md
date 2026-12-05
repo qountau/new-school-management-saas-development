@@ -1354,3 +1354,212 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 * Docs: this ledger — S2-018 register entry, Session 4 activity log, §D2 invariant correction, §E all 14
   gates, §F closure table, §G protected-feature revalidation, §H risks. `SECTION-2-CYCLE-R1.md` left
   untouched (historical).
+
+---
+
+## Session 7 — 2026-12-03: the CI failure, and retiring the Selcom provider
+
+Two owner requests arrived after Session 6 closed: **(1)** GitHub CI is red on
+`CI / Database and identity` and `CI / Required checks` — explain and fix it; **(2)** remove every
+trace of Selcom payments without damaging anything. Both are recorded here because both changed
+shared behaviour and both needed evidence, not assertion.
+
+### S2-032 — CI had never once passed, and the reason was provisioning order
+
+**Status: VERIFIED.**
+
+`CI / Required checks` is not an independent failure. It is the aggregator job
+(`Enforce every mandatory independent gate`) and it can only fail when a dependency fails. The
+real failure is `Database and identity`, and within it exactly one step: `Run database integration
+tests`. Quality, Security, Build and Browser were green on every run.
+
+Proving this needed the actual CI errors, and the usual routes to them are dead from this sandbox:
+`gh run view --log-failed`, `gh api …/logs` and `gh run download` all return `EOF` (network policy
+blocks the results receiver and blob storage). `gh api
+repos/…/check-runs/<id>/annotations` **does** work, and it named two distinct test failures in run
+`47487961869` (sha `e78b6c6`):
+
+| Annotation | Meaning |
+| --- | --- |
+| `operator: notStrictEqual`, `expected: '2026-12-05'`, `actual: '2026-12-05'` in `fee-engine` "the late-fee sweep evaluates today in the school's timezone" | the S2-028 defect (a time-of-day–dependent assertion of my own) was still present in the merged tree. **Already fixed** in `d6850ca` this audit. |
+| `'42501' !== 'OK'`, `public_gateway_order must be executable by the runtime login itself` at `tests/db/public-payment-reachability.test.mjs:38` | a genuine **permission** failure, not a test defect. |
+
+The second one is the interesting one, and it is a real bug rather than a flake.
+
+**Root cause.** `20261203000049_public_payment_page_reachability.sql` grants `EXECUTE` on
+`public_gateway_order(text)` and `gateway_order_config(text)` to the runtime login by *discovering*
+the login at migration time:
+
+```sql
+select rolname from pg_roles where rolcanlogin and pg_has_role(oid,'authenticated','member') …
+```
+
+If no such role exists yet, the DO-block no-ops and logs `grants stay role-only`. On a fresh cluster
+that is exactly what happens, because the CI job runs `npm run migrate` **before**
+`npm run db:provision-runtime` — and it has to, because the provisioning script deliberately refuses
+to run against an unmigrated database (it checks for `public.schema_migrations` first). So the login
+is always created *after* the only migration that grants it anything, and nothing ever re-grants.
+
+Locally this never showed. `pg_roles` is **cluster-wide**: the login `shuledesk_app_test` already
+existed from earlier work, so the discovery query found it and granted correctly. That is why the
+suite was 399/399 here and red on every CI run — the local evidence was real but not
+*representative*, which is the trap that hid this for three sessions.
+
+**Reproduction, on a genuinely fresh cluster.** Deleting the login from the shared cluster is not
+possible (objects depend on it in six other databases), so I stood up an empty cluster with the
+vendored `initdb`/`pg_ctl` in `.cache/pg-dist` on a throwaway port and confirmed `0` runtime logins
+before migrating. The CI sequence then reproduced the annotation exactly:
+
+| Stage | `test:db` |
+| --- | --- |
+| migrate only (login absent, as in CI) | 391 pass / **6 fail** — `runtime-role-contract` (3), `public-payment-reachability`, the acceptance ACL check, and the dispatcher test |
+| + `alter role better_auth_runtime login` + `db:provision-runtime` | **399 / 399** |
+
+Six failures, one cause: every one of them needs the runtime login to hold a function grant that
+nothing had applied.
+
+**Fix.** Two parts, both forward-only.
+
+1. `db/migrations/20261203000059_runtime_login_grant_reassertion.sql` — an idempotent DO-block that
+   grants `EXECUTE` on those two functions to every non-superuser, non-`BYPASSRLS`, `rolcanlogin`
+   role that is a member of `authenticated`, plus `public.reassert_runtime_login_grants()`
+   (`SECURITY DEFINER`, `search_path = ''`, revoked from `public`, `anon` and `authenticated`) so the
+   rule can be re-applied at will without re-running schema history.
+2. `scripts/provision-runtime-role.mjs` now calls it as a new step `[5/5]`, immediately after
+   memberships. Provisioning is the one place that is guaranteed to run after the login exists, so
+   this makes the outcome **independent of migrate/provision ordering** — which is the actual
+   defect. No permission is widened: the grant goes to the same least-privilege login the migration
+   was already trying to grant to, and the function is not executable by any application role.
+
+**Verification on the fresh cluster (real execution).** After `migrate` → `alter role … login` →
+`db:provision-runtime`:
+
+```
+[5/5] runtime login function grants re-asserted (1 login)
+OK: shuledesk_app_test satisfies the runtime role contract.
+```
+
+`public-payment-reachability` 5/5, and `test:db` **399/399**. The whole database job was then run in
+CI order on that cluster — `auth:target-fingerprint`, `auth:preflight`, `runtime:preflight`
+(`{"ok":true,…}`), `runtime-role-contract` 5/5, `test:migrations`, `test:migrations:populated`,
+`test:auth` 13, `test:storage` 9, `test:db` 399/399 — all PASS. The job that had never passed passes.
+
+One honest caveat: this was proven on a disposable local PostgreSQL 16 cluster built to match the CI
+service container, not by a green GitHub run. A push to `main`/`master` (or a PR) is the only way to
+close that last step, and this branch does not trigger CI by design (`on: push [main, master]`), so
+**the GitHub run itself remains NOT VERIFIED.** The root cause, the fix and the local reproduction are
+complete; the remote confirmation is owner-side.
+
+### S2-033 — the retired Selcom gateway identity was still a permitted value
+
+**Status: VERIFIED.**
+
+The audit at Session 6 recorded this as *deliberately deferred*: `gateway_orders_provider_check`
+still read `CHECK (provider IN ('selcom','azampay'))` long after Selcom was replaced by AzamPay. It
+was provably unreachable — schools hold only `SELECT` on `gateway_orders`, every row is created by
+`create_gateway_order()` with a literal `'azampay'`, and `payment_gateways` forces `azampay` — so
+tightening it changed no behaviour and could not honestly be smuggled into a test-only session.
+
+The owner has now asked for the provider to be gone, which makes this in-scope. Measured first, on a
+fully migrated database:
+
+| Check | Result |
+| --- | --- |
+| `gateway_orders` rows with `provider='selcom'` | **0** |
+| `gateway_orders` rows with `provider='azampay'` | 0 |
+| `payment_gateways` distinct providers | none (empty) |
+| application-code references | **0** — the only two were comments, now neutralised |
+| insert path for a non-service role | none (`SELECT` only) |
+
+So no financial history existed to protect, and none was touched.
+
+**What changed.**
+
+- `db/migrations/20261203000060_retire_selcom_provider.sql` — narrows the CHECK to
+  `provider = 'azampay'` and adds a constraint comment. It **refuses to run** if even one row still
+  carries the retired identity (`raise exception … % gateway_orders row(s) still carry it`), so on a
+  database we have not measured it stops rather than validating-or-rewriting. It never rewrites
+  financial data. Rollback is lossless and quoted in the header: drop the constraint and re-add
+  `IN ('selcom','azampay')`.
+- The two application comments (`src/lib/payments/gateway.ts`, `src/lib/payments/webhook.ts`) were
+  reworded. **The guard itself was not touched:** `webhook.ts` still rejects any order whose
+  `gateway_provider !== 'azampay'` with a 409, and the comment now says why it stays generic — it must
+  reject *any* non-AzamPay identity stored on an order, including a retired one. Removing that guard
+  because the provider name is gone would have been a security regression dressed up as cleanup.
+- Migration `20261130000005_restore_historical_selcom.sql` is **untouched**. It is applied history and
+  the rule is forward-only; the retirement is expressed as the new migration rather than by editing it.
+
+**Verification.** `tests/db/retired-provider.test.mjs` (3 tests) pins the contract at the constraint,
+at the row, and over live data. Positive and negative proof by probe on a rolled-back transaction:
+
+```
+selcom   -> rejected  23514 gateway_orders_provider_check
+azampay  -> rejected  23503 gateway_orders_school_id_student_id_fkey   (passes the provider check)
+```
+
+AzamPay still satisfies the provider domain; the foreign key is what stops the probe row, which is the
+expected outcome for a synthetic row. Saboteur check — re-widening the constraint to
+`IN ('selcom','azampay')` turned **2 of 3 red**; restoring it returned 3/3. Fresh-DB and
+upgrade-path migration verification both pass (39 prerequisite/base + **65** upgrade, canonical
+contract, idempotent re-run).
+
+**Documentation.** Six root-level apply guides (`MERGE_GUIDE.md`, `FINAL_APPLY_GUIDE.md`,
+`PRODUCTION_READINESS_FIXES.md`, `PRODUCTION_READY_APPLY_GUIDE.md`,
+`SECURITY_FIXES_APPLY_GUIDE.md`, `STAGE1_REMOVAL_INVENTORY.md`) carried most of the remaining
+references. They are manifests from the AzamPay cut-over that instruct the operator to `rm -f` paths
+under `supabase/migrations/` — a directory that **does not exist in this repository**, and that no
+script, test, workflow or document linked to. They were moved with `git mv` to
+`docs/archive/superseded-apply-guides/` (byte-identical, history preserved, with a README explaining
+why and pointing at current guidance) rather than deleted. `docs/IMPROVEMENTS-2026-11-29.md` is a real
+record of shipped work, so it was updated in place with a note that these notes predate the switch
+instead of being discarded. `docs/audit-loop/SECTION-1-CATALOG.local.json` was **regenerated** from
+the migrated schema by its own generator (`scripts/section1-catalog-snapshot.mjs`), not hand-edited:
+156 policies, 250 functions, 97 triggers, 7 roles, 4 memberships, zero references, and it now reports
+the tightened constraint.
+
+Remaining references are all intentional: the applied migrations that record the history, the new
+retirement migration, its test, this ledger, and the archive. Nothing executable references the
+retired provider.
+
+### Session 7 gate sweep
+
+Node 22.22.3, PostgreSQL 16, disposable local databases, CI-equivalent environment. All 15 gates:
+
+| Gate | Result | Count |
+| --- | --- | --- |
+| `typecheck` | PASS | — |
+| `lint` | PASS | — |
+| `test` | PASS | 248 |
+| `test:db` | PASS | **402** (399 + 3 new) |
+| `test:auth` | PASS | 13 |
+| `test:storage` | PASS | 9 |
+| `test:concurrency` | PASS | 3 |
+| `test:migrations` | PASS | 39 + 65 upgrade |
+| `test:migrations:populated` | PASS | — |
+| `check:rls` | PASS | — |
+| `audit:rls` | PASS | 0 violations |
+| `runtime:preflight` | PASS | `{"ok":true,"findings":[{"code":"ok"}]}` |
+| `auth:preflight` | PASS | fingerprint supplied |
+| `verify:neon-runtime` | **BLOCKED_ENVIRONMENT** | exit 2, no hosted target reachable |
+| `build` | PASS | — |
+
+**14 of 15 PASS. One BLOCKED_ENVIRONMENT** (`verify:neon-runtime` needs a reachable hosted database;
+unchanged from Session 6 and not an application defect). Production and provider acceptance remain
+**NOT VERIFIED**, and the GitHub-side confirmation of S2-032 remains owner-side.
+
+### Session 7 change record
+
+- **New migrations:** `20261203000059_runtime_login_grant_reassertion.sql`,
+  `20261203000060_retire_selcom_provider.sql` (103 → **104**). Both transactional and forward-only; a
+  new SECURITY DEFINER function that is revoked from every application role, and a narrowing
+  constraint guarded against unmeasured data.
+- **Changed scripts:** `scripts/provision-runtime-role.mjs` — new step `[5/5]`.
+- **New test:** `tests/db/retired-provider.test.mjs` (3).
+- **Changed source:** comment rewordings only in `src/lib/payments/gateway.ts` and
+  `src/lib/payments/webhook.ts`; no logic changed, and the 409 provider guard is intact.
+- **Moved:** six superseded apply guides → `docs/archive/superseded-apply-guides/` (+ README) via
+  `git mv`.
+- **Updated:** `docs/IMPROVEMENTS-2026-11-29.md` (provider note),
+  `docs/audit-loop/SECTION-1-CATALOG.local.json` (regenerated), this ledger.
+- **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md` and every already-applied
+  migration.

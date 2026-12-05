@@ -78,7 +78,9 @@ export async function verifyAndSettleOrder(orderId: string, provider: string): P
       invoice_id: string | null;
     };
 
-    // PROVIDER VALIDATION: check gateway identity (azampay vs historical selcom)
+    // PROVIDER VALIDATION: only AzamPay can be verified by the AzamPay client.
+    // The guard stays generic on purpose -- it must reject ANY non-azampay identity
+    // stored on an order, including a retired one, not just a named legacy provider.
     if (config.gateway_provider && config.gateway_provider !== "azampay") {
       return { ok: false, status: 409, message: `Order was placed via ${config.gateway_provider}, cannot verify with AzamPay` };
     }
