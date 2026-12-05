@@ -1691,3 +1691,22 @@ cash/unreferenced payments still unconstrained, so two genuine cash payments of 
 never collapsed; a legitimate retry with the same idempotency key still returns the original payment;
 uniqueness stays scoped per school, so two schools quoting the same statement line are unrelated; and
 distinct references are always distinct payments. Those four are asserted, not assumed.
+
+### S2-036 — the platform plan-payment reference guard: NOT a defect, and a correction to my own reading
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-036 |
+| **Severity** | Informational (candidate defect investigated and dismissed) |
+| **Hypothesis raised** | Following S2-035, I scanned every money table for a reference-uniqueness guard and read `platform_plan_payments` as having a **plain, non-unique** index (`platform_plan_payments_ref_idx`), with its duplicate protection living only in `platform_record_plan_payment()`'s `exists(...)` check. That would have meant (a) no protection for a direct table write, and (b) a check-then-insert race under concurrency — the same class as S2-035. |
+| **How I got it wrong** | My `pg_indexes` query filtered on `indexdef ilike '%unique%'`. `pg_indexes.indexdef` renders as `CREATE UNIQUE INDEX …`, and I had separately eyeballed a trimmed `indexdef` that had been cut at `USING`, hiding the word. The index **is** unique: `20260101000017_platform_admin.sql:41` creates `create unique index … on public.platform_plan_payments (method, lower(reference)) where reference is not null`. |
+| **Evidence it is not a defect** | (1) `pg_indexes` re-queried without the broken filter: the index is `CREATE UNIQUE INDEX`. (2) Behavioural probe: a second recording of the same bank reference is refused `22023 That reference has already been recorded`. (3) Placeholder references (`TEST123456`, `000000000000`) are refused by the real `normalize_payment_reference()` rule — so the function is *not* skipping normalisation. (4) Concurrency probe: two sessions racing the same reference, both entering the function — the second **blocked on the subscription row lock** (`for update` on `school_subscriptions`) and hit the 3 s statement timeout with `57014`, leaving exactly **1** row. Serialised correctly. |
+| **Residual observation (recorded, not a defect)** | `platform_record_plan_payment()` normalises an existing reference again (`lower(reference) = lower(v_ref)`) when `normalize_payment_reference()` already upper-cases. Today this can only cause a **false positive** — refusing a reference that would already have been rejected by the unique index — and `upper()` is idempotent, so it cannot let a duplicate through. It is redundant, not wrong. I am explicitly **not** changing it: it works, and rewriting a payment path to remove a redundant comparison would be churn against the change-control rule. |
+| **Status** | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+**Recorded because the process matters.** S2-035's lesson was "a fix applied to one site can miss its
+siblings", and I applied it too eagerly: the index naming (`…_ref_idx` rather than
+`…_unique_reference`) and the separate `exists()` guard made the platform plan-payment path *look*
+like the unguarded sibling. It isn't. The general rule this leaves behind: an index's name is not its
+definition, and a `pg_indexes` filter is only as good as the string it matches — query the catalogue
+for `CREATE UNIQUE INDEX` directly, and confirm dismissal with behaviour, not with naming.
