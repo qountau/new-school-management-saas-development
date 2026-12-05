@@ -2306,3 +2306,35 @@ full database suite on a cluster I did not prepare.
 
 Production and real-provider acceptance remain `NOT VERIFIED`; S2-040 and `verify:neon-runtime` remain
 `OWNER_ACTION_REQUIRED` / `BLOCKED_ENVIRONMENT`.
+
+---
+
+## Session 12 — 2026-12-05: worker boundary assertion (Cycle R13) + two CI failures
+
+### S2-046 — `alter role` migrations race across a cluster; concurrent migrations fail intermittently
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-046 |
+| **Severity** | **High** (CI reliability): any two migration runs against different databases of one cluster can fail with `tuple concurrently updated`. This is not test-only — it affects two `npm run migrate` invocations on separate databases of a shared cluster. |
+| **Found by** | CI failed on the head `bd76f2d` with `Migration 20261203000069 failed: tuple concurrently updated`, while the same suite passed locally. Instead of re-running until green, I reproduced it. |
+| **Root cause** | `tests/db/sms-dispatch-revocation-app.test.mjs` creates its own database (`shuledesk_sms_app_<uuid>`) and calls `runLocalMigrations` on it **in the same process**, concurrently with nothing else — but in CI the same cluster also hosts the main suite. `alter role`, `grant … to <role>` and their relatives write the **cluster-wide** `pg_authid` / `pg_shdepend` catalogs, not a per-database object. Two runs in different databases race on the same catalog row. |
+| **It is pre-existing, not mine** | Reproduced between two **freshly created** databases with no changes of mine in play: `Migration 20261203000045_worker_least_privilege_lockdown.sql failed: tuple concurrently updated`. `000045` is an already-applied migration, so it must not be edited. CI had been passing on timing alone; `000069`'s extra catalog writes widened the window enough to hit reliably. |
+| **Why the existing lock could not help** | `scripts/lib/migrate.mjs` already takes `pg_advisory_lock(727001)`, but an advisory lock lives in **one database's lock space** — two sessions in different databases can hold the same key simultaneously. Verified: adding a second in-database lock changed nothing (still failed). |
+| **Remediation** | Take the advisory lock in the **maintenance database** (`postgres`) for the whole run, so every migration run in the cluster shares one lock space. Falls back to the previous behaviour when `postgres` is unreachable or not permitted. |
+| **Verification** | Before: 2/2 concurrent runs failed. After: **4/4 completed**. Full suite unaffected: `test:db` **438/438**, `test:migrations` 39 + 74, 113 migrations from empty. |
+| **Also** | `000069` no longer re-issues `alter role … noinherit` — it was a no-op (all three roles are already NOINHERIT, set and verified by `000045`, re-asserted by `000063`) and re-issuing it only widened the race. The invariant is asserted by reading `pg_roles`, which takes no lock. |
+| **Status** | **VERIFIED** (and confirmed by CI: `Database and identity` passes on `fca6d08`) |
+
+### S2-047 — the Vercel deployment failure is NOT a code defect (and not mine)
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-047 |
+| **Severity** | Informational for the repo; a **hosting-side** failure that gates the PR check |
+| **Claim tested** | "Vercel began failing because of this session's changes." |
+| **Evidence against** | `4b4632c` — the **merge commit of PR #41**, which contains none of Session 11/12's work — has Vercel `failure`. Its parent `716609c` has Vercel `success`. **`git diff 716609c 4b4632c` is empty**: the merge commit's tree is byte-identical to a commit Vercel deployed successfully. `4b4632c` is also `master`'s current tip, so the *production* deployment currently fails on a tree that previously deployed fine. |
+| **Additional signal** | Vercel emitted **two** statuses on `4b4632c`: one `success` and one `failure`. Our PRs produce a single status. So the failing entry is a different deployment (consistent with a production deploy), not the PR preview. |
+| **What I cannot see** | The build log. `npx vercel inspect <dpl> --logs` requires an authenticated Vercel CLI token, which this environment does not have, and I will not request credentials. |
+| **Conclusion** | This is **not** a repository defect and **not** attributable to any change on this branch. It is most consistent with a project-configuration or Vercel-side condition (e.g. the production alias/environment on `mike-fef9`, a plan or build-minute limit), because an identical tree passes and fails. Classified **OWNER_ACTION_REQUIRED**: the owner needs to inspect `dpl_C8a1add7YJvA1CGicaXwP6ds674S` (and `dpl_7GL9YAZjLTwJWdghYN3PYVtM6zW2`) with the Vercel CLI. |
+| **Why it matters for Section 1** | R11's §1.4 blocker was "Vercel production deployment of `master` failing" and I reported it RESOLVED based on happy-path statuses. **That was too quick, and I am correcting it**: the production deployment of `master` is *still* failing. See R13 §7. |
