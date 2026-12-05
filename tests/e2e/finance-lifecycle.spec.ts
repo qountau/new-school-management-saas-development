@@ -32,12 +32,18 @@ test("issued fee schedule is immutable through the visible fee-item action",asyn
  const f=await schoolFixture();const page=await browser.newPage();await login(page,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);const before=await query<{n:number;total:string}>(`select count(*)::int n,coalesce(sum(fi.amount),0)::text total from public.fee_items fi join public.fee_structures fs on fs.id=fi.fee_structure_id and fs.school_id=fi.school_id where fs.school_id=$1 and fs.name='E2E Standard Fees'`,[f.school_id]);await page.goto("/finance/fees");await page.getByRole("button",{name:"Add fee item",exact:true}).first().click();const d=page.getByRole("dialog");await d.getByLabel("Category").selectOption({label:"E2E Tuition"});await d.getByLabel(/Amount/).fill("9999.00");await d.getByRole("button",{name:"Save"}).click();await expect(d.getByRole("button",{name:"Save"})).toBeEnabled();await expect(d).toBeVisible();const after=await query<{n:number;total:string}>(`select count(*)::int n,coalesce(sum(fi.amount),0)::text total from public.fee_items fi join public.fee_structures fs on fs.id=fi.fee_structure_id and fs.school_id=fi.school_id where fs.school_id=$1 and fs.name='E2E Standard Fees'`,[f.school_id]);expect(after).toEqual(before);await page.close();
 });
 
-test("accountant creates and voids an expense with durable history",async({browser})=>{
+test("an expense is a request: the bursar records it, someone else decides it",async({browser})=>{
  const f=await schoolFixture();const page=await browser.newPage();await login(page,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await page.goto("/finance/expenses");
  await page.getByRole("button",{name:"Add category",exact:true}).click();let d=page.getByRole("dialog");await d.getByLabel("Name").fill("E2E Browser Utilities");await d.getByRole("button",{name:"Save"}).click();await expect(d).toBeHidden();
  await page.getByRole("button",{name:"Record expense",exact:true}).click();d=page.getByRole("dialog");await d.getByLabel("Category").selectOption({label:"E2E Browser Utilities"});await d.getByLabel("Description").fill("E2E generator fuel");await d.getByLabel("Vendor").fill("E2E Vendor");await d.getByLabel(/Amount/).fill("12345.67");await d.getByLabel(/^Date(?! received)/).fill(today);await d.getByRole("button",{name:"Save"}).click();await expect(d).toBeHidden();await page.reload();await expect(page.getByText("E2E generator fuel",{exact:true})).toBeVisible();
- expect(await query("select amount::text amount,status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{amount:"12345.67",status:"recorded"}]);
- const row=page.getByRole("row").filter({hasText:"E2E generator fuel"});await row.getByRole("button",{name:/void expense/i}).click();d=page.getByRole("dialog");await d.getByLabel("Reason").fill("Duplicate supplier document");await d.getByRole("button",{name:/void expense/i}).click();await page.reload();expect(await query("select status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{status:"voided"}]);await page.close();
+ // S2-069: recording it books a REQUEST, not spending
+ expect(await query("select amount::text amount,status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{amount:"12345.67",status:"pending"}]);
+ // and the recorder cannot void, reject or approve their own expense
+ const row=page.getByRole("row").filter({hasText:"E2E generator fuel"});
+ await expect(row.getByRole("button",{name:/void expense/i})).toHaveCount(0);
+ await expect(row.getByText(/someone else must approve it/i)).toBeVisible();
+ expect(await query("select status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{status:"pending"}]);
+ await page.close();
 });
 
 // S2-056: the closed-month gate has to be usable, not just present. The accountant closes a

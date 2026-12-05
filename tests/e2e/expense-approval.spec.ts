@@ -13,13 +13,13 @@ test("a bursar's expense is a request until the headmaster approves it",async({b
 
  // the accountant records it through the UI -- a request, not spending
  const acc=await browser.newPage();await login(acc,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await acc.goto("/finance/expenses");
- await acc.getByRole("button",{name:/add expense/i}).click();
+ await acc.getByRole("button",{name:"Record expense",exact:true}).click();
  const dlg = acc.locator("dialog[open]");
  await dlg.getByLabel("Category").selectOption(cat.id);
  await dlg.getByLabel("Description").fill(`Generator diesel ${tag}`);
  await dlg.getByLabel(/Amount/).fill("45000");
  await dlg.getByLabel("Date").fill(today);
- await dlg.getByRole("button",{name:/save/i}).click();
+ await dlg.getByRole("button",{name:"Save",exact:true}).click();
 
  const [row]=await query<{id:string;status:string}>("select id,status from public.expenses where school_id=$1 and description=$2",[f.school_id,`Generator diesel ${tag}`]);
  expect(row.status,"recording must not book the spend").toBe("pending");
@@ -37,7 +37,7 @@ test("a bursar's expense is a request until the headmaster approves it",async({b
  await card.getByRole("button",{name:/^approve$/i}).click();
  const approveDlg = head.locator("dialog[open]");
  await expect(approveDlg).toContainText(`Generator diesel ${tag}`);
- await approveDlg.getByRole("button",{name:/^approve$/i}).click();
+ await approveDlg.getByRole("button",{name:"Approve",exact:true}).click();
 
  await expect.poll(async()=>{
    const [r]=await query<{status:string;approved_by:string|null}>("select status,approved_by from public.expenses where id=$1",[row.id]);
