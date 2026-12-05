@@ -1669,3 +1669,25 @@ general lesson, recorded here so later sessions apply it: when a defect class is
 must be written against *the invariant everywhere it can appear*, not against the file that happened
 to contain the instance. S2-034's first test does exactly that — it scans every deployed source file
 for the pattern, so a third call site cannot reintroduce it silently.
+
+### S2-035 — one platform bank transfer could be credited twice
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-035 |
+| **Severity** | **High** (money credited twice against one real bank movement; two receipts issued) |
+| **Original problem** | `public.platform_subscription_payments` had no uniqueness protection on the bank's own reference. `record_platform_payment()` was idempotent **only** on the caller-supplied `p_idempotency_key`; a re-keyed retry of the same transfer credited it again. |
+| **Affected files** | new `db/migrations/20261203000061_platform_payment_reference_uniqueness.sql`; behaviour of `public.record_platform_payment()` unchanged |
+| **Root cause** | The school-fee side solved this long ago with `payments_unique_reference` — `unique (school_id, method, lower(reference)) where reference is not null and method <> 'cash'`. The platform-billing tables were built later and only ever got `unique (idempotency_key)`. Since the key is generated per *attempt*, two attempts at reconciling one bank statement line both look new. |
+| **Proof of the defect** | Rolled-back probe: one reference `BANKREF-…`, two separately issued invoices (different periods), two different idempotency keys → **both accepted**, 2 payments, 2 receipts, reference count 2. The same-invoice case *looked* safe, but only by accident: the first credit flips the invoice to `paid`, so the second fails later with `P0002 Invoice not found`. That guard disappears the moment a second invoice is issued — which is exactly what a school with two unpaid periods has. |
+| **Remediation** | Partial unique index `platform_subscription_payments_unique_reference` mirroring the school-level contract exactly — same columns, same `lower()` normalisation, same `method <> 'cash'` exclusion, same "unreferenced is unconstrained" rule. The migration first verifies no existing data violates it and **raises with the offending rows named** if any does; it never rewrites, merges or deletes a payment. |
+| **Regression test** | `tests/db/section2-platform-reference-uniqueness.test.mjs` (6): duplicate under a new key refused; case-variant refused; same key still idempotent; distinct references both succeed; unreferenced manual payment still allowed; same reference at another school allowed. |
+| **Verification** | Probe after fix → second credit refused `23505 platform_subscription_payments_unique_reference`. Test **6/6**. Saboteur (drop index) → the **2 protection tests red, all 4 positive-path tests green**, which is the discriminating result: it proves the tests protect the invariant and not merely the implementation. Restored → 6/6. `npm run test:migrations` → 39 base + **66** upgrade, canonical contract, idempotent re-run. Fresh database: 105 migrations applied, index present. `test:db` 402 → **408/408**. |
+| **Commit** | see Session 8 change record |
+| **Status** | **VERIFIED** |
+
+**Positive paths explicitly preserved** (the reason the index is partial and normalised rather than a plain unique):
+cash/unreferenced payments still unconstrained, so two genuine cash payments of the same amount are
+never collapsed; a legitimate retry with the same idempotency key still returns the original payment;
+uniqueness stays scoped per school, so two schools quoting the same statement line are unrelated; and
+distinct references are always distinct payments. Those four are asserted, not assumed.
