@@ -3439,3 +3439,164 @@ changed here. One latent inconsistency is recorded rather than silently repaired
 check uses the school's day, so the two would disagree for three hours a day if a caller ever
 omitted the date. No caller in `src/` does. Not fixed, because an unapplied behaviour change is
 worse than a recorded gap.
+
+## Session 21 — expense approval, the school's day, and the sweep
+
+### S2-069 — an expense was spending the moment the spender said so
+
+Measured on a fresh database as the roles a browser session becomes:
+
+```
+accountant records an expense          -> status 'recorded', counted as spend immediately
+who approved it                        -> nobody; there was no such column
+void_expense as the same accountant    -> allowed (SECURITY DEFINER, asks only the caller's perm)
+headmaster's expense powers            -> none in the catalogue at all
+```
+
+The person who spent the money was also the person who decided it counted, and could erase the
+evidence of it. This is the gap cycle 20 recorded rather than silently built; cycle 21 builds it.
+
+**Now:** an expense is a request until a different person approves it.
+
+- `status in ('pending','approved','rejected','voided')`; insert lands on `pending`.
+- `finance.approve_expense` added and backfilled onto every existing school's `headmaster` and
+  `school_owner`. The backfill selects roles by what they already hold (manage_expenses **and**
+  approve_refund), so an accountant — who holds only the first — is deliberately excluded.
+- `decide_expense(uuid,text,text)` is the only deciding path and refuses three ways:
+  no permission (`42501`), **the recorder deciding their own expense** (`42501`), and anything
+  that is not `pending` (`55000`). Rejecting or voiding requires a reason of 5+ characters.
+- `void_expense` now routes through it, so the old single-handed erase is gone.
+- Approval completeness is a CHECK, not a convention: `approved` requires `approved_by` and
+  `approved_at`; `rejected` requires its own pair plus a reason.
+- Only `approved` expenses count in the monthly spending figure.
+- Existing expenses were grandfathered to `approved` (user's decision): they are already in the
+  books, and silently dropping that spend would rewrite history.
+
+**Measured after**, as real roles in a real school:
+
+```
+accountant records            : pending
+monthly spend counts it       : 0
+accountant approves own       : 42501 You cannot approve expenses in this school
+headmaster approves           : approved, approved_by/approved_at recorded
+spend now                     : 50000.00
+approve twice                 : 55000 Only a pending expense can be decided
+reject with no reason         : 22023
+owner records their own       : pending
+owner approves their own      : 42501 You cannot decide an expense you recorded yourself
+headmaster approves it        : approved
+accountant UPDATEs the row    : 42501 permission denied for table expenses
+approver reads the row        : 1 row   (RLS: finance.view is held, so the request is visible)
+```
+
+**Regression tests:** five rewritten/added cases in `rls-hardening.test.mjs` (batch D) and a
+browser test (`tests/e2e/expense-approval.spec.ts`) that records as the bursar, proves the page
+says "someone else must approve it", then approves as the headmaster and checks the spend moved.
+
+### S2-070 — money was booked on the server's day, not the school's
+
+This one came out of investigating item 2, and it is the most serious defect of the cycle. Two
+notions of "today" lived in one function:
+
+```
+v_on    := coalesce(p_received_on, current_date)        -- the server's clock
+v_today := (now() at time zone v_tz)::date             -- the school's calendar
+```
+
+For three hours a day (21:00–24:00 UTC with `Africa/Dar_es_Salaam`, UTC+3) they disagree, so the
+product booked today's money under **yesterday** and then refused it for being backdated without
+a reason:
+
+```
+record_payment(..., received_on = null)    -- the ordinary "cash taken today" call
+  -> REFUSED: "A payment dated 2026-12-05 (1 day(s) before today) needs a reason for the late entry."
+     the school's day was 2026-12-06
+```
+
+A cashier cannot take a payment for three hours a day. The same clock decided the gateway path
+(`sync_gateway_order` passed `current_date` to `_record_payment_capped`), so an online payment
+taken just after local midnight was filed a day early — and when that day fell inside a closed
+month, S2-060 parked an ordinary payment for review. That is one mechanism by which money that is
+not late reaches the headmaster's queue.
+
+**Fix:** `school_today(p_school)` — one expression, used for the booking date, the reason
+judgement and the closed-period decision. Nothing else in the RPC changed: the future-date check,
+the closed-month gate, the backdate-reason gate, the advisory lock and the idempotency block are
+byte-identical.
+
+**Measured after:** `record_payment` with no date books `2026-12-06`, the school's day.
+
+**Regression tests:** `section2-booking-day.test.mjs`. The behavioural test parks the *session* on
+`Pacific/Kiritimati` (UTC+14) and the *school* on `Pacific/Pago_Pago` (UTC-11) — 25 hours apart, so
+their dates can never coincide — and asserts the payment lands on the school's day and not on the
+session's. Sabotage: reverting `_record_payment_capped` to `current_date`, and reverting
+`sync_gateway_order`, each fail the suite (measured 2 pass / 1 fail, twice).
+
+### Item 2 — is "assign parked money to a chosen open month" needed? No.
+
+Measured end to end on a closed month (September 2026), as the accountant:
+
+```
+close 2026-09                                  -> closed
+invoice in 2026-09, balance 200000
+money arrives TODAY for it                     -> accepted (payment recorded)
+that invoice's balance                         -> 0.00
+income booked IN September                     -> 0 (unchanged)
+backdate the money INTO September              -> REFUSED "The period containing 2026-09-01 is closed"
+```
+
+The booking date of a payment is its `received_on` (today), never the invoice's `billing_period`,
+so Period Close keeps its meaning — "no new money is booked into this month" — while an old debt
+settles cleanly. A "choose an open month" control would set today's money onto a different day and
+restate a month that was already reported: a no-op at best. Recommended: do not build it.
+
+A refinement is noted for a future cycle, not built: `applied` currently requires a *confirmed*
+payment on the same invoice with an exact amount/currency match, so when the gateway parks an
+ordinary post-midnight payment (S2-070), the accountant's route is "record the money today, then
+apply it" — two steps. With S2-070 fixed, most of those payments no longer park at all.
+
+### S2-071 — the sweep: no silent mutations
+
+Probed every financial mutation a browser can reach, as the headmaster:
+
+```
+payments / payment_allocations / payment_reversals / receipts       42501
+invoices / invoice_items / invoice_fee_snapshots                    42501
+financial_periods / financial_period_events                         42501
+late_fee_applications / early_payment_applications                  42501
+unmatched_payments / gateway_orders / discount_rules                42501
+expenses UPDATE / DELETE / approve-by-hand                          42501
+INSERT into payments / receipts / invoice_items / reversals         42501
+```
+
+The application role holds no write grant on any money-derived table; the only directly writable
+financial tables are expense intake and fee master data, each behind `finance.manage_fees` or
+`finance.manage_expenses` with RLS and audit triggers.
+
+Separation of duties in the RPC layer:
+
+```
+accountant reverse_payment      -> 42501 Permission denied   (may take money, may not reverse it)
+accountant adjust_invoice       -> invoice-lookup failure, i.e. past the permission gate? NO:
+                                   headmaster adjust_invoice -> 42501 Permission denied
+headmaster void_invoice         -> 42501 Permission denied
+accountant close_financial_period -> 42501 Permission denied
+headmaster reverse refund       -> 22023 A refund requires the provider refund reference
+```
+
+**Regression tests:** `section2-no-silent-mutations.test.mjs` — six cases including the grant
+census (fails if a future migration opens a direct write path), the headmaster's 11 refused
+mutations, the role-separated RPCs, and "only approved expenses are spending, and the recorder
+cannot decide it".
+
+### Evidence
+
+| suite | cycle 20 | cycle 21 |
+|---|---|---|
+| db | 515 | **528** |
+| unit | 266 | **266** |
+| browser | 26 | 27 |
+| tsc / lint / build | clean | clean |
+
+**Unverified:** production behaviour, real AzamPay traffic, real provider refunds, real tenants.
+All of the above is a local PostgreSQL 16 and a local browser.
