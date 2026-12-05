@@ -2403,3 +2403,63 @@ record_payment(amount=1000, p_allocate_cap=0)
 | **Evidence** | `sync_gateway_order(uuid,text,text,text,text,numeric,text,text,numeric)` is EXECUTE-granted to `authenticated` and takes `p_allocate_cap` (default null). After `000070` the web surface can still pass a small cap through *this* function. |
 | **Why I did not widen the fix** | The settlement route needs this signature, and the risk is bounded by the same reasoning as S2-049 only *if* an order exists. Closing it needs its own measurement of who calls `sync_gateway_order` with a cap (the settlement route passes `v_remaining`; nothing else appeared to), plus a decision about whether the provider-callback path may hold the cap. **S2-044 is the lesson**: do not ship a guard beyond the evidence. Recorded with the measurement, fix next cycle. |
 | **Status** | **OPEN** |
+
+---
+
+## Session 13 — 2026-12-05: the worker REVOKE block, and a correction to S2-050
+
+### S2-051 — the proposed worker REVOKE/NOINHERIT block is not a no-op: it breaks all three crons
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-051 |
+| **Severity** | **High** — applying it stops SMS dispatch (02:45), fee reminders (02:30) and platform sync (01:00). |
+| **Context** | A Neon staging run of `runtime-role-contract.test.mjs` passed 5/5. The follow-up request was a migration applying "the missing strict REVOKE and NOINHERIT commands" for the three worker roles. |
+| **What I had claimed before** | That this block was a **no-op** (R13, and the PR #42 body). **That was wrong, and this session corrects it.** The earlier measurement was taken on a database that my own probe had already altered: an earlier script ran the revokes **without a transaction** and committed them, so the "before" state of every later measurement was already the broken state. |
+| **Correct measurement** | Clean 114-migration build, `begin` … `rollback`, statement by statement with a snapshot after each: |
+
+```
+sms_service          revoke claim_sms_outbox(integer)   ->  68 -> 67 functions   *** CHANGED ***
+maintenance_service  revoke run_reminder_generation()   ->  81 -> 80 functions   *** CHANGED ***
+settlement_service   revoke cleanup_settlement_tokens() ->  75 -> 74 functions   *** CHANGED ***
+
+revoke select on public.students        (x3)  -> no change   (never held)
+revoke select on better_auth."user"     (x3)  -> no change   (never held)
+alter role ... noinherit                (x3)  -> no change   (already NOINHERIT)
+```
+
+| Role | Entry point it legitimately holds | Cron that dies |
+| --- | --- | --- |
+| `sms_service` | `claim_sms_outbox(integer)` | `/api/cron/sms` -> `dispatchSmsOutbox` |
+| `maintenance_service` | `run_reminder_generation()` | `/api/cron/reminders` |
+| `settlement_service` | `cleanup_settlement_tokens()` | `/api/cron/platform-sync` |
+
+**Why the revokes are wrong here.** These roles are `NOLOGIN` service accounts reached only through `withWorkerRole()`/`withSettlementRole()`, which do `set local role <worker>`. Each cron body calls exactly **one** SECURITY DEFINER entry point; that function does the rest as its owner. So the entry point grant *is* the least privilege — and each worker holds **no** direct table privilege in `public` at all, which the same measurement confirms.
+
+**The defect this exposes in my own work.** `assert_worker_service_boundaries()` (from R13, merged) checked only that no worker held *another* service's entry point. Closing every cross-service edge is perfectly compatible with closing the service edges too — and I had written the assertion so it could never notice. A "hardening" that passes every check and stops three crons at 2am is exactly the failure mode this section exists to prevent.
+
+**Fix (`000069`, amended).** The assertion now also requires each worker to **hold** its own entry point, naming the cron that would fail:
+
+```
+42501: Worker service boundaries are open: maintenance_service cannot execute its own
+       entry point run_reminder_generation() (/api/cron/reminders would fail)
+```
+
+New suite `tests/db/section1-worker-cron-entry-points.test.mjs` → **4/4**, including a test that applies the three revokes in a transaction and asserts **all three** crons break, so the block cannot be re-proposed by someone reading only the ACLs.
+
+**Status** — **VERIFIED** (the block is refused, and the refusal is now executable)
+
+### S2-050 — NOT A DEFECT. Correcting my own ledger entry.
+
+| Field | Content |
+| --- | --- |
+| **Previously recorded** | Medium: "the cap is still caller-settable through `sync_gateway_order`… EXECUTE-granted to `authenticated`". |
+| **How I got it wrong** | I inferred the grant from the fact that the *route* calls the function, and never measured `has_function_privilege`. That is the same mistake as trusting a comment over a constraint. |
+| **Measured** | `sync_gateway_order` explicit grantees: **`postgres` only**. `has_function_privilege('authenticated', …)` = **false**, `('anon', …)` = **false**. An `authenticated` call is refused `42501 permission denied for function sync_gateway_order`. |
+| **Why the chain is sound anyway** | `settle_verified_gateway_order(p_token text)` is the only caller-reachable form, and takes **only a token**. It computes the absorbable cap internally from `invoice_balances` and passes it inward. A caller has no way to express a cap. After S2-049 removed the tenth argument from `record_payment`, no application-reachable route to a caller-chosen cap remains. |
+| **Evidence now permanent** | `tests/db/section2-settlement-cap-boundary.test.mjs` → **5/5**: the grant is false for both application roles; a school owner attempting the capped call gets `42501`; the token path must never grow a cap parameter; and a **positive control** proving AzamPay partial payment still absorbs 60000 / parks 40000. |
+| **Status** | **NOT_A_DEFECT_WITH_EVIDENCE** (was OPEN) |
+
+### On the Neon row
+
+The staging run (5/5) is real progress and is appreciated, but it is **not** the attestation §1.3 asks for, and I have not recorded the row as MET. That row requires the output of `npm run verify:neon-runtime`, which refuses a non-`*.neon.tech` endpoint and will not emit `verified` without `DATABASE_TARGET_FINGERPRINT`. The reason is not bureaucracy: the checks it performs are the *hosting-level* ones a test suite cannot observe — actual role ownership in Neon, Neon's default-privilege behaviour, per-branch pooling, and that the runtime login holds **0** implicit table grants. A test transcript and a migration are both worth having; neither answers that question. The row stays **NOT MET** until the JSON is attached, and marking it MET on a transcript would make every other status in this ledger unfalsifiable.

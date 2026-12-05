@@ -176,6 +176,31 @@ begin
     end if;
   end loop;
 
+  -- S2-051: the OTHER direction, which this assertion originally missed. Closing every
+  -- cross-service edge is compatible with closing the service edges too -- and that is
+  -- not a hardening, it is an outage. A strict "revoke claim_sms_outbox from
+  -- sms_service" style block passes every check above and stops the 02:45 SMS dispatch,
+  -- the 02:30 reminder run and the 01:00 platform sync, each of which would then fail
+  -- with 42501 at 2am with nobody watching.
+  --
+  -- So each worker is also REQUIRED to hold the one entry point its cron invokes. This is
+  -- the least-privilege floor, not a ceiling: the service roles are NOLOGIN and are used
+  -- only through withWorkerRole(), which does `set local role <worker>` and calls the
+  -- entry point. SECURITY DEFINER does the rest as its owner, which is why the roles need
+  -- nothing else -- they hold no table grants in public at all.
+  for v_check in
+    select * from (values
+      ('sms_service',         'claim_sms_outbox(integer)',      '/api/cron/sms'),
+      ('maintenance_service', 'run_reminder_generation()',      '/api/cron/reminders'),
+      ('settlement_service',  'cleanup_settlement_tokens()',    '/api/cron/platform-sync')
+    ) as t(role_name, fn, route)
+  loop
+    if not has_function_privilege(v_check.role_name, ('public.' || v_check.fn)::regprocedure, 'EXECUTE') then
+      v_problems := v_problems || format('%s cannot execute its own entry point %s (%s would fail)',
+        v_check.role_name, v_check.fn, v_check.route);
+    end if;
+  end loop;
+
   foreach v_role in array array['maintenance_service', 'sms_service', 'settlement_service'] loop
     if has_table_privilege(v_role, 'public.students', 'SELECT') then
       v_problems := v_problems || format('%s can SELECT public.students', v_role);
