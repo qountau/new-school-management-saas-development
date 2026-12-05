@@ -2286,3 +2286,23 @@ test pass?" check would have shipped it.
 | `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
 | `migrate` from empty | **PASS** | **112** migrations |
 | Production / real provider | **NOT VERIFIED** | out of scope by instruction |
+
+### Session 11 — remote confirmation (PR #42)
+
+Run `47523578303`, head `ae38cdd` — every check passed on CI's own cluster, not just mine:
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m34s |
+| `Production browser acceptance` | **pass** | 2m7s |
+| `Quality` | **pass** | 46s |
+| `Production build` | **pass** | 31s |
+| `Security and repository policy` | **pass** | 37s |
+| `Required checks` | **pass** | 4s |
+
+The `Database and identity` job re-runs *fresh migration*, `test:migrations` (so `000066`–`000068` are
+proven on the **upgrade** path as well as a clean apply), *populated and adversarial upgrade*, and the
+full database suite on a cluster I did not prepare.
+
+Production and real-provider acceptance remain `NOT VERIFIED`; S2-040 and `verify:neon-runtime` remain
+`OWNER_ACTION_REQUIRED` / `BLOCKED_ENVIRONMENT`.
