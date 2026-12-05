@@ -2157,3 +2157,88 @@ the guard that fires is correct and is deliberately left unweakened.
 | 12 | Production/provider acceptance honestly reported | **MET** | `NOT VERIFIED` throughout; no deploy, no real payment |
 | 13 | No production deploy or real provider payment | **MET** | none performed |
 | 14 | Deliverables A–F produced | **MET** | audit summary and closure table (this section), protected-feature verification, test execution matrix, remaining risks, change record |
+
+---
+
+## Session 11 — 2026-12-05: deep pass on the money path
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Starting HEAD | `716609c` → fast-forwarded to `4b4632c` |
+| `origin/master` | **`4b4632c`** — merge of **PR #41** (2026-12-05T10:40:12Z) |
+| Content diff HEAD ↔ master | **none** — trees identical before this session began |
+| Migrations at baseline | 109 |
+| Baseline `test:db` | **417/417** — green before anything was touched |
+
+### S2-043 — a school's currency could be changed after invoices existed, making every invoice unpayable
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-043 |
+| **Severity** | **High** — a permissions-satisfying owner action permanently orphans the whole fee ledger, and the resulting error blames the wrong thing |
+| **Found by** | Area **C** (arithmetic/money). Asked where currency comes from: every money function derives it from `school_settings` at call time. That made "what happens if the derivation input changes?" the obvious next question. |
+| **Reachability** | `authenticated` holds a **column-level** `UPDATE` grant on `school_settings.currency`, and the row policy `school_settings_update` permits `has_permission(school_id,'settings.manage')`. So a school owner can change it with a plain `UPDATE` — no escalation, no unusual call. Verified: `owner changed currency: true`. |
+| **Measured** | One issued invoice for 100000.00 TZS. Owner sets USD. Then a full-amount payment through `record_payment`: `record_payment's currency filter (USD) matches 0 invoice(s)`, and the call fails `22023: Payment exceeds the outstanding balance by 100000.00`. |
+| **Two distinct harms** | (1) Every existing invoice becomes unreachable by the payment path, permanently — `invoices_guard` and `payments_guard` correctly refuse to rewrite an issued invoice's or a confirmed payment's currency, so nothing ever heals. (2) The error is **false**: the payment exactly equals the balance. It sends the operator to the invoice, the amount and the student, never to the setting changed an hour earlier. |
+| **Remediation** | `000066`: `guard_school_currency_changes()`, a `BEFORE UPDATE OF currency` trigger on `school_settings`. No-op when the value is unchanged; **allowed** when the school has no invoices, payments or expenses (onboarding must keep working); refused `42501` otherwise, naming the counts and hinting that existing rows are never rewritten. |
+| **Why a trigger, not a revoke** | A column revoke would not stop a definer function or an operator session. Test 7 proves the guard holds for both. |
+| **Why refuse rather than convert** | Conversion means rewriting issued invoices, confirmed payments and provider-reconciled receipts at an invented exchange rate — fabricating financial values, which this audit must not do. |
+| **Regression test** | `section2-school-currency-immutability.test.mjs` (7): new school may choose; ordinary settings save unaffected; invoice locks it with a message naming both currencies; **the invoice stays payable**; an expense alone locks it; same-value write is a no-op; guard holds for an operator connection. |
+| **Verification** | 7/7. Saboteur: dropping the trigger turns **4** tests red (3, 4, 5, 7); restoring returns 7/7. |
+| **Status** | **VERIFIED** |
+
+### S2-044 — S2-043 closed the UPDATE door, but a mixed-currency invoice could still be INSERTed
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-044 |
+| **Severity** | **High** — nothing prevented a mixed-currency ledger; the resulting failure again blamed the amount |
+| **Found by** | Following S2-043 through: the guard covered `UPDATE` on the setting. Did anything compare an invoice's currency to the school's? |
+| **Measured** | School on TZS; an invoice inserted with `currency='USD'`, total 100.00 → accepted. Then a payment of exactly 100: **`22023: Payment exceeds the outstanding balance by 100.00`**. The stored invoice was `USD`; the payment path is `TZS`. |
+| **Remediation** | `000067` — (a) `invoices_set_school_currency()`, `BEFORE INSERT OR UPDATE OF currency` on `invoices`, **forces** `new.currency := school_settings.currency` rather than raising; (b) `record_payment` is replaced with an identical body except that the unallocatable case is diagnosed: when nothing could be allocated and the student has outstanding invoices but none in the school's currency, it raises a currency-mismatch message with a hint, instead of the false over-payment message. |
+| **Why forced, not refused, at the invoice** | Every existing INSERT site already passes the correct currency, so forcing changes nothing for them; and it **self-heals** a caller that passes a wrong literal instead of breaking a billing run. Idempotent, so backfills cannot drift. |
+| **Preserved** | `invoices_guard` still forbids editing an issued invoice's currency (the new trigger runs first, on the value, not the edit). The plain over-payment message is preserved for genuine over-payments — test 5 pins it explicitly. `record_payment`'s signature (`RETURNS uuid`, both trailing params defaulted) is reproduced exactly; an earlier draft of mine got the return type wrong and PostgreSQL refused it with `cannot change return type of existing function`, which is why the body is now copied from `pg_get_functiondef` rather than retyped. |
+| **Regression test** | `section2-invoice-currency-guard.test.mjs` (5). |
+| **Verification** | 5/5. Saboteur: dropping the invoice trigger turns **all 5** red; restoring returns 5/5. |
+| **Status** | **VERIFIED** |
+
+### A mistake I made and reverted — recorded because it matters more than the fixes
+
+My **first** version of S2-044 also added `guard_payment_currency_matches_school()`, refusing any
+`payments` row whose currency differed from the school's. I wrote a test for it, it passed, and I was
+pleased with it.
+
+`npm run test:db` then went red on **eight** tests in `unmatched-payments.test.mjs`, the first being
+*"Rejects payment with wrong currency"*, whose `createAllocatedPayment(invoiceA, 50000, "USD")` helper
+started failing at the INSERT.
+
+**The existing test was right and I was wrong.** `public.unmatched_payments.reason` includes
+`'currency_mismatch'` — the schema explicitly intends a wrong-currency payment to be **recorded and
+parked for review**. Refusing the INSERT would mean a charge that really arrived leaves no row at all,
+which is precisely the S2-001/S2-015 defect this section exists to prevent. I had reproduced the very
+class of bug I was auditing, in the name of fixing a related one.
+
+The guard was removed from `000067` and from the database, and the test was replaced with one that pins
+the **correct** rule: a differently denominated payment must still be recordable, must keep its real
+currency, and must not be silently allocated. That is now test 3, and it is the most important test in
+the file.
+
+This is also why the run order matters. The full suite caught this immediately; a narrower "did my new
+test pass?" check would have shipped it.
+
+### Session 11 — gate results
+
+| Gate | Result | Note |
+| --- | --- | --- |
+| typecheck / lint | **PASS** | |
+| `npm test` | **PASS** | 251/251 |
+| `npm run test:db` | **PASS** | **429/429** on a fresh, provisioned database |
+| auth / storage / concurrency | **PASS** | 13/13, 9/9, 3/3 |
+| `test:migrations` | **PASS** | 39 base + **72** upgrade, idempotent re-run |
+| `test:migrations:populated` | **PASS** | |
+| `check:rls` / `audit:rls` | **PASS** | |
+| `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
+| `migrate` from empty | **PASS** | **111** migrations |
+| Production / real provider | **NOT VERIFIED** | out of scope by instruction |
