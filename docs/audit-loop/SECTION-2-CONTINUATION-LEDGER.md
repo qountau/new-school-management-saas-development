@@ -778,6 +778,29 @@ have permanent coverage**; no scenario depends on a `.cache/` script any more.
 | Verification | `test:db` **399/399**. |
 | Status | **VERIFIED (no defect — invariant pinned)** |
 
+**Session 6 close-out — full gate sweep at `HEAD`**
+
+| Command | Environment | Result | Evidence | Outstanding |
+|---|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run lint` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run test` | Node 22.22.3 | **PASS** 248/248 | — | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 399/399 | was 388 at session start | — |
+| `npm run test:auth` | disposable PG | **PASS** 13/13 | — | — |
+| `npm run test:storage` | disposable PG | **PASS** 9/9 | — | — |
+| `npm run test:migrations` | disposable PG (creates/drops DB) | **PASS** exit 0 | fresh-DB path | — |
+| `npm run test:migrations:populated` | disposable PG | **PASS** exit 0 | upgrade path | — |
+| `npm run check:rls` | disposable PG | **PASS** exit 0 | — | — |
+| `npm run audit:rls` | disposable PG | **PASS** exit 0 | — | — |
+| `npm run runtime:preflight` | least-privilege login | **PASS** exit 0 | inspects `session_user` | — |
+| `npm run auth:preflight` | disposable PG | **PASS** exit 0 | provider identity check is owner-only | `DATABASE_TARGET_FINGERPRINT` |
+| `npm run build` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run test:concurrency` | **disposable PG (creates/drops its own DB)** | **PASS** 3/3 | true two-session settlement | — |
+| `npm run verify:neon-runtime` | hosted Neon | **BLOCKED_ENVIRONMENT** exit 2 | `not_a_hosted_neon_endpoint` | needs a non-production Neon test branch |
+
+Production/provider acceptance remains **NOT VERIFIED** — no deploy, no real provider payment, no secret
+rotation was performed.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -1100,6 +1123,26 @@ lock that S2-015 added. Deterministic two-session probe `.cache/s2-017-determini
 `select … from invoices … for update`; session B's settlement blocks and times out at 1.2 s (`57014`) rather
 than reading the same balance → **PASS**. Before S2-015 there was no invoice lock (only a per-order advisory
 lock), so two *different* orders on one invoice could have read the same remaining balance.
+
+### D3. The time model (current, corrected by S2-026 and S2-028)
+
+"Today" is not one thing in this system, and the distinction is now explicit because two different expressions
+coexisted and produced a real defect:
+
+| Question | Correct expression | Where |
+|---|---|---|
+| Is this invoice overdue, for display and balance? | `(now() at time zone 'Africa/Dar_es_Salaam')::date` — a **fixed** expression, independent of the caller | `public.invoice_balances` |
+| Which day should a penalty be charged for? | `(now() at time zone <school's timezone>)::date`, resolved **per school** from `school_settings.timezone` with a `Africa/Dar_es_Salaam` fallback | `public.run_late_fees_all(date)` |
+| Did a human mean a specific day (backfill, replay, test)? | the explicit `p_on` argument, which always wins | `run_late_fees_all(p_on)` |
+
+**Never use bare `current_date` for a business date.** It follows the *session* `TimeZone` (the server default is
+`Etc/UTC`), so it silently changes meaning with the connection. Demonstrated: `set timezone='Pacific/Kiritimati'`
+moves `current_date` a day ahead while `(now() at time zone …)` does not.
+
+**Related test-quality rule (S2-028).** A test may only assert that two timezones *disagree* if their offsets
+differ by more than 24 hours. `Africa/Dar_es_Salaam` vs `Pacific/Kiritimati` differ by 11 hours, so their dates
+coincide for **781 of 1440 minutes** of every day — a test built on that pair passes by luck. `Etc/GMT+12` vs
+`Pacific/Kiritimati` are 26 hours apart and differ in **0 of 1441** samples.
 
 ## E. Test execution matrix (Session 4 final — all 14 gates re-run)
 
