@@ -435,36 +435,64 @@ describe("P1-10 late fees: one application per invoice x rule x period", () => {
     assert.equal(pinned.on, "2026-02-01", "an explicit date is honoured exactly");
 
     // The fix's whole point: the date must follow the SCHOOL, not the caller.
-    // The meaningful comparison is the OLD expression against the NEW one under a
-    // session timezone far from the school's: they disagree there, and agree under
-    // UTC. That is exactly the bug -- dormant at the 03:30 UTC cron, live for UTC
-    // 21:00-23:59 -- and it is what makes this assertion bite if the fix is
-    // reverted (new_way would go back to being current_date).
     //
-    // current_date is frozen at statement start, so the timezone has to be set in
-    // its own statement before the measuring one.
-    const both = async (tz) => {
-      await root("select set_config('TimeZone', $1, true)", [tz]);
-      return (await as(U.platform,
-        `select current_date::text                                       as old_way,
-                (now() at time zone coalesce(
-                   (select timezone from public.school_settings where school_id = $1),
-                   'Africa/Dar_es_Salaam'))::date::text                  as new_way`, [S])).rows[0];
-    };
+    // The original version of this test compared `Africa/Dar_es_Salaam` with
+    // `Pacific/Kiritimati` and asserted they differ. That is time-of-day dependent:
+    // Dar is UTC+3, Kiritimati UTC+14, so their dates coincide for part of every day
+    // (verified: at 06:18 UTC both read 2026-12-05 and the test failed). A test that
+    // only bites at some hours is worse than no test -- it turns red for reasons
+    // unrelated to the code. The pair below is UTC-12 vs UTC+14, 26 hours apart, so
+    // the two dates are guaranteed to differ at every instant.
+    const setTz = (tz) => root("select set_config('TimeZone', $1, true)", [tz]);
 
-    // Under UTC (the production server default) the two agree -- the bug is dormant.
-    const utc = await both("UTC");
-    assert.equal(utc.old_way, utc.new_way, "under UTC both expressions agree (the dormant case)");
+    // A school far east of UTC, an invoice already past due, and one one_time rule.
+    await root("update public.school_settings set timezone = 'Pacific/Kiritimati' where school_id = $1", [S]);
+    const fs2 = await structure("S2-026");
+    await item(fs2, await category("Tuition"), "100000");
+    const stu2 = await student("TzPupil");
+    await gen(U.owner, fs2, term1, stu2, due(-40), 1, 30, "2026-02-01");   // already past due
+    const rule = (await q1(
+      `insert into public.late_fee_rules (school_id,name,is_active,grace_days,penalty_type,penalty_value,frequency)
+       values ($1,'S2-026 probe',true,0,'fixed',1000,'one_time') returning id`, [S])).id;
 
-    // Far from UTC the session-dependent expression drifts by a day; the
-    // school-local one must not.
-    const far = await both("Pacific/Kiritimati");
-    assert.notEqual(far.old_way, far.new_way,
-      "the session-dependent expression drifts; the school-local one must not");
-    assert.equal(far.new_way, utc.new_way,
-      "the school's local date is independent of the caller's session timezone");
+    const appliedOn = async () => (await root(
+      "select applied_on::text d, amount::text a from public.late_fee_applications where rule_id = $1 order by applied_on",
+      [rule])).rows;
 
-    await root("select set_config('TimeZone', 'UTC', true)");
+    try {
+      // Session WEST of UTC (UTC-12). The caller's own current_date is the EARLIER
+      // day. The sweep must charge the SCHOOL's day (UTC+14), not the caller's.
+      await setTz("Etc/GMT+12");
+      const west = (await root(
+        `select current_date::text caller_today,
+                (now() at time zone 'Pacific/Kiritimati')::date::text school_today`)).rows[0];
+      assert.notEqual(west.caller_today, west.school_today,
+        "precondition: the caller and the school genuinely disagree about today");
+
+      const sweep = (await as(U.platform, "select public.run_late_fees_all() r")).rows[0].r;
+      assert.equal(sweep.on, west.school_today, "the sweep reports the school's day, not the caller's");
+
+      const w = await appliedOn();
+      assert.equal(w.length, 1, "the penalty was applied exactly once");
+      assert.equal(w[0].d, west.school_today,
+        "the penalty is dated on the SCHOOL's calendar day, not the caller's");
+      assert.notEqual(w[0].d, west.caller_today,
+        "it must not borrow the session's date -- this is what S2-026 fixed");
+
+      // Now the mirror image: same school, session EAST of UTC. If the sweep were
+      // reading the session, the date would move. It must not.
+      await root("delete from public.late_fee_applications where rule_id = $1", [rule]);
+      await setTz("Pacific/Kiritimati");
+      await as(U.platform, "select public.run_late_fees_all() r");
+      const e = await appliedOn();
+      assert.equal(e.length, 1);
+      assert.equal(e[0].d, w[0].d,
+        "the school's day is independent of the caller's session timezone");
+    } finally {
+      await root("update public.late_fee_rules set is_active = false where id = $1", [rule]);
+      await root("update public.school_settings set timezone = 'Africa/Dar_es_Salaam' where school_id = $1", [S]);
+      await setTz("UTC");
+    }
   });
 
   test("run_auto_invoicing keeps its per-school containment (reference behaviour)", async () => {

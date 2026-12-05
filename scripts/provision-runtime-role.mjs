@@ -180,6 +180,22 @@ try {
 
   if (process.exitCode === 1) process.exit();
 
+  // 5. Re-assert the function grants the payment path needs by name.
+  //
+  // The public payment page calls public_gateway_order() and gateway_order_config()
+  // as the *session user*, because the pool connects as this NOINHERIT login and
+  // the call happens before any `set local role`. Those grants were previously
+  // applied only by migration 20261203000049, which discovers the login at
+  // migration time -- so on a brand-new cluster (CI) the login is created after
+  // the migrations have run and the grants were never applied at all. Doing it
+  // here makes provisioning order-independent. Idempotent; safe to re-run.
+  try {
+    const { rows: [{ n }] } = await operator.query("select public.reassert_runtime_login_grants() n");
+    console.log(`  [5/5] runtime login function grants re-asserted (${n} login${n === 1 ? "" : "s"})`);
+  } catch (error) {
+    die(`could not re-assert runtime login function grants: ${error.message}`);
+  }
+
   const { rows: [final] } = await operator.query(
     `select r.rolcanlogin, r.rolinherit, r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolreplication, r.rolbypassrls,
             (select count(*)::int from pg_auth_members m where m.member = r.oid) memberships

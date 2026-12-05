@@ -22,7 +22,7 @@ export type GatewayRow = {
 /**
  * Turn a stored gateway row into the config the AzamPay client expects.
  *
- * DB column mapping (reuses existing columns from the Selcom era):
+ * DB column mapping (these columns were reused across successive providers):
  *   vendor_id  → AzamPay clientId
  *   api_key    → AzamPay apiKey
  *   api_secret → AzamPay clientSecret

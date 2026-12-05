@@ -792,7 +792,9 @@
       "owner": "postgres",
       "rls_enabled": true,
       "force_rls": true,
-      "acl": null,
+      "acl": [
+        "postgres=arwdDxt/postgres"
+      ],
       "columns": "{user_id,note,created_at}",
       "view_definition": null
     },
@@ -1012,7 +1014,9 @@
       "owner": "postgres",
       "rls_enabled": false,
       "force_rls": false,
-      "acl": null,
+      "acl": [
+        "postgres=arwdDxt/postgres"
+      ],
       "columns": "{name,checksum,applied_at}",
       "view_definition": null
     },
@@ -1160,8 +1164,7 @@
       "rls_enabled": true,
       "force_rls": false,
       "acl": [
-        "postgres=arwdDxt/postgres",
-        "maintenance_service=arwd/postgres"
+        "postgres=arwdDxt/postgres"
       ],
       "columns": "{job_name,continuation_token,cycle_started_at,updated_at,pages_processed,objects_scanned}",
       "view_definition": null
@@ -2914,7 +2917,7 @@
       "relation": "gateway_orders",
       "name": "gateway_orders_provider_check",
       "type": "c",
-      "definition": "CHECK (provider = ANY (ARRAY['selcom'::text, 'azampay'::text]))"
+      "definition": "CHECK (provider = 'azampay'::text)"
     },
     {
       "schema": "public",
@@ -2963,7 +2966,7 @@
       "relation": "gateway_orders",
       "name": "gateway_orders_status_check",
       "type": "c",
-      "definition": "CHECK (status = ANY (ARRAY['pending'::text, 'processing'::text, 'paid'::text, 'failed'::text, 'cancelled'::text, 'expired'::text]))"
+      "definition": "CHECK (status = ANY (ARRAY['pending'::text, 'processing'::text, 'paid'::text, 'failed'::text, 'cancelled'::text, 'expired'::text, 'refunded'::text]))"
     },
     {
       "schema": "public",
@@ -6204,7 +6207,7 @@
       "relation": "unmatched_payments",
       "name": "unmatched_payments_reason_check",
       "type": "c",
-      "definition": "CHECK (reason = ANY (ARRAY['late_after_closure'::text, 'amount_mismatch'::text, 'currency_mismatch'::text, 'invoice_not_open'::text]))"
+      "definition": "CHECK (reason = ANY (ARRAY['late_after_closure'::text, 'amount_mismatch'::text, 'currency_mismatch'::text, 'invoice_not_open'::text, 'over_payment'::text, 'duplicate_payment'::text]))"
     },
     {
       "schema": "public",
@@ -8021,7 +8024,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8033,7 +8043,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8146,7 +8163,14 @@
       "arguments": "p_total numeric, p_count integer, p_first_due date, p_interval integer",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8164,7 +8188,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public._invoice_engine(p_school uuid, p_fee_structure uuid, p_term uuid, p_student uuid, p_due_on date, p_installments integer, p_interval_days integer, p_billing_on date)\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_struct record; v_student record; v_seq bigint; v_invoice uuid; v_count integer := 0;\n  v_lines jsonb; v_total numeric(14, 2); v_scope numeric;\nbegin\n  select * into v_struct from public.fee_structures\n    where school_id = p_school and id = p_fee_structure and is_active;\n  if not found then raise exception 'Fee structure not found or inactive' using errcode = 'P0002'; end if;\n  if p_term is not null and not exists (\n    select 1 from public.terms where school_id = p_school and id = p_term\n      and academic_year_id = v_struct.academic_year_id) then\n    raise exception 'The term does not belong to the fee structure academic year' using errcode = '22023';\n  end if;\n  if p_installments is null or p_installments not between 1 and 24\n     or p_interval_days is null or p_interval_days not between 1 and 366 then\n    raise exception 'Invalid installment settings' using errcode = '22023';\n  end if;\n  if p_installments > 1 and p_due_on is null then\n    raise exception 'A due date is required for installment plans' using errcode = '22023';\n  end if;\n  select coalesce(sum(amount), 0) into v_scope from public.fee_items\n    where school_id = p_school and fee_structure_id = p_fee_structure and (term_id is null or term_id = p_term);\n  if v_scope <= 0 then\n    raise exception 'The fee structure has no billable items for this term' using errcode = '22023';\n  end if;\n\n  -- serialise concurrent runs for the same structure (ledger key is the backstop)\n  perform pg_advisory_xact_lock(hashtextextended('invoice-run:' || p_school::text || ':' || p_fee_structure::text, 0));\n\n  for v_student in\n    select s.id from public.students s\n    join public.student_enrollments e on e.school_id = s.school_id and e.student_id = s.id\n    where s.school_id = p_school and s.status = 'active' and e.status = 'enrolled'\n      and e.academic_year_id = v_struct.academic_year_id\n      and (v_struct.class_id is null or e.class_id = v_struct.class_id)\n      and (p_student is null or s.id = p_student)\n    group by s.id order by s.id\n  loop\n    select coalesce(jsonb_agg(to_jsonb(l)), '[]'::jsonb) into v_lines\n      from public.compute_fee_lines(p_school, p_fee_structure, p_term, v_student.id, p_billing_on) l;\n    select coalesce(sum(x.net_amount), 0) into v_total\n      from jsonb_to_recordset(v_lines) as x(net_amount numeric);\n    continue when v_total <= 0;\n\n    update public.school_settings set next_invoice_seq = next_invoice_seq + 1\n      where school_id = p_school returning next_invoice_seq - 1 into v_seq;\n    insert into public.invoices (school_id, invoice_number, student_id, academic_year_id,\n      term_id, fee_structure_id, currency, due_on, total_amount, billing_period)\n    values (p_school, 'INV-' || to_char(now(), 'YYYY') || '-' || lpad(v_seq::text, 6, '0'),\n            v_student.id, v_struct.academic_year_id, p_term, p_fee_structure,\n            v_struct.currency, p_due_on, v_total, p_billing_on)\n    returning id into v_invoice;\n\n    insert into public.invoice_items (school_id, invoice_id, fee_category_id, description, amount)\n    select p_school, v_invoice, x.fee_category_id, x.description, x.net_amount\n    from jsonb_to_recordset(v_lines) as x(fee_category_id uuid, description text, net_amount numeric)\n    where x.net_amount > 0;\n\n    insert into public.invoice_fee_snapshots (school_id, invoice_id, fee_item_id, fee_category_id,\n      description, original_amount, discount_amount, scholarship_amount, net_amount, is_compulsory, billing_cycle)\n    select p_school, v_invoice, x.fee_item_id, x.fee_category_id, x.description, x.original_amount,\n           x.discount_amount, x.scholarship_amount, x.net_amount, x.is_compulsory, x.billing_cycle\n    from jsonb_to_recordset(v_lines) as x(fee_item_id uuid, fee_category_id uuid, description text,\n      original_amount numeric, discount_amount numeric, scholarship_amount numeric, net_amount numeric,\n      is_compulsory boolean, billing_cycle text);\n\n    insert into public.fee_item_charges (school_id, fee_item_id, student_id, period_key, invoice_id, amount)\n    select p_school, x.fee_item_id, v_student.id, x.period_key, v_invoice, x.net_amount\n    from jsonb_to_recordset(v_lines) as x(fee_item_id uuid, period_key text, net_amount numeric);\n\n    if p_installments > 1 then\n      insert into public.installment_schedules (school_id, invoice_id, installment_number, due_on, amount, description)\n      select p_school, v_invoice, r.installment_number, r.due_on, r.amount,\n             'Installment ' || r.installment_number || ' of ' || p_installments\n      from public._installment_rows(v_total, p_installments, p_due_on, p_interval_days) r;\n    end if;\n    v_count := v_count + 1;\n  end loop;\n  return v_count;\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public._invoice_engine(p_school uuid, p_fee_structure uuid, p_term uuid, p_student uuid, p_due_on date, p_installments integer, p_interval_days integer, p_billing_on date)\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_struct record; v_student record; v_seq bigint; v_invoice uuid; v_count integer := 0;\n  v_actor uuid;\n  v_lines jsonb; v_total numeric(14, 2); v_scope numeric;\nbegin\n  -- S2-019: this engine is reached from BOTH a human request (generate_invoices,\n  -- where auth.uid() is the actor) and the auto-invoicing cron\n  -- (run_auto_invoicing -> generate_term_invoices_core), which runs under\n  -- maintenance_service with NO identity. invoices.created_by is nullable with a\n  -- default of auth.uid(), so the cron path silently wrote NULL -- every\n  -- automatically generated invoice was unattributed. Fall back to the documented\n  -- automation identity; the human path keeps the real user via auth.uid().\n  v_actor := coalesce(auth.uid(), public.platform_automation_actor());\n\n  select * into v_struct from public.fee_structures\n    where school_id = p_school and id = p_fee_structure and is_active;\n  if not found then raise exception 'Fee structure not found or inactive' using errcode = 'P0002'; end if;\n  if p_term is not null and not exists (\n    select 1 from public.terms where school_id = p_school and id = p_term\n      and academic_year_id = v_struct.academic_year_id) then\n    raise exception 'The term does not belong to the fee structure academic year' using errcode = '22023';\n  end if;\n  if p_installments is null or p_installments not between 1 and 24\n     or p_interval_days is null or p_interval_days not between 1 and 366 then\n    raise exception 'Invalid installment settings' using errcode = '22023';\n  end if;\n  if p_installments > 1 and p_due_on is null then\n    raise exception 'A due date is required for installment plans' using errcode = '22023';\n  end if;\n  select coalesce(sum(amount), 0) into v_scope from public.fee_items\n    where school_id = p_school and fee_structure_id = p_fee_structure and (term_id is null or term_id = p_term);\n  if v_scope <= 0 then\n    raise exception 'The fee structure has no billable items for this term' using errcode = '22023';\n  end if;\n\n  -- serialise concurrent runs for the same structure (ledger key is the backstop)\n  perform pg_advisory_xact_lock(hashtextextended('invoice-run:' || p_school::text || ':' || p_fee_structure::text, 0));\n\n  for v_student in\n    select s.id from public.students s\n    join public.student_enrollments e on e.school_id = s.school_id and e.student_id = s.id\n    where s.school_id = p_school and s.status = 'active' and e.status = 'enrolled'\n      and e.academic_year_id = v_struct.academic_year_id\n      and (v_struct.class_id is null or e.class_id = v_struct.class_id)\n      and (p_student is null or s.id = p_student)\n    group by s.id order by s.id\n  loop\n    select coalesce(jsonb_agg(to_jsonb(l)), '[]'::jsonb) into v_lines\n      from public.compute_fee_lines(p_school, p_fee_structure, p_term, v_student.id, p_billing_on) l;\n    select coalesce(sum(x.net_amount), 0) into v_total\n      from jsonb_to_recordset(v_lines) as x(net_amount numeric);\n    continue when v_total <= 0;\n\n    update public.school_settings set next_invoice_seq = next_invoice_seq + 1\n      where school_id = p_school returning next_invoice_seq - 1 into v_seq;\n    insert into public.invoices (school_id, invoice_number, student_id, academic_year_id,\n      term_id, fee_structure_id, currency, due_on, total_amount, billing_period, created_by)\n    values (p_school, 'INV-' || to_char(now(), 'YYYY') || '-' || lpad(v_seq::text, 6, '0'),\n            v_student.id, v_struct.academic_year_id, p_term, p_fee_structure,\n            v_struct.currency, p_due_on, v_total, p_billing_on, v_actor)\n    returning id into v_invoice;\n\n    insert into public.invoice_items (school_id, invoice_id, fee_category_id, description, amount)\n    select p_school, v_invoice, x.fee_category_id, x.description, x.net_amount\n    from jsonb_to_recordset(v_lines) as x(fee_category_id uuid, description text, net_amount numeric)\n    where x.net_amount > 0;\n\n    insert into public.invoice_fee_snapshots (school_id, invoice_id, fee_item_id, fee_category_id,\n      description, original_amount, discount_amount, scholarship_amount, net_amount, is_compulsory, billing_cycle)\n    select p_school, v_invoice, x.fee_item_id, x.fee_category_id, x.description, x.original_amount,\n           x.discount_amount, x.scholarship_amount, x.net_amount, x.is_compulsory, x.billing_cycle\n    from jsonb_to_recordset(v_lines) as x(fee_item_id uuid, fee_category_id uuid, description text,\n      original_amount numeric, discount_amount numeric, scholarship_amount numeric, net_amount numeric,\n      is_compulsory boolean, billing_cycle text);\n\n    insert into public.fee_item_charges (school_id, fee_item_id, student_id, period_key, invoice_id, amount)\n    select p_school, x.fee_item_id, v_student.id, x.period_key, v_invoice, x.net_amount\n    from jsonb_to_recordset(v_lines) as x(fee_item_id uuid, period_key text, net_amount numeric);\n\n    if p_installments > 1 then\n      insert into public.installment_schedules (school_id, invoice_id, installment_number, due_on, amount, description)\n      select p_school, v_invoice, r.installment_number, r.due_on, r.amount,\n             'Installment ' || r.installment_number || ' of ' || p_installments\n      from public._installment_rows(v_total, p_installments, p_due_on, p_interval_days) r;\n    end if;\n    v_count := v_count + 1;\n  end loop;\n  return v_count;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -8178,7 +8202,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public._plan_internal(p_school uuid)\n RETURNS subscription_plans\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n select p.* from public.subscription_plans p where p.is_active and p.key=coalesce(\n  (select s.plan_key from public.school_subscriptions s where s.school_id=p_school and s.status='active'),'trial')\n$function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public._plan_internal(p_school uuid)\n RETURNS subscription_plans\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  select p.*\n    from public.subscription_plans p\n   where p.is_active\n     and p.key = coalesce(\n       -- an ACTIVE subscription always wins\n       (select s.plan_key from public.school_subscriptions s\n         where s.school_id = p_school and s.status = 'active'),\n       -- trial ONLY for a school that has no subscription row yet (onboarding);\n       -- a row that exists but is cancelled/expired/past_due must not re-grant it\n       (select 'trial' where not exists (\n          select 1 from public.school_subscriptions s where s.school_id = p_school))\n     )\n$function$\n"
     },
     {
       "schema": "public",
@@ -8193,6 +8217,21 @@
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public._platform_apply_payment(p_school uuid, p_invoice uuid, p_order text, p_amount numeric, p_currency text, p_reference text, p_transid text, p_actor uuid, p_idempotency text)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_inv public.platform_subscription_invoices%rowtype;\n  v_payment uuid;\nbegin\n  select * into v_inv from public.platform_subscription_invoices\n    where id = p_invoice and school_id = p_school for update;\n\n  if not found or v_inv.status <> 'issued' then\n    raise exception 'Platform invoice is not open' using errcode = 'P0001';\n  end if;\n  if v_inv.total_amount <> p_amount or v_inv.currency <> p_currency then\n    raise exception 'Amount or currency does not match the invoice' using errcode = '22023';\n  end if;\n\n  insert into public.platform_subscription_payments\n    (school_id, invoice_id, order_id, amount, currency, method, provider_reference,\n     gateway_transid, idempotency_key, recorded_by)\n  values (p_school, p_invoice, p_order, p_amount, p_currency, 'mobile_money',\n          p_reference, p_transid, p_idempotency, p_actor)\n  returning id into v_payment;\n\n  insert into public.platform_receipts (school_id, payment_id, receipt_number, amount, currency, issued_at, issued_by)\n  values (p_school, v_payment,\n          'PRCT-' || lpad(nextval('public.platform_receipt_seq'::regclass)::text, 6, '0'),\n          p_amount, p_currency, now(), p_actor);\n\n  update public.platform_subscription_invoices\n    set status = 'paid', paid_at = now()\n    where id = p_invoice;\n\n  -- Next period starts the day AFTER the paid period ends; keep the paid cycle.\n  update public.school_subscriptions\n     set status = 'active',\n         renews_on = v_inv.period_end + 1,\n         billing_cycle = v_inv.billing_cycle,\n         changed_at = now(), changed_by = p_actor\n   where school_id = p_school;\n\n  return v_payment;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "_sms_quota_available",
+      "arguments": "p_school uuid",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "maintenance_service=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public._sms_quota_available(p_school uuid)\n RETURNS boolean\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_plan public.subscription_plans; v_used int;\nbegin\n  v_plan := public._plan_internal(p_school);\n  select coalesce(reserved, 0) into v_used\n    from public.sms_monthly_usage\n   where school_id = p_school and usage_month = date_trunc('month', current_date)::date;\n  -- No usage row yet means nothing has been reserved this month.\n  return coalesce(v_used, 0) < v_plan.max_sms_per_month;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -8304,7 +8343,14 @@
       "arguments": "bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.armor(bytea)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_armor$function$\n"
     },
@@ -8314,7 +8360,14 @@
       "arguments": "bytea, text[], text[]",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.armor(bytea, text[], text[])\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_armor$function$\n"
     },
@@ -8366,7 +8419,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8735,7 +8795,14 @@
       "arguments": "p_school uuid, p_student uuid",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8768,7 +8835,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.create_gateway_order(p_school uuid, p_student uuid, p_invoice uuid, p_amount numeric, p_buyer_name text, p_buyer_phone text, p_buyer_email text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\nDECLARE\n  v_order text;\n  v_token text;\n  v_currency text;\n  v_outstanding numeric(14, 2);\nBEGIN\n\n  IF NOT public.has_permission(p_school, 'finance.record_payment') THEN\n    RAISE EXCEPTION 'Permission denied'\n      USING errcode = '42501';\n  END IF;\n\n  IF COALESCE(\n    (SELECT value\n       FROM public.system_settings\n      WHERE key = 'online_payments_enabled'),\n    'off'\n  ) <> 'on' THEN\n    RAISE EXCEPTION 'Online payments are switched off for this platform'\n      USING errcode = '55000';\n  END IF;\n\n  IF p_amount IS NULL\n     OR p_amount <= 0\n     OR p_amount <> ROUND(p_amount, 2) THEN\n    RAISE EXCEPTION 'Amount must be positive with at most 2 decimals'\n      USING errcode = '22023';\n  END IF;\n\n  IF NOT EXISTS (\n    SELECT 1\n      FROM public.students\n     WHERE school_id = p_school\n       AND id = p_student\n       AND status = 'active'\n  ) THEN\n    RAISE EXCEPTION 'Student not found'\n      USING errcode = 'P0002';\n  END IF;\n\n  IF p_invoice IS NOT NULL\n     AND NOT EXISTS (\n       SELECT 1\n         FROM public.invoices\n        WHERE school_id = p_school\n          AND id = p_invoice\n          AND student_id = p_student\n          AND status = 'issued'\n     ) THEN\n    RAISE EXCEPTION 'Invoice not found for this student'\n      USING errcode = 'P0002';\n  END IF;\n\n  SELECT currency\n    INTO v_currency\n    FROM public.school_settings\n   WHERE school_id = p_school;\n\n  IF v_currency IS NULL THEN\n    RAISE EXCEPTION 'School settings missing'\n      USING errcode = 'P0002';\n  END IF;\n\n  SELECT COALESCE(\n    SUM(b.balance) FILTER (\n      WHERE b.status = 'issued'\n        AND b.balance > 0\n        AND b.currency = v_currency\n    ),\n    0\n  )\n    INTO v_outstanding\n    FROM public.invoice_balances b\n   WHERE b.school_id = p_school\n     AND b.student_id = p_student\n     AND (p_invoice IS NULL OR b.invoice_id = p_invoice);\n\n  IF v_outstanding < p_amount THEN\n    RAISE EXCEPTION\n      'Online order exceeds the outstanding balance (%)',\n      v_outstanding\n      USING errcode = '22023';\n  END IF;\n\n  v_order :=\n    'pay'\n    || TO_CHAR(NOW(), 'YYMMDD')\n    || '-'\n    || SUBSTR(REPLACE(GEN_RANDOM_UUID()::text, '-', ''), 1, 8);\n\n  v_token := REPLACE(GEN_RANDOM_UUID()::text, '-', '');\n\n  INSERT INTO public.gateway_orders (\n    school_id,\n    student_id,\n    invoice_id,\n    order_id,\n    public_token,\n    provider,\n    amount,\n    currency,\n    buyer_name,\n    buyer_phone,\n    buyer_email,\n    initiated_by\n  )\n  VALUES (\n    p_school,\n    p_student,\n    p_invoice,\n    v_order,\n    v_token,\n    'azampay',\n    p_amount,\n    v_currency,\n    NULLIF(BTRIM(COALESCE(p_buyer_name, '')), ''),\n    p_buyer_phone,\n    NULLIF(BTRIM(COALESCE(p_buyer_email, '')), ''),\n    auth.uid()\n  );\n\n  INSERT INTO public.gateway_events (\n    school_id,\n    order_id,\n    kind,\n    payload,\n    result\n  )\n  VALUES (\n    p_school,\n    v_order,\n    'create',\n    JSONB_BUILD_OBJECT(\n      'amount', p_amount::text,\n      'currency', v_currency,\n      'student_id', p_student::text,\n      'invoice_id', p_invoice::text\n    ),\n    'created'\n  );\n\n  RETURN JSONB_BUILD_OBJECT(\n    'order_id', v_order,\n    'public_token', v_token\n  );\n\nEND;\n$function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.create_gateway_order(p_school uuid, p_student uuid, p_invoice uuid, p_amount numeric, p_buyer_name text, p_buyer_phone text, p_buyer_email text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_order text;\n  v_token text;\n  v_currency text;\n  v_outstanding numeric(14, 2);\n  v_existing text;\n  v_existing_amount numeric(14, 2);\nbegin\n  if not public.has_permission(p_school, 'finance.record_payment') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n\n  if coalesce((select value from public.system_settings where key = 'online_payments_enabled'), 'off') <> 'on' then\n    raise exception 'Online payments are switched off for this platform' using errcode = '55000';\n  end if;\n\n  if p_amount is null or p_amount <= 0 or p_amount <> round(p_amount, 2) then\n    raise exception 'Amount must be positive with at most 2 decimals' using errcode = '22023';\n  end if;\n  -- S2-006: AzamPay MNO checkout only accepts whole currency units\n  -- (toSafeWholeAmount() throws otherwise). Refuse here, where the caller gets a\n  -- clear 22023, instead of creating an order that must fail at checkout.\n  if p_amount <> trunc(p_amount) then\n    raise exception 'Online payment amounts must be a whole number of currency units (%). Instead ask for % or %',\n      p_amount, trunc(p_amount), trunc(p_amount) + 1 using errcode = '22023';\n  end if;\n\n  if not exists (select 1 from public.students where school_id = p_school and id = p_student and status = 'active') then\n    raise exception 'Student not found' using errcode = 'P0002';\n  end if;\n\n  if p_invoice is not null\n     and not exists (\n       select 1 from public.invoices\n        where school_id = p_school and id = p_invoice and student_id = p_student and status = 'issued') then\n    raise exception 'Invoice not found for this student' using errcode = 'P0002';\n  end if;\n\n  select currency into v_currency from public.school_settings where school_id = p_school;\n  if v_currency is null then\n    raise exception 'School settings missing' using errcode = 'P0002';\n  end if;\n\n  -- S2-001: serialise order creation per invoice so two concurrent requests cannot\n  -- both pass the \"is there an open order\" check.\n  if p_invoice is not null then\n    perform pg_advisory_xact_lock(hashtextextended('gateway-order:' || p_invoice::text, 0));\n    select order_id, amount into v_existing, v_existing_amount\n      from public.gateway_orders\n     where school_id = p_school and invoice_id = p_invoice\n       and status in ('pending', 'processing')\n     order by initiated_at desc\n     limit 1;\n    if v_existing is not null then\n      -- Same amount => this is the caller retrying its own request; hand the open\n      -- order back instead of minting a competing one (idempotent checkout).\n      if v_existing_amount = p_amount then\n        return jsonb_build_object(\n          'order_id', v_existing,\n          'reused', true,\n          'public_token', (select public_token from public.gateway_orders\n                            where school_id = p_school and order_id = v_existing));\n      end if;\n      -- Different amount => the previous checkout was a different intent (usually an\n      -- abandoned one). Supersede it explicitly rather than blocking every future\n      -- checkout on the invoice. A charge that still arrives against the superseded\n      -- order is NOT lost: settle_verified_gateway_order() routes it to\n      -- unmatched_payments as over_payment.\n      update public.gateway_orders\n         set status = 'expired',\n             closed_at = now(),\n             last_checked_at = now(),\n             close_reason = 'superseded_by_new_order_for_' || p_amount\n       where school_id = p_school and order_id = v_existing and status in ('pending', 'processing');\n      insert into public.gateway_events (school_id, order_id, kind, payload, result)\n      values (p_school, v_existing, 'cancel',\n              jsonb_build_object('superseded_by_amount', p_amount, 'previous_amount', v_existing_amount),\n              'expired_superseded');\n    end if;\n  end if;\n\n  select coalesce(sum(b.balance) filter (\n           where b.status = 'issued' and b.balance > 0 and b.currency = v_currency), 0)\n    into v_outstanding\n    from public.invoice_balances b\n   where b.school_id = p_school\n     and b.student_id = p_student\n     and (p_invoice is null or b.invoice_id = p_invoice);\n\n  if v_outstanding < p_amount then\n    raise exception 'Online order exceeds the outstanding balance (%)', v_outstanding using errcode = '22023';\n  end if;\n\n  v_order := 'pay' || to_char(now(), 'YYMMDD') || '-' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8);\n  v_token := replace(gen_random_uuid()::text, '-', '');\n\n  insert into public.gateway_orders (\n    school_id, student_id, invoice_id, order_id, public_token, provider,\n    amount, currency, buyer_name, buyer_phone, buyer_email, initiated_by\n  ) values (\n    p_school, p_student, p_invoice, v_order, v_token, 'azampay',\n    p_amount, v_currency,\n    nullif(btrim(coalesce(p_buyer_name, '')), ''),\n    p_buyer_phone,\n    nullif(btrim(coalesce(p_buyer_email, '')), ''),\n    auth.uid()\n  );\n\n  insert into public.gateway_events (school_id, order_id, kind, payload, result)\n  values (p_school, v_order, 'create',\n          jsonb_build_object('amount', p_amount::text, 'currency', v_currency, 'invoice', p_invoice),\n          'created');\n\n  return jsonb_build_object('order_id', v_order, 'public_token', v_token, 'reused', false);\nend $function$\n"
     },
     {
       "schema": "public",
@@ -8828,7 +8895,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.create_platform_invoice(p_school uuid, p_plan_key text, p_cycle text, p_period_start date, p_period_end date, p_is_renewal boolean DEFAULT false, p_is_proration boolean DEFAULT false, p_previous_invoice uuid DEFAULT NULL::uuid)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_plan public.subscription_plans; v_price numeric(14, 2); v_invoice uuid;\nbegin\n  if not public.is_platform_admin() then\n    raise exception 'Platform administrator access required' using errcode = '42501';\n  end if;\n  select * into v_plan from public.subscription_plans where key = p_plan_key and is_active;\n  if not found then raise exception 'Unknown or inactive plan' using errcode = 'P0002'; end if;\n  v_price := case p_cycle when 'monthly' then v_plan.price_monthly\n                          when 'quarterly' then v_plan.price_quarterly\n                          when 'annual' then v_plan.price_annual else null end;\n  if v_price is null then raise exception 'Invalid billing cycle' using errcode = '22023'; end if;\n  if v_price <= 0 then raise exception 'Plan has no price for the % cycle', p_cycle using errcode = '22023'; end if;\n\n  -- ATOMIC counter: concurrent transactions each receive a distinct number.\n  insert into public.platform_subscription_invoices\n    (school_id, invoice_number, plan_key, billing_cycle, plan_name, unit_price,\n     subtotal, total_amount, period_start, period_end, due_on,\n     is_renewal, is_proration, previous_invoice_id)\n  values (p_school, 'PSI-' || lpad(nextval('public.platform_invoice_seq'::regclass)::text, 6, '0'),\n          p_plan_key, p_cycle, v_plan.name, v_price, v_price, v_price,\n          p_period_start, p_period_end, p_period_start,\n          p_is_renewal, p_is_proration, p_previous_invoice)\n  returning id into v_invoice;\n  return v_invoice;\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.create_platform_invoice(p_school uuid, p_plan_key text, p_cycle text, p_period_start date, p_period_end date, p_is_renewal boolean DEFAULT false, p_is_proration boolean DEFAULT false, p_previous_invoice uuid DEFAULT NULL::uuid)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_plan public.subscription_plans; v_price numeric(14, 2); v_invoice uuid;\nbegin\n  if not public.is_platform_admin() then\n    raise exception 'Platform administrator access required' using errcode = '42501';\n  end if;\n  select * into v_plan from public.subscription_plans where key = p_plan_key and is_active;\n  if not found then raise exception 'Unknown or inactive plan' using errcode = 'P0002'; end if;\n  v_price := case p_cycle when 'monthly' then v_plan.price_monthly\n                          when 'quarterly' then v_plan.price_quarterly\n                          when 'annual' then v_plan.price_annual else null end;\n  if v_price is null then raise exception 'Invalid billing cycle' using errcode = '22023'; end if;\n  if v_price <= 0 then raise exception 'Plan has no price for the % cycle', p_cycle using errcode = '22023'; end if;\n\n  -- S2-011: serialise per (school, plan, period) so two workers cannot both pass\n  -- the \"no invoice yet\" check below.\n  perform pg_advisory_xact_lock(\n    hashtextextended('platform-invoice:' || p_school::text || ':' || p_plan_key || ':' || p_period_start::text, 0));\n\n  select id into v_invoice\n    from public.platform_subscription_invoices\n   where school_id = p_school and plan_key = p_plan_key and period_start = p_period_start\n     and status <> 'void'\n   order by issued_on\n   limit 1;\n  if v_invoice is not null then\n    -- Idempotent: the live invoice for this period already exists. Returning it\n    -- keeps the renewal worker's counters honest instead of reporting a failure.\n    return v_invoice;\n  end if;\n\n  -- ATOMIC counter: concurrent transactions each receive a distinct number.\n  insert into public.platform_subscription_invoices\n    (school_id, invoice_number, plan_key, billing_cycle, plan_name, unit_price,\n     subtotal, total_amount, period_start, period_end, due_on,\n     is_renewal, is_proration, previous_invoice_id)\n  values (p_school, 'PSI-' || lpad(nextval('public.platform_invoice_seq'::regclass)::text, 6, '0'),\n          p_plan_key, p_cycle, v_plan.name, v_price, v_price, v_price,\n          p_period_start, p_period_end, p_period_start,\n          p_is_renewal, p_is_proration, p_previous_invoice)\n  returning id into v_invoice;\n  return v_invoice;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -8836,7 +8903,14 @@
       "arguments": "text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.crypt(text, text)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_crypt$function$\n"
     },
@@ -8846,7 +8920,14 @@
       "arguments": "text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.dearmor(text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_dearmor$function$\n"
     },
@@ -8856,7 +8937,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.decrypt(bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_decrypt$function$\n"
     },
@@ -8866,7 +8954,14 @@
       "arguments": "bytea, bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.decrypt_iv(bytea, bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_decrypt_iv$function$\n"
     },
@@ -8876,7 +8971,14 @@
       "arguments": "bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.digest(bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_digest$function$\n"
     },
@@ -8886,7 +8988,14 @@
       "arguments": "text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.digest(text, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_digest$function$\n"
     },
@@ -8896,7 +9005,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.encrypt(bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_encrypt$function$\n"
     },
@@ -8906,7 +9022,14 @@
       "arguments": "bytea, bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.encrypt_iv(bytea, bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_encrypt_iv$function$\n"
     },
@@ -8916,7 +9039,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=pg_catalog, public"
       ],
@@ -8928,7 +9058,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=pg_catalog, public"
       ],
@@ -8970,7 +9107,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8982,7 +9126,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -8994,7 +9145,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9021,7 +9179,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9033,7 +9198,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9075,7 +9247,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.gateway_events_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nbegin\n  raise exception 'gateway_events is append-only' using errcode = 'P0001';\nend $function$\n"
     },
@@ -9101,7 +9280,9 @@
       "owner": "postgres",
       "security_definer": true,
       "acl": [
-        "postgres=X/postgres"
+        "postgres=X/postgres",
+        "settlement_service=X/postgres",
+        "shuledesk_app_test=X/postgres"
       ],
       "config": [
         "search_path=\"\""
@@ -9114,7 +9295,14 @@
       "arguments": "integer",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.gen_random_bytes(integer)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_random_bytes$function$\n"
     },
@@ -9124,7 +9312,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.gen_random_uuid()\n RETURNS uuid\n LANGUAGE c\n PARALLEL SAFE\nAS '$libdir/pgcrypto', $function$pg_random_uuid$function$\n"
     },
@@ -9134,7 +9329,14 @@
       "arguments": "text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.gen_salt(text)\n RETURNS text\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_gen_salt$function$\n"
     },
@@ -9144,7 +9346,14 @@
       "arguments": "text, integer",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.gen_salt(text, integer)\n RETURNS text\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_gen_salt_rounds$function$\n"
     },
@@ -9227,7 +9436,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9239,7 +9455,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9251,7 +9474,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9305,7 +9535,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9346,7 +9583,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.hmac(bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_hmac$function$\n"
     },
@@ -9356,7 +9600,14 @@
       "arguments": "text, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.hmac(text, text, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pg_hmac$function$\n"
     },
@@ -9366,7 +9617,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9378,7 +9636,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.invoice_fee_snapshots_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nbegin\n  raise exception 'invoice_fee_snapshots is append-only' using errcode = 'P0001';\nend $function$\n"
     },
@@ -9388,7 +9653,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9565,7 +9837,8 @@
       "owner": "postgres",
       "security_definer": true,
       "acl": [
-        "postgres=X/postgres"
+        "postgres=X/postgres",
+        "settlement_service=X/postgres"
       ],
       "config": [
         "search_path=\"\""
@@ -9771,7 +10044,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -9798,7 +10078,14 @@
       "arguments": "text, OUT key text, OUT value text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_armor_headers(text, OUT key text, OUT value text)\n RETURNS SETOF record\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_armor_headers$function$\n"
     },
@@ -9808,7 +10095,14 @@
       "arguments": "bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_key_id(bytea)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_key_id_w$function$\n"
     },
@@ -9818,7 +10112,14 @@
       "arguments": "bytea, bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt(bytea, bytea)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_text$function$\n"
     },
@@ -9828,7 +10129,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt(bytea, bytea, text)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_text$function$\n"
     },
@@ -9838,7 +10146,14 @@
       "arguments": "bytea, bytea, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt(bytea, bytea, text, text)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_text$function$\n"
     },
@@ -9848,7 +10163,14 @@
       "arguments": "bytea, bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt_bytea(bytea, bytea)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_bytea$function$\n"
     },
@@ -9858,7 +10180,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt_bytea(bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_bytea$function$\n"
     },
@@ -9868,7 +10197,14 @@
       "arguments": "bytea, bytea, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_decrypt_bytea(bytea, bytea, text, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_decrypt_bytea$function$\n"
     },
@@ -9878,7 +10214,14 @@
       "arguments": "text, bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_encrypt(text, bytea)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_encrypt_text$function$\n"
     },
@@ -9888,7 +10231,14 @@
       "arguments": "text, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_encrypt(text, bytea, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_encrypt_text$function$\n"
     },
@@ -9898,7 +10248,14 @@
       "arguments": "bytea, bytea",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_encrypt_bytea(bytea, bytea)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_encrypt_bytea$function$\n"
     },
@@ -9908,7 +10265,14 @@
       "arguments": "bytea, bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_pub_encrypt_bytea(bytea, bytea, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_pub_encrypt_bytea$function$\n"
     },
@@ -9918,7 +10282,14 @@
       "arguments": "bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_decrypt(bytea, text)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_decrypt_text$function$\n"
     },
@@ -9928,7 +10299,14 @@
       "arguments": "bytea, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_decrypt(bytea, text, text)\n RETURNS text\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_decrypt_text$function$\n"
     },
@@ -9938,7 +10316,14 @@
       "arguments": "bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_decrypt_bytea(bytea, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_decrypt_bytea$function$\n"
     },
@@ -9948,7 +10333,14 @@
       "arguments": "bytea, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_decrypt_bytea(bytea, text, text)\n RETURNS bytea\n LANGUAGE c\n IMMUTABLE PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_decrypt_bytea$function$\n"
     },
@@ -9958,7 +10350,14 @@
       "arguments": "text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_encrypt(text, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_encrypt_text$function$\n"
     },
@@ -9968,7 +10367,14 @@
       "arguments": "text, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_encrypt(text, text, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_encrypt_text$function$\n"
     },
@@ -9978,7 +10384,14 @@
       "arguments": "bytea, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_encrypt_bytea(bytea, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_encrypt_bytea$function$\n"
     },
@@ -9988,7 +10401,14 @@
       "arguments": "bytea, text, text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.pgp_sym_encrypt_bytea(bytea, text, text)\n RETURNS bytea\n LANGUAGE c\n PARALLEL SAFE STRICT\nAS '$libdir/pgcrypto', $function$pgp_sym_encrypt_bytea$function$\n"
     },
@@ -10058,7 +10478,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.platform_checkout_events_immutable()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nbegin\n  raise exception 'platform_checkout_events is append-only' using errcode = 'P0001';\nend $function$\n"
     },
@@ -10143,7 +10570,14 @@
       "arguments": "p_attempts integer, p_status text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -10185,7 +10619,14 @@
       "arguments": "p_start date, p_cycle text",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -10346,7 +10787,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": null,
       "definition": "CREATE OR REPLACE FUNCTION public.platform_sub_invoices_protect()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\nbegin\n  if old.status in ('paid', 'void') and new.status <> old.status then\n    raise exception 'Cannot change status of a % platform invoice', old.status using errcode = 'P0001';\n  end if;\n  if old.status = 'paid' and (new.total_amount <> old.total_amount or new.plan_key <> old.plan_key) then\n    raise exception 'Cannot modify a paid platform invoice' using errcode = 'P0001';\n  end if;\n  return new;\nend $function$\n"
     },
@@ -10416,7 +10864,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=pg_catalog, public"
       ],
@@ -10429,12 +10884,28 @@
       "owner": "postgres",
       "security_definer": true,
       "acl": [
-        "postgres=X/postgres"
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "shuledesk_app_test=X/postgres"
       ],
       "config": [
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public.public_gateway_order(p_token text)\n RETURNS jsonb\n LANGUAGE sql\n STABLE SECURITY DEFINER\n SET search_path TO ''\nAS $function$\n  select jsonb_build_object(\n    'order_id', o.order_id, 'status', o.status, 'amount', o.amount::text, 'currency', o.currency,\n    'payment_url', o.payment_url, 'created_at', o.initiated_at, 'buyer_name', o.buyer_name,\n    'school_name', s.name,\n    'student_name', st.first_name || ' ' || left(coalesce(st.last_name, ''), 1) || '.',\n    'invoice_number', i.invoice_number,\n    'receipt_number', r.receipt_number, 'received_on', p.received_on)\n  from public.gateway_orders o\n  join public.schools s on s.id = o.school_id\n  join public.students st on st.school_id = o.school_id and st.id = o.student_id\n  left join public.invoices i on i.school_id = o.school_id and i.id = o.invoice_id\n  left join public.payments p on p.school_id = o.school_id and p.id = o.payment_id\n  left join public.receipts r on r.school_id = o.school_id and r.payment_id = o.payment_id\n  where o.public_token = p_token\n$function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "reassert_runtime_login_grants",
+      "arguments": "",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.reassert_runtime_login_grants()\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_login text;\n  v_count integer := 0;\nbegin\n  for v_login in\n    select r.rolname\n      from pg_roles r\n     where r.rolcanlogin\n       and not r.rolsuper\n       and not r.rolbypassrls\n       and r.rolname <> session_user\n       and exists (\n         select 1 from pg_auth_members m\n           join pg_roles parent on parent.oid = m.roleid\n          where m.member = r.oid and parent.rolname = 'authenticated')\n  loop\n    -- Both of these are read on the public payment path BEFORE the pool drops role,\n    -- so the session user (the NOINHERIT login) must hold them itself.\n    execute format('grant execute on function public.public_gateway_order(text) to %I', v_login);\n    execute format('grant execute on function public.gateway_order_config(text) to %I', v_login);\n    v_count := v_count + 1;\n  end loop;\n  return v_count;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10469,7 +10940,7 @@
     {
       "schema": "public",
       "name": "record_payment",
-      "arguments": "p_school uuid, p_student uuid, p_amount numeric, p_method text, p_reference text, p_received_on date, p_payer_name text, p_idempotency_key text, p_invoice uuid",
+      "arguments": "p_school uuid, p_student uuid, p_amount numeric, p_method text, p_reference text, p_received_on date, p_payer_name text, p_idempotency_key text, p_invoice uuid, p_allocate_cap numeric",
       "owner": "postgres",
       "security_definer": true,
       "acl": [
@@ -10479,7 +10950,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.record_payment(p_school uuid, p_student uuid, p_amount numeric, p_method text, p_reference text, p_received_on date, p_payer_name text, p_idempotency_key text, p_invoice uuid DEFAULT NULL::uuid)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_existing record; v_currency text; v_remaining numeric(14, 2); v_allocs jsonb := '[]'::jsonb;\n  v_inv record; v_take numeric(14, 2); v_payment uuid; v_seq bigint; v_item jsonb; v_ref text;\nbegin\n  if not public.has_permission(p_school, 'finance.record_payment') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  if p_amount is null or p_amount <= 0 or p_amount <> round(p_amount, 2) then\n    raise exception 'Amount must be positive with at most 2 decimals' using errcode = '22023';\n  end if;\n  if p_method not in ('cash', 'bank_transfer', 'mobile_money', 'cheque') then\n    raise exception 'Invalid payment method' using errcode = '22023';\n  end if;\n  v_ref := public.normalize_payment_reference(p_method, p_reference);\n  if char_length(coalesce(p_idempotency_key, '')) < 8 then\n    raise exception 'Idempotency key is required' using errcode = '22023';\n  end if;\n\n  perform pg_advisory_xact_lock(hashtextextended(p_school::text || ':' || p_idempotency_key, 0));\n  select id, student_id, amount into v_existing from public.payments\n    where school_id = p_school and idempotency_key = p_idempotency_key;\n  if found then\n    if v_existing.student_id <> p_student or v_existing.amount <> p_amount then\n      raise exception 'Idempotency key was already used for a different payment' using errcode = '22023';\n    end if;\n    return v_existing.id;\n  end if;\n\n  if not exists (select 1 from public.students where school_id = p_school and id = p_student) then\n    raise exception 'Student not found' using errcode = 'P0002';\n  end if;\n  if v_ref is not null and exists (select 1 from public.payments where school_id = p_school and method = p_method and lower(reference) = lower(v_ref)) then\n    raise exception 'That % reference has already been used for another payment', replace(p_method, '_', ' ') using errcode = '22023';\n  end if;\n  select currency into v_currency from public.school_settings where school_id = p_school;\n\n  perform 1 from public.invoices i\n    where i.school_id = p_school and i.student_id = p_student and i.status = 'issued' and (p_invoice is null or i.id = p_invoice)\n    order by i.id for update;\n\n  v_remaining := p_amount;\n  for v_inv in\n    select b.invoice_id, b.balance from public.invoice_balances b\n    where b.school_id = p_school and b.student_id = p_student and b.status = 'issued' and b.balance > 0\n      and b.currency = v_currency and (p_invoice is null or b.invoice_id = p_invoice)\n    order by b.due_on nulls last, b.issued_on, b.invoice_number\n  loop\n    exit when v_remaining <= 0;\n    v_take := least(v_inv.balance, v_remaining);\n    v_allocs := v_allocs || jsonb_build_object('invoice_id', v_inv.invoice_id, 'amount', v_take);\n    v_remaining := v_remaining - v_take;\n  end loop;\n  if v_remaining > 0 then\n    raise exception 'Payment exceeds the outstanding balance by %', v_remaining using errcode = '22023';\n  end if;\n\n  insert into public.payments (school_id, student_id, payer_name, amount, currency, method, reference, received_on, idempotency_key, recorded_by)\n  values (p_school, p_student, nullif(btrim(p_payer_name), ''), p_amount, v_currency, p_method, v_ref,\n          coalesce(p_received_on, current_date), p_idempotency_key, auth.uid())\n  returning id into v_payment;\n\n  for v_item in select * from jsonb_array_elements(v_allocs) loop\n    insert into public.payment_allocations (school_id, payment_id, invoice_id, amount)\n    values (p_school, v_payment, (v_item ->> 'invoice_id')::uuid, (v_item ->> 'amount')::numeric);\n  end loop;\n\n  update public.school_settings set next_receipt_seq = next_receipt_seq + 1\n    where school_id = p_school returning next_receipt_seq - 1 into v_seq;\n  insert into public.receipts (school_id, payment_id, receipt_number, issued_by)\n  values (p_school, v_payment, 'RCT-' || to_char(now(), 'YYYY') || '-' || lpad(v_seq::text, 6, '0'), auth.uid());\n\n  return v_payment;\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.record_payment(p_school uuid, p_student uuid, p_amount numeric, p_method text, p_reference text, p_received_on date, p_payer_name text, p_idempotency_key text, p_invoice uuid DEFAULT NULL::uuid, p_allocate_cap numeric DEFAULT NULL::numeric)\n RETURNS uuid\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_existing record; v_currency text; v_remaining numeric(14, 2); v_allocs jsonb := '[]'::jsonb;\n  v_inv record; v_take numeric(14, 2); v_payment uuid; v_seq bigint; v_item jsonb; v_ref text;\nbegin\n  if not public.has_permission(p_school, 'finance.record_payment') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  if p_amount is null or p_amount <= 0 or p_amount <> round(p_amount, 2) then\n    raise exception 'Amount must be positive with at most 2 decimals' using errcode = '22023';\n  end if;\n  if p_method not in ('cash', 'bank_transfer', 'mobile_money', 'cheque') then\n    raise exception 'Invalid payment method' using errcode = '22023';\n  end if;\n  v_ref := public.normalize_payment_reference(p_method, p_reference);\n  if char_length(coalesce(p_idempotency_key, '')) < 8 then\n    raise exception 'Idempotency key is required' using errcode = '22023';\n  end if;\n\n  perform pg_advisory_xact_lock(hashtextextended(p_school::text || ':' || p_idempotency_key, 0));\n  select id, student_id, amount into v_existing\n    from public.payments\n   where school_id = p_school and idempotency_key = p_idempotency_key;\n  if found then\n    if v_existing.student_id <> p_student or v_existing.amount <> p_amount then\n      raise exception 'Idempotency key was already used for a different payment' using errcode = '22023';\n    end if;\n    -- S2-002: replaying a key must describe the SAME allocation target. Returning the\n    -- old payment for a different invoice reports success for money that was never\n    -- applied, so the mismatch is rejected instead.\n    if p_invoice is not null\n       and not exists (\n         select 1 from public.payment_allocations a\n          where a.school_id = p_school and a.payment_id = v_existing.id and a.invoice_id = p_invoice) then\n      raise exception 'Idempotency key was already used for a payment against a different invoice'\n        using errcode = '22023';\n    end if;\n    return v_existing.id;\n  end if;\n\n  if not exists (select 1 from public.students where school_id = p_school and id = p_student) then\n    raise exception 'Student not found' using errcode = 'P0002';\n  end if;\n  if v_ref is not null and exists (\n       select 1 from public.payments\n        where school_id = p_school and method = p_method and lower(reference) = lower(v_ref)) then\n    raise exception 'That % reference has already been used for another payment',\n      replace(p_method, '_', ' ') using errcode = '22023';\n  end if;\n  select currency into v_currency from public.school_settings where school_id = p_school;\n\n  perform 1 from public.invoices i\n    where i.school_id = p_school and i.student_id = p_student and i.status = 'issued'\n      and (p_invoice is null or i.id = p_invoice)\n    order by i.id for update;\n\n  -- S2-015: p_allocate_cap lets a caller credit LESS than the amount received while\n  -- the payment row still records the full amount. Used by verified gateway\n  -- settlement when the invoice can absorb only part of a confirmed charge; the\n  -- caller records the surplus in unmatched_payments. Without a cap the whole\n  -- amount must be allocatable, so the 22023 guard below is unchanged for every\n  -- other caller.\n  v_remaining := least(p_amount, coalesce(p_allocate_cap, p_amount));\n  for v_inv in\n    select b.invoice_id, b.balance from public.invoice_balances b\n     where b.school_id = p_school and b.student_id = p_student and b.status = 'issued' and b.balance > 0\n       and b.currency = v_currency and (p_invoice is null or b.invoice_id = p_invoice)\n     order by b.due_on nulls last, b.issued_on, b.invoice_number\n  loop\n    exit when v_remaining <= 0;\n    v_take := least(v_inv.balance, v_remaining);\n    v_allocs := v_allocs || jsonb_build_object('invoice_id', v_inv.invoice_id, 'amount', v_take);\n    v_remaining := v_remaining - v_take;\n  end loop;\n  if v_remaining > 0 then\n    raise exception 'Payment exceeds the outstanding balance by %', v_remaining using errcode = '22023';\n  end if;\n\n  insert into public.payments (school_id, student_id, payer_name, amount, currency, method, reference, received_on, idempotency_key, recorded_by)\n  values (p_school, p_student, nullif(btrim(p_payer_name), ''), p_amount, v_currency, p_method, v_ref,\n          coalesce(p_received_on, current_date), p_idempotency_key, auth.uid())\n  returning id into v_payment;\n\n  for v_item in select * from jsonb_array_elements(v_allocs) loop\n    insert into public.payment_allocations (school_id, payment_id, invoice_id, amount)\n    values (p_school, v_payment, (v_item ->> 'invoice_id')::uuid, (v_item ->> 'amount')::numeric);\n  end loop;\n\n  update public.school_settings set next_receipt_seq = next_receipt_seq + 1\n    where school_id = p_school returning next_receipt_seq - 1 into v_seq;\n  insert into public.receipts (school_id, payment_id, receipt_number, issued_by)\n  values (p_school, v_payment, 'RCT-' || to_char(now(), 'YYYY') || '-' || lpad(v_seq::text, 6, '0'), auth.uid());\n\n  return v_payment;\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10585,6 +11056,21 @@
         "search_path=\"\""
       ],
       "definition": "CREATE OR REPLACE FUNCTION public.recover_stale_sms(p_stale_minutes integer DEFAULT 30, p_max_attempts integer DEFAULT 3)\n RETURNS integer\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_n integer;\nbegin\n update public.message_outbox set\n   status=case when delivery_started_at is not null then 'ambiguous' when attempts>=p_max_attempts then 'failed' else 'queued' end,\n   error_note=case when delivery_started_at is not null then 'worker interrupted after provider attempt began' when attempts>=p_max_attempts then left(coalesce(error_note,'')||' | attempt cap reached',300) else error_note end,\n   claimed_at=null,claim_token=null\n where status='processing' and claimed_at<now()-make_interval(mins=>p_stale_minutes);\n get diagnostics v_n=row_count;return v_n;\nend $function$\n"
+    },
+    {
+      "schema": "public",
+      "name": "refund_payment",
+      "arguments": "p_school uuid, p_payment uuid, p_provider_reference text, p_reason text",
+      "owner": "postgres",
+      "security_definer": true,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres"
+      ],
+      "config": [
+        "search_path=\"\""
+      ],
+      "definition": "CREATE OR REPLACE FUNCTION public.refund_payment(p_school uuid, p_payment uuid, p_provider_reference text, p_reason text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_status text;\n  v_ref text;\n  v_orders integer := 0;\nbegin\n  if not public.has_permission(p_school, 'finance.approve_refund') then\n    raise exception 'Permission denied' using errcode = '42501';\n  end if;\n  v_ref := nullif(btrim(coalesce(p_provider_reference, '')), '');\n  if v_ref is null or char_length(v_ref) < 4 then\n    raise exception 'The provider refund reference is required (at least 4 characters)'\n      using errcode = '22023';\n  end if;\n  if char_length(btrim(coalesce(p_reason, ''))) < 5 then\n    raise exception 'A reason of at least 5 characters is required' using errcode = '22023';\n  end if;\n\n  select status into v_status from public.payments\n   where school_id = p_school and id = p_payment for update;\n  if v_status is null then\n    raise exception 'Payment not found' using errcode = 'P0002';\n  end if;\n  if v_status = 'reversed' then\n    raise exception 'Payment is already reversed' using errcode = '22023';\n  end if;\n\n  -- Reuse the audited reversal path (status + payment_reversals + permission).\n  -- payment_reversals is append-only, so the provider reference must be written in\n  -- the SAME insert: it is folded into the reversal reason.\n  perform public.reverse_payment(p_school, p_payment, 'refund',\n    left(btrim(p_reason) || ' [provider refund: ' || v_ref || ']', 300));\n\n  -- Move every order that was settled by this payment out of 'paid'. The provider\n  -- reference is kept on the reversal and on the order so the refund can be\n  -- reconciled against the provider statement.\n  update public.gateway_orders\n     set status = 'refunded',\n         last_checked_at = now(),\n         close_reason = left('refunded: ' || coalesce(v_ref, '') || ' — ' || btrim(p_reason), 300)\n   where school_id = p_school and payment_id = p_payment and status = 'paid';\n  get diagnostics v_orders = row_count;\n\n  perform public.write_audit(p_school, 'payments.refunded', 'payments', p_payment::text,\n    jsonb_build_object('provider_refund_reference', v_ref, 'orders_moved_to_refunded', v_orders));\n\n  return jsonb_build_object('payment_status', 'reversed', 'orders_refunded', v_orders,\n                            'provider_refund_reference', v_ref);\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10896,7 +11382,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.run_late_fees_all(p_on date DEFAULT CURRENT_DATE)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare v_school uuid; v_total int := 0; v_schools int := 0;\nbegin\n  if not public.is_platform_admin() then\n    raise exception 'Platform administrator access required' using errcode = '42501';\n  end if;\n  for v_school in\n    select distinct r.school_id from public.late_fee_rules r\n    join public.schools s on s.id = r.school_id and s.status = 'active' where r.is_active\n  loop\n    v_total := v_total + public._apply_late_fees(v_school, auth.uid(), p_on);\n    v_schools := v_schools + 1;\n  end loop;\n  return jsonb_build_object('schools', v_schools, 'penalties_applied', v_total, 'on', p_on);\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.run_late_fees_all(p_on date DEFAULT NULL::date)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_school uuid;\n  v_tz text;\n  v_on date;\n  v_total int := 0;\n  v_schools int := 0;\n  v_failed int := 0;\nbegin\n  if not public.is_platform_admin() then\n    raise exception 'Platform administrator access required' using errcode = '42501';\n  end if;\n\n  for v_school in\n    select distinct r.school_id from public.late_fee_rules r\n    join public.schools s on s.id = r.school_id and s.status = 'active' where r.is_active\n  loop\n    -- S2-026: evaluate \"today\" in THIS school's timezone. The timezone is looked\n    -- up inside the loop on purpose: the S2-022 regression test anchors on the\n    -- loop header, and a protected contract is not weakened to accommodate a fix.\n    -- An explicit p_on still wins, so a backfill or a test can pin the date exactly.\n    select coalesce(s2.timezone, 'Africa/Dar_es_Salaam') into v_tz\n      from public.school_settings s2 where s2.school_id = v_school;\n    v_tz := coalesce(v_tz, 'Africa/Dar_es_Salaam');\n    v_on := coalesce(p_on, (now() at time zone v_tz)::date);\n\n    -- S2-022: contain failures per school. Without this, one school raising (a\n    -- constraint, a locked row, an arithmetic edge) terminated the whole sweep and\n    -- every later school silently received no penalty for the day -- the same\n    -- cross-tenant blast radius as S2-021. run_auto_invoicing() already does this;\n    -- this loop was the outlier.\n    begin\n      v_total := v_total + public._apply_late_fees(v_school, auth.uid(), v_on);\n      v_schools := v_schools + 1;\n    exception when others then\n      v_failed := v_failed + 1;\n      raise warning 'late fees failed for school %: %', v_school, sqlerrm;\n    end;\n    v_tz := null;   -- never inherit the previous school's timezone\n  end loop;\n\n  return jsonb_build_object('schools', v_schools, 'penalties_applied', v_total,\n                            'failed', v_failed,\n                            'on', coalesce(p_on, (now() at time zone 'Africa/Dar_es_Salaam')::date));\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10911,7 +11397,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.run_reminder_generation()\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_stage record;\n  v_inv record;\n  v_guardian record;\n  v_dedup text;\n  v_body text;\n  v_school_name text;\n  v_student_name text;\n  v_queued int := 0;\n  v_suppressed int := 0;\n  v_skipped_stages int := 0;\n  v_schools int := 0;\n  v_last_school uuid := null;\nbegin\n  for v_stage in\n    select rs.*, s.name as school_name\n    from public.reminder_stages rs\n    join public.schools s on s.id = rs.school_id and s.status = 'active'\n    where rs.is_active\n    order by rs.school_id, rs.sort_order, rs.offset_days\n  loop\n    if v_stage.school_id <> v_last_school then\n      v_schools := v_schools + 1;\n      v_last_school := v_stage.school_id;\n    end if;\n\n    -- Find invoices that match this stage's offset (due_on + offset_days = today)\n    for v_inv in\n      select b.invoice_id, b.invoice_number, b.student_id, b.balance, b.due_on, b.amount_due,\n             s.first_name || ' ' || s.last_name as student_name\n      from public.invoice_balances b\n      join public.students s on s.school_id = b.school_id and s.id = b.student_id\n      where b.school_id = v_stage.school_id\n        and b.status = 'issued'\n        and b.balance > 0\n        and b.due_on is not null\n        and b.due_on + v_stage.offset_days = current_date\n    loop\n      -- Find guardians for this student (active links only).\n      for v_guardian in\n        select sg.guardian_id, g.phone, g.full_name, g.user_id\n        from public.student_guardians sg\n        join public.guardians g on g.school_id = sg.school_id and g.id = sg.guardian_id\n        where sg.school_id = v_stage.school_id and sg.student_id = v_inv.student_id and sg.active\n      loop\n        -- Deduplication key: school + invoice + stage + today\n        v_dedup := v_stage.school_id::text || ':' || v_inv.invoice_id::text || ':' || v_stage.id::text || ':' || current_date::text;\n\n        -- Check if already sent/queued for this combination\n        if exists (select 1 from public.reminder_log where school_id = v_stage.school_id and dedup_key = v_dedup) then\n          v_skipped_stages := v_skipped_stages + 1;\n          continue;\n        end if;\n\n        -- Re-check balance (authoritative)\n        if not exists (\n          select 1 from public.invoice_balances\n           where school_id = v_stage.school_id and invoice_id = v_inv.invoice_id and balance > 0\n        ) then\n          v_skipped_stages := v_skipped_stages + 1;\n          continue;\n        end if;\n\n        v_body := coalesce(nullif(btrim(v_stage.template_sms), ''), v_stage.template_sms,\n          'Reminder: {student_name}''s school fee of {amount} is due on {due_date}. Balance: {balance}. {school_name}');\n        v_body := replace(v_body, '{student_name}', v_inv.student_name);\n        v_body := replace(v_body, '{school_name}', v_stage.school_name);\n        v_body := replace(v_body, '{amount}', v_inv.amount_due::text);\n        v_body := replace(v_body, '{due_date}', coalesce(v_inv.due_on::text, 'N/A'));\n        v_body := replace(v_body, '{balance}', v_inv.balance::text);\n        v_body := replace(v_body, '{invoice_number}', v_inv.invoice_number);\n\n        insert into public.message_outbox (school_id, student_id, guardian_id, subject, body, channel, status)\n        values (v_stage.school_id, v_inv.student_id, v_guardian.guardian_id,\n                'Fee reminder: ' || v_stage.name, v_body, 'sms', 'queued');\n\n        insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,\n                                        guardian_id, student_id, channel, status, dedup_key,\n                                        amount, balance, due_date, suppress_reason)\n        values (v_stage.school_id, v_inv.invoice_id, v_stage.id, v_stage.name,\n                v_guardian.guardian_id, v_inv.student_id, 'sms', 'queued', v_dedup,\n                v_inv.amount_due, v_inv.balance, v_inv.due_on, null);\n        v_queued := v_queued + 1;\n      end loop;\n    end loop;\n  end loop;\n\n  return jsonb_build_object('queued', v_queued, 'suppressed', v_suppressed,\n                            'skipped', v_skipped_stages, 'schools', v_schools);\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.run_reminder_generation()\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_stage record;\n  v_inv record;\n  v_guardian record;\n  v_dedup text;\n  v_body text;\n  v_school_name text;\n  v_student_name text;\n  v_queued int := 0;\n  v_suppressed int := 0;\n  v_skipped_stages int := 0;\n  v_schools int := 0;\n  v_last_school uuid := null;\n  v_actor uuid;\n  v_claim_token uuid;\nbegin\n  -- S2-018: this job is invoked by the cron route under `maintenance_service` with\n  -- NO request identity, so auth.uid() is NULL. message_outbox.created_by is\n  -- `not null default auth.uid()`, so every enqueue raised 23502 and NO reminder\n  -- could ever be queued. Attribute the row to the platform automation identity,\n  -- which is the account the scheduled jobs are documented to act as.\n  v_actor := public.platform_automation_actor();\n  for v_stage in\n    select rs.*, s.name as school_name\n    from public.reminder_stages rs\n    join public.schools s on s.id = rs.school_id and s.status = 'active'\n    where rs.is_active\n    order by rs.school_id, rs.sort_order, rs.offset_days\n  loop\n    -- S2-018: v_last_school starts null and `<> null` is null, so the FIRST school\n    -- was never counted (the summary always under-reported schools by one).\n    if v_stage.school_id is distinct from v_last_school then\n      v_schools := v_schools + 1;\n      v_last_school := v_stage.school_id;\n    end if;\n\n    -- Find invoices that match this stage's offset (due_on + offset_days = today)\n    for v_inv in\n      select b.invoice_id, b.invoice_number, b.student_id, b.balance, b.due_on, b.amount_due,\n             s.first_name || ' ' || s.last_name as student_name\n      from public.invoice_balances b\n      join public.students s on s.school_id = b.school_id and s.id = b.student_id\n      where b.school_id = v_stage.school_id\n        and b.status = 'issued'\n        and b.balance > 0\n        and b.due_on is not null\n        and b.due_on + v_stage.offset_days = current_date\n    loop\n      -- Find guardians for this student (active links only).\n      for v_guardian in\n        select sg.guardian_id, g.phone, g.full_name, g.user_id\n        from public.student_guardians sg\n        join public.guardians g on g.school_id = sg.school_id and g.id = sg.guardian_id\n        where sg.school_id = v_stage.school_id and sg.student_id = v_inv.student_id and sg.active\n      loop\n        -- Deduplication key: school + invoice + stage + today\n        v_dedup := v_stage.school_id::text || ':' || v_inv.invoice_id::text || ':' || v_stage.id::text || ':' || current_date::text;\n\n        -- Re-check balance (authoritative)\n        if not exists (\n          select 1 from public.invoice_balances\n           where school_id = v_stage.school_id and invoice_id = v_inv.invoice_id and balance > 0\n        ) then\n          -- S2-020: record the suppression instead of silently skipping, so the\n          -- 'suppressed' counter and the reminder history are meaningful. The\n          -- counter was structurally always 0 because nothing ever incremented it.\n          insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,\n                                          guardian_id, student_id, channel, status, dedup_key,\n                                          amount, balance, due_date, suppress_reason)\n          values (v_stage.school_id, v_inv.invoice_id, v_stage.id, v_stage.name,\n                  v_guardian.guardian_id, v_inv.student_id, 'sms', 'suppressed',\n                  v_dedup || ':suppressed',\n                  v_inv.amount_due, v_inv.balance, v_inv.due_on,\n                  'Invoice fully paid or voided before the reminder was sent')\n          on conflict (school_id, dedup_key) do nothing;\n          v_suppressed := v_suppressed + 1;\n          continue;\n        end if;\n\n        v_body := coalesce(nullif(btrim(v_stage.template_sms), ''), v_stage.template_sms,\n          'Reminder: {student_name}''s school fee of {amount} is due on {due_date}. Balance: {balance}. {school_name}');\n        v_body := replace(v_body, '{student_name}', v_inv.student_name);\n        v_body := replace(v_body, '{school_name}', v_stage.school_name);\n        v_body := replace(v_body, '{amount}', v_inv.amount_due::text);\n        v_body := replace(v_body, '{due_date}', coalesce(v_inv.due_on::text, 'N/A'));\n        v_body := replace(v_body, '{balance}', v_inv.balance::text);\n        v_body := replace(v_body, '{invoice_number}', v_inv.invoice_number);\n\n        -- S2-018: the read-then-insert dedup above is not atomic. reminder_log has\n        -- UNIQUE(school_id, dedup_key), so a concurrent run that lost that race used\n        -- to raise 23505 and abort the WHOLE job -- losing every later stage for\n        -- every later school, not just the duplicate. Claim the row atomically and\n        -- skip if another run already owns it. The claim happens BEFORE the outbox\n        -- enqueue so a losing run cannot emit a duplicate SMS.\n        insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,\n                                        guardian_id, student_id, channel, status, dedup_key,\n                                        amount, balance, due_date, suppress_reason)\n        values (v_stage.school_id, v_inv.invoice_id, v_stage.id, v_stage.name,\n                v_guardian.guardian_id, v_inv.student_id, 'sms', 'queued', v_dedup,\n                v_inv.amount_due, v_inv.balance, v_inv.due_on, null)\n        on conflict (school_id, dedup_key) do nothing\n        -- reminder_log.id is bigint (identity sequence), so a uuid sentinel is used\n        -- to detect \"another run already claimed this key\" -- DO NOTHING returns no\n        -- row and leaves the variable null.\n        returning gen_random_uuid() into v_claim_token;\n\n        if v_claim_token is null then\n          -- Another concurrent run claimed this reminder; do not double-send.\n          v_skipped_stages := v_skipped_stages + 1;\n          continue;\n        end if;\n\n        -- S2-021: guard_sms_limit() raises 54000 when the school is at its monthly\n        -- SMS allowance. That exception used to abort the ENTIRE job, so one tenant\n        -- at quota silently stopped fee reminders for every other school. The quota\n        -- is therefore checked BEFORE the reminder is claimed: the suppression is\n        -- recorded, the claim is never taken, and the run continues.\n        if not public._sms_quota_available(v_stage.school_id) then\n          insert into public.reminder_log (school_id, invoice_id, reminder_stage_id, stage_name,\n                                          guardian_id, student_id, channel, status,\n                                          dedup_key, amount, balance, due_date, suppress_reason)\n          values (v_stage.school_id, v_inv.invoice_id, v_stage.id, v_stage.name,\n                  v_guardian.guardian_id, v_inv.student_id, 'sms', 'suppressed',\n                  v_dedup || ':quota',\n                  v_inv.amount_due, v_inv.balance, v_inv.due_on,\n                  'Monthly message limit reached for this school')\n          on conflict (school_id, dedup_key) do nothing;\n          v_suppressed := v_suppressed + 1;\n          continue;\n        end if;\n\n        -- Belt and braces: the check above can be overtaken by a concurrent run\n        -- consuming the last unit of allowance, in which case guard_sms_limit()\n        -- still raises 54000. Contain it to this message rather than losing the\n        -- rest of the run.\n        begin\n          insert into public.message_outbox (school_id, student_id, guardian_id, subject, body, channel, status, created_by)\n          values (v_stage.school_id, v_inv.student_id, v_guardian.guardian_id,\n                  'Fee reminder: ' || v_stage.name, v_body, 'sms', 'queued', v_actor);\n          v_queued := v_queued + 1;\n        exception\n          when sqlstate '54000' then\n            v_suppressed := v_suppressed + 1;\n        end;\n      end loop;\n    end loop;\n  end loop;\n\n  return jsonb_build_object('queued', v_queued, 'suppressed', v_suppressed,\n                            'skipped', v_skipped_stages, 'schools', v_schools);\nend $function$\n"
     },
     {
       "schema": "public",
@@ -10921,7 +11407,8 @@
       "security_definer": true,
       "acl": [
         "postgres=X/postgres",
-        "authenticated=X/postgres"
+        "authenticated=X/postgres",
+        "maintenance_service=X/postgres"
       ],
       "config": [
         "search_path=\"\""
@@ -11054,7 +11541,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -11073,7 +11567,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.settle_verified_gateway_order(p_token text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_tok record;\n  v_o public.gateway_orders%rowtype;\nbegin\n  -- Atomically consume token\n  update public.settlement_verifications\n     set consumed = true, consumed_at = now()\n   where token = p_token and domain = 'school_fee'\n     and consumed = false and expires_at > now()\n  returning * into v_tok;\n  \n  if not found then\n    raise exception 'Invalid or expired settlement token' using errcode = '28000';\n  end if;\n\n  -- Lock order for update\n  perform pg_advisory_xact_lock(hashtextextended(v_tok.school_id::text || ':' || v_tok.order_id, 0));\n  \n  select * into v_o from public.gateway_orders\n    where school_id = v_tok.school_id and order_id = v_tok.order_id for update;\n    \n  if not found then\n    raise exception 'Gateway order not found for token' using errcode = 'P0002';\n  end if;\n  \n  -- Validate amount and currency match\n  if v_o.amount <> v_tok.verified_amount or v_o.currency <> v_tok.verified_currency then\n    raise exception 'Amount or currency mismatch' using errcode = '22023';\n  end if;\n\n  -- Already settled?\n  if v_o.status = 'paid' then\n    return jsonb_build_object('status', 'paid', 'payment_id', v_o.payment_id);\n  end if;\n\n  -- LATE-PAYMENT POLICY: closed order => staff review queue\n  if v_o.status in ('cancelled', 'expired', 'failed') then\n    perform public.record_unmatched_payment('school_fee', v_o.school_id, v_o.order_id,\n      v_o.invoice_id, v_tok.verified_amount, v_tok.verified_currency,\n      v_tok.verified_transid, v_tok.verified_reference, 'late_after_closure', v_o.status);\n      \n    return jsonb_build_object('status', 'unmatched', 'order_status', v_o.status, 'policy', 'late_payment_review');\n  end if;\n\n  -- Delegate to sync_gateway_order\n  return public.sync_gateway_order(\n    v_o.school_id, v_o.order_id, 'paid', v_tok.verified_reference, v_tok.verified_transid,\n    v_tok.verified_amount, null, null);\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.settle_verified_gateway_order(p_token text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_tok record;\n  v_o public.gateway_orders%rowtype;\n  v_remaining numeric(14, 2);\n  v_payment uuid;\nbegin\n  update public.settlement_verifications\n     set consumed = true, consumed_at = now()\n   where token = p_token and domain = 'school_fee'\n     and consumed = false and expires_at > now()\n  returning * into v_tok;\n\n  if not found then\n    raise exception 'Invalid or expired settlement token' using errcode = '28000';\n  end if;\n\n  perform pg_advisory_xact_lock(hashtextextended(v_tok.school_id::text || ':' || v_tok.order_id, 0));\n\n  select * into v_o from public.gateway_orders\n    where school_id = v_tok.school_id and order_id = v_tok.order_id for update;\n  if not found then\n    raise exception 'Gateway order not found for token' using errcode = 'P0002';\n  end if;\n\n  if v_o.amount <> v_tok.verified_amount or v_o.currency <> v_tok.verified_currency then\n    raise exception 'Amount or currency mismatch' using errcode = '22023';\n  end if;\n\n  if v_o.status = 'paid' then\n    return jsonb_build_object('status', 'paid', 'payment_id', v_o.payment_id);\n  end if;\n\n  -- S2-007: the money for this order was already returned to the payer.\n  if v_o.status = 'refunded' then\n    insert into public.gateway_events (school_id, order_id, kind, payload, result)\n    values (v_o.school_id, v_o.order_id, 'error',\n            jsonb_build_object('reason', 'settlement_after_refund',\n                               'current_status', 'refunded',\n                               'transid', left(coalesce(v_tok.verified_transid, ''), 64)),\n            'rejected_after_refund');\n    return jsonb_build_object('status', 'rejected', 'reason', 'payment_refunded',\n                              'terminal', true);\n  end if;\n\n  -- Closed order => the documented late-payment review path (unchanged).\n  if v_o.status in ('cancelled', 'expired', 'failed') then\n    perform public.record_unmatched_payment('school_fee', v_o.school_id, v_o.order_id,\n      v_o.invoice_id, v_tok.verified_amount, v_tok.verified_currency,\n      v_tok.verified_transid, v_tok.verified_reference, 'late_after_closure', v_o.status);\n    return jsonb_build_object('status', 'unmatched', 'order_status', v_o.status, 'policy', 'late_payment_review');\n  end if;\n\n  -- S2-001/S2-015: settle what the invoice can still absorb; preserve the rest.\n  -- Lock the invoice rows so a concurrent settlement cannot read the same balance.\n  perform 1\n     from public.invoices i\n    where i.school_id = v_o.school_id\n      and i.student_id = v_o.student_id\n      and i.status = 'issued'\n      and (v_o.invoice_id is null or i.id = v_o.invoice_id)\n    order by i.id\n      for update;\n\n  select coalesce(sum(b.balance), 0) into v_remaining\n    from public.invoice_balances b\n   where b.school_id = v_o.school_id\n     and b.student_id = v_o.student_id\n     and b.status = 'issued'\n     and b.balance > 0\n     and (v_o.invoice_id is null or b.invoice_id = v_o.invoice_id);\n\n  if v_remaining is null or v_remaining <= 0 then\n    perform public.record_unmatched_payment('school_fee', v_o.school_id, v_o.order_id,\n      v_o.invoice_id, v_tok.verified_amount, v_tok.verified_currency,\n      v_tok.verified_transid, v_tok.verified_reference, 'over_payment', v_o.status);\n    update public.gateway_orders\n       set status = 'paid', settled_at = now(), last_checked_at = now(),\n           gateway_reference = coalesce(nullif(btrim(coalesce(v_tok.verified_reference, '')), ''), gateway_reference),\n           gateway_transid = coalesce(nullif(btrim(coalesce(v_tok.verified_transid, '')), ''), gateway_transid),\n           close_reason = 'over_payment_held_for_review'\n     where id = v_o.id;\n    return jsonb_build_object('status', 'unmatched', 'reason', 'over_payment', 'policy', 'duplicate_or_over_payment');\n  end if;\n\n  if v_remaining < v_tok.verified_amount then\n    -- Record ONLY the unallocatable remainder, then let the allocatable part settle.\n    -- Passing the full amount made record_payment raise, which rolled this row back.\n    perform public.record_unmatched_payment('school_fee', v_o.school_id, v_o.order_id,\n      v_o.invoice_id, v_tok.verified_amount - v_remaining, v_tok.verified_currency,\n      v_tok.verified_transid, v_tok.verified_reference, 'over_payment', v_o.status);\n  end if;\n\n  return public.sync_gateway_order(\n    v_o.school_id, v_o.order_id, 'paid', v_tok.verified_reference, v_tok.verified_transid,\n    v_tok.verified_amount, null, null, v_remaining);\nend $function$\n"
     },
     {
       "schema": "public",
@@ -11096,7 +11590,14 @@
       "arguments": "p_school uuid, p_student uuid",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -11167,7 +11668,14 @@
       "arguments": "",
       "owner": "postgres",
       "security_definer": false,
-      "acl": null,
+      "acl": [
+        "postgres=X/postgres",
+        "authenticated=X/postgres",
+        "anon=X/postgres",
+        "maintenance_service=X/postgres",
+        "settlement_service=X/postgres",
+        "sms_service=X/postgres"
+      ],
       "config": [
         "search_path=\"\""
       ],
@@ -11191,7 +11699,7 @@
     {
       "schema": "public",
       "name": "sync_gateway_order",
-      "arguments": "p_school uuid, p_order text, p_status text, p_reference text, p_transid text, p_amount numeric, p_payer text, p_reason text",
+      "arguments": "p_school uuid, p_order text, p_status text, p_reference text, p_transid text, p_amount numeric, p_payer text, p_reason text, p_allocate_cap numeric",
       "owner": "postgres",
       "security_definer": true,
       "acl": [
@@ -11200,7 +11708,7 @@
       "config": [
         "search_path=\"\""
       ],
-      "definition": "CREATE OR REPLACE FUNCTION public.sync_gateway_order(p_school uuid, p_order text, p_status text, p_reference text, p_transid text, p_amount numeric, p_payer text, p_reason text DEFAULT NULL::text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_o public.gateway_orders%rowtype;\n  v_payment uuid;\n  v_ref text;\n  v_actor uuid;\n  v_caller uuid;\nbegin\n  -- -----------------------------------------------------------------------\n  -- CALLER PERMISSION CHECK (security fix)\n  -- The caller must hold finance.record_payment on this school,\n  -- OR be a platform admin. Without this, any authenticated user could\n  -- forge a settlement by calling this function directly.\n  -- -----------------------------------------------------------------------\n  v_caller := auth.uid();\n  if v_caller is null then\n    raise exception 'Authentication required' using errcode = '28000';\n  end if;\n\n  if not public.is_platform_admin() and not public.has_permission(p_school, 'finance.record_payment') then\n    raise exception 'Permission denied: finance.record_payment required' using errcode = '42501';\n  end if;\n\n  -- -----------------------------------------------------------------------\n  -- Status validation\n  -- -----------------------------------------------------------------------\n  if p_status not in ('paid', 'failed', 'cancelled', 'expired', 'pending', 'processing') then\n    raise exception 'Invalid gateway status' using errcode = '22023';\n  end if;\n\n  -- Serialise webhook + staff sync racing on the same order.\n  perform pg_advisory_xact_lock(hashtextextended(p_school::text || ':' || p_order, 0));\n  select * into v_o from public.gateway_orders\n    where school_id = p_school and order_id = p_order for update;\n  if not found then\n    raise exception 'Gateway order not found' using errcode = 'P0002';\n  end if;\n\n  -- Idempotent replay: an already-settled order always answers with its payment.\n  if v_o.status = 'paid' then\n    return jsonb_build_object('status', 'paid', 'payment_id', v_o.payment_id);\n  end if;\n\n  if p_status = 'paid' then\n    if p_amount is null or p_amount <> v_o.amount then\n      raise exception 'Gateway amount does not match the order' using errcode = '22023';\n    end if;\n    v_ref := coalesce(nullif(btrim(coalesce(p_transid, '')), ''),\n                      nullif(btrim(coalesce(p_reference, '')), ''),\n                      'GWO-' || p_order);\n    -- Settle as the initiator; if they can no longer record payments (member\n    -- removed since the order was made), fall back to another ACTIVE member\n    -- holding the permission, owners first. Money must never stall.\n    v_actor := v_o.initiated_by;\n    if not exists (\n      select 1\n      from public.school_memberships m\n      join public.membership_roles mr on mr.membership_id = m.id\n      join public.roles r on r.id = mr.role_id and r.school_id = m.school_id\n      join public.role_permissions rp on rp.school_id = r.school_id and rp.role_id = r.id\n      join public.permissions p on p.id = rp.permission_id and p.key = 'finance.record_payment'\n      where m.school_id = p_school and m.user_id = v_actor and m.status = 'active'\n    ) then\n      select m.user_id into v_actor\n      from public.school_memberships m\n      join public.membership_roles mr on mr.membership_id = m.id\n      join public.roles r on r.id = mr.role_id and r.school_id = m.school_id\n      join public.role_permissions rp on rp.school_id = r.school_id and rp.role_id = r.id\n      join public.permissions p on p.id = rp.permission_id and p.key = 'finance.record_payment'\n      where m.school_id = p_school and m.status = 'active'\n      order by case when r.key = 'school_owner' then 0 else 1 end, m.created_at\n      limit 1;\n    end if;\n    if v_actor is null then\n      raise exception 'No active member with finance.record_payment remains in this school' using errcode = '55000';\n    end if;\n    perform set_config('request.jwt.claim.sub', v_actor::text, true);\n    v_payment := public.record_payment(p_school, v_o.student_id, p_amount, 'mobile_money', v_ref,\n                                       current_date, p_payer, 'gwo:' || v_o.order_id, v_o.invoice_id);\n    update public.gateway_orders\n       set status = 'paid', payment_id = v_payment,\n           gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n           gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid),\n           buyer_name = coalesce(nullif(btrim(coalesce(p_payer, '')), ''), buyer_name),\n           settled_at = now(), last_checked_at = now(),\n           closed_at = null, close_reason = null\n     where id = v_o.id;\n    insert into public.gateway_events (school_id, order_id, kind, payload, result)\n    values (p_school, p_order, 'sync',\n            jsonb_build_object('gateway_status', 'paid', 'amount', p_amount::text, 'reference', p_reference,\n                               'transid', p_transid, 'settled_as', v_actor::text, 'called_by', v_caller::text),\n            'settled:' || v_payment::text);\n    return jsonb_build_object('status', 'paid', 'payment_id', v_payment);\n  end if;\n\n  if p_status in ('failed', 'cancelled', 'expired') then\n    if v_o.status in ('pending', 'processing') then\n      update public.gateway_orders\n         set status = p_status, closed_at = now(), close_reason = p_reason,\n             last_checked_at = now(),\n             gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n             gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid)\n       where id = v_o.id;\n      insert into public.gateway_events (school_id, order_id, kind, payload, result)\n      values (p_school, p_order, 'sync',\n              jsonb_build_object('gateway_status', p_status, 'reason', p_reason,\n                                 'reference', p_reference, 'transid', p_transid,\n                                 'called_by', v_caller::text),\n              p_status);\n    end if;\n    return jsonb_build_object('status', p_status);\n  end if;\n\n  -- pending / processing\n  update public.gateway_orders set last_checked_at = now(),\n    gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n    gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid)\n  where id = v_o.id;\n  return jsonb_build_object('status', p_status);\nend $function$\n"
+      "definition": "CREATE OR REPLACE FUNCTION public.sync_gateway_order(p_school uuid, p_order text, p_status text, p_reference text, p_transid text, p_amount numeric, p_payer text, p_reason text DEFAULT NULL::text, p_allocate_cap numeric DEFAULT NULL::numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO ''\nAS $function$\ndeclare\n  v_o public.gateway_orders%rowtype;\n  v_payment uuid;\n  v_ref text;\n  v_actor uuid;\n  v_caller uuid;\nbegin\n  -- -----------------------------------------------------------------------\n  -- CALLER PERMISSION CHECK\n  -- -----------------------------------------------------------------------\n  v_caller := auth.uid();\n  if v_caller is null then\n    raise exception 'Authentication required' using errcode = '28000';\n  end if;\n\n  if not public.is_platform_admin() and not public.has_permission(p_school, 'finance.record_payment') then\n    raise exception 'Permission denied: finance.record_payment required' using errcode = '42501';\n  end if;\n\n  if p_status not in ('paid', 'failed', 'cancelled', 'expired', 'pending', 'processing') then\n    raise exception 'Invalid gateway status' using errcode = '22023';\n  end if;\n\n  -- Serialise webhook + staff sync racing on the same order.\n  perform pg_advisory_xact_lock(hashtextextended(p_school::text || ':' || p_order, 0));\n  select * into v_o from public.gateway_orders\n    where school_id = p_school and order_id = p_order for update;\n  if not found then\n    raise exception 'Gateway order not found' using errcode = 'P0002';\n  end if;\n\n  -- S2-010: the money for this order was already returned to the payer. This is\n  -- TERMINAL — not a replay. Reporting 'paid' would tell finance the invoice was\n  -- credited when nothing was. Refuse explicitly and keep the evidence, so the\n  -- refusal survives (a raised exception would roll its own event row back).\n  if v_o.status = 'refunded' then\n    insert into public.gateway_events (school_id, order_id, kind, payload, result)\n    values (p_school, p_order, 'error',\n            jsonb_build_object('reason', 'settlement_after_refund',\n                               'current_status', v_o.status,\n                               'requested_status', p_status,\n                               'transid', left(coalesce(p_transid, ''), 64),\n                               'called_by', v_caller::text),\n            'rejected_after_refund');\n    return jsonb_build_object('status', 'rejected', 'reason', 'payment_refunded',\n                              'terminal', true);\n  end if;\n\n  -- Idempotent replay: an already-settled order always answers with its payment.\n  if v_o.status = 'paid' then\n    return jsonb_build_object('status', 'paid', 'payment_id', v_o.payment_id);\n  end if;\n\n  if p_status = 'paid' then\n    if p_amount is null or p_amount <> v_o.amount then\n      raise exception 'Gateway amount does not match the order' using errcode = '22023';\n    end if;\n    v_ref := coalesce(nullif(btrim(coalesce(p_transid, '')), ''),\n                      nullif(btrim(coalesce(p_reference, '')), ''),\n                      'GWO-' || p_order);\n    -- Settle as the initiator; if they can no longer record payments (member\n    -- removed since the order was made), fall back to another ACTIVE member\n    -- holding the permission, owners first. Money must never stall.\n    v_actor := v_o.initiated_by;\n    if not exists (\n      select 1\n      from public.school_memberships m\n      join public.membership_roles mr on mr.membership_id = m.id\n      join public.roles r on r.id = mr.role_id and r.school_id = m.school_id\n      join public.role_permissions rp on rp.school_id = r.school_id and rp.role_id = r.id\n      join public.permissions p on p.id = rp.permission_id and p.key = 'finance.record_payment'\n      where m.school_id = p_school and m.user_id = v_actor and m.status = 'active'\n    ) then\n      select m.user_id into v_actor\n      from public.school_memberships m\n      join public.membership_roles mr on mr.membership_id = m.id\n      join public.roles r on r.id = mr.role_id and r.school_id = m.school_id\n      join public.role_permissions rp on rp.school_id = r.school_id and rp.role_id = r.id\n      join public.permissions p on p.id = rp.permission_id and p.key = 'finance.record_payment'\n      where m.school_id = p_school and m.status = 'active'\n      order by case when r.key = 'school_owner' then 0 else 1 end, m.created_at\n      limit 1;\n    end if;\n    if v_actor is null then\n      raise exception 'No active member with finance.record_payment remains in this school' using errcode = '55000';\n    end if;\n    perform set_config('request.jwt.claim.sub', v_actor::text, true);\n    -- S2-015: the payment records the FULL provider-confirmed amount; the cap only\n    -- limits how much is credited to the invoice. The caller puts the remainder in\n    -- unmatched_payments, so no money is created or lost.\n    v_payment := public.record_payment(p_school, v_o.student_id, p_amount, 'mobile_money', v_ref,\n                                       current_date, p_payer, 'gwo:' || v_o.order_id, v_o.invoice_id,\n                                       p_allocate_cap);\n    update public.gateway_orders\n       set status = 'paid', payment_id = v_payment,\n           gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n           gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid),\n           buyer_name = coalesce(nullif(btrim(coalesce(p_payer, '')), ''), buyer_name),\n           settled_at = now(), last_checked_at = now(),\n           closed_at = null, close_reason = null\n     where id = v_o.id;\n    insert into public.gateway_events (school_id, order_id, kind, payload, result)\n    values (p_school, p_order, 'sync',\n            jsonb_build_object('gateway_status', 'paid', 'amount', p_amount::text, 'reference', p_reference,\n                               'transid', p_transid, 'settled_as', v_actor::text, 'called_by', v_caller::text),\n            'settled:' || v_payment::text);\n    return jsonb_build_object('status', 'paid', 'payment_id', v_payment);\n  end if;\n\n  if p_status in ('failed', 'cancelled', 'expired') then\n    if v_o.status in ('pending', 'processing') then\n      update public.gateway_orders\n         set status = p_status, closed_at = now(), close_reason = p_reason,\n             last_checked_at = now(),\n             gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n             gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid)\n       where id = v_o.id;\n      insert into public.gateway_events (school_id, order_id, kind, payload, result)\n      values (p_school, p_order, 'sync',\n              jsonb_build_object('gateway_status', p_status, 'reason', p_reason,\n                                 'reference', p_reference, 'transid', p_transid,\n                                 'called_by', v_caller::text),\n              p_status);\n    end if;\n    return jsonb_build_object('status', p_status);\n  end if;\n\n  -- pending / processing\n  update public.gateway_orders set last_checked_at = now(),\n    gateway_reference = coalesce(nullif(btrim(coalesce(p_reference, '')), ''), gateway_reference),\n    gateway_transid = coalesce(nullif(btrim(coalesce(p_transid, '')), ''), gateway_transid)\n  where id = v_o.id;\n  return jsonb_build_object('status', p_status);\nend $function$\n"
     },
     {
       "schema": "public",

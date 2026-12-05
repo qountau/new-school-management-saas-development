@@ -544,3 +544,88 @@ describe("S2 area E: a reversed payment restores the balance and the invoice is 
       "both allocations exist; only the confirmed one counts");
   });
 });
+
+// S2-031 — the S2-001 split meets the reversal path (areas B x E).
+//
+// S2-001 preserves a charge the invoice cannot absorb by parking the remainder in
+// `unmatched_payments`. S2-025 established that reversing a payment restores the
+// balance. The two meet here, and the invariant is easy to break in either
+// direction if someone later "simplifies" either side:
+//
+//   A parked surplus must never become claimable after its payment is refunded,
+//   because that would credit the school for money it has given back.
+//
+// Verified reachable through the real gateway path: the order is created at the
+// full balance, the balance then shrinks (a waiver), and settlement credits what
+// remains and parks the rest. Two independent guards stop the re-claim -- the
+// resolution requires a `confirmed` payment of the SAME amount as the parked
+// evidence, and `record_payment` will not allocate past the outstanding balance.
+describe("S2-031: a refunded payment's parked surplus can never be re-credited", () => {
+  test("waiver after ordering, refund after settling: surplus stays unreachable", async () => {
+    const inv = await freshInvoice(100000);
+    const order = (await as(U.owner,
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000','b@t.local') r",
+      [S, st, inv, 100000])).rows[0].r;
+
+    // The balance shrinks AFTER the order exists, so settlement can only absorb part.
+    await as(U.owner, "select public.adjust_invoice($1,$2,'waiver','decrease',40000,'hardship waiver')", [S, inv]);
+
+    const tokenRow = (await asSettlement(
+      "select public.issue_settlement_token($1,$2,$3,'TZS',$4,'REF','school_fee') t",
+      [S, order.order_id, 100000, `TX-${randomUUID().slice(0, 10)}`])).rows[0].t;
+    const settled = (await as(U.owner, "select public.settle_verified_gateway_order($1) r", [tokenRow])).rows[0].r;
+    assert.equal(settled.status, "paid", "the charge settles");
+
+    // Scope to THIS invoice: the shared fixture has earlier payments on other invoices.
+    const payment = (await root(
+      `select p.id, p.amount::text a, p.status from public.payments p
+        where p.school_id=$1 and p.status='confirmed'
+          and exists (select 1 from public.payment_allocations a where a.payment_id=p.id and a.invoice_id=$2)`,
+      [S, inv])).rows[0];
+    assert.equal(payment.a, "100000.00", "the parent really paid 100000");
+
+    // S2-001: only what the invoice could absorb is allocated; the rest is parked.
+    const allocated = (await root(
+      `select coalesce(sum(pa.amount),0)::text a from public.payment_allocations pa
+        where pa.payment_id=$1 and pa.invoice_id=$2`, [payment.id, inv])).rows[0].a;
+    assert.equal(allocated, "60000.00", "the invoice absorbed 60000 (100000 - 40000 waiver)");
+
+    const parked = (await root(
+      "select id, status, amount::text a from public.unmatched_payments where school_id=$1 and invoice_id=$2", [S, inv])).rows[0];
+    assert.equal(parked.a, "40000.00", "the surplus is preserved for review, not lost");
+    assert.equal(parked.status, "pending_review");
+
+    // Now the parent disputes the charge and it is refunded.
+    await as(U.owner, "select public.reverse_payment($1,$2,'refund','disputed charge')", [S, payment.id]);
+    assert.equal(Number((await root(
+      "select balance b from public.invoice_balances where invoice_id=$1", [inv])).rows[0].b), 60000,
+      "the reversal restores exactly what had been allocated");
+
+    // The invariant: the parked surplus must not be claimable now.
+    await assert.rejects(
+      as(U.owner, "select public.resolve_unmatched_payment($1,'applied','claim the surplus',null) r", [parked.id]),
+      /confirmed payment|verified provider evidence/i,
+      "a surplus whose payment was refunded cannot be applied");
+
+    // Nor by paying the remaining balance and pointing at THAT payment: the parked
+    // amount no longer matches the evidence, so it is refused on amount grounds.
+    const replacement = (await as(U.owner,
+      `select public.record_payment($1,$2,60000,'cash','',current_date,'Payer',$3,$4) id`,
+      [S, st, `rep-${tag}`, inv])).rows[0].id;
+    await assert.rejects(
+      as(U.owner, "select public.resolve_unmatched_payment($1,'applied','try again',$2) r", [parked.id, replacement]),
+      /does not match verified provider evidence/i,
+      "the parked evidence names 40000, so a 60000 payment cannot claim it");
+
+    // And a same-amount payment cannot even be recorded: the balance is now zero.
+    await assert.rejects(
+      as(U.owner, `select public.record_payment($1,$2,40000,'cash','',current_date,'Payer',$3,$4) id`,
+        [S, st, `dup-${tag}`, inv]),
+      /exceeds the outstanding balance/i,
+      "the allocation cap stops the remaining route");
+
+    assert.equal((await root(
+      "select status from public.unmatched_payments where id=$1", [parked.id])).rows[0].status,
+      "pending_review", "the surplus remains for a human decision, never auto-credited");
+  });
+});

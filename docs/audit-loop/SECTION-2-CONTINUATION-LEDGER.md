@@ -25,6 +25,10 @@
 | Completed cycles | Section 1 R4–R12 (PR #32). Section 2 R1 (S2-001…S2-008, PR #33). Session 2: S2-009…S2-013 (PR #34, merged). Session 3: **S2-014**. All VERIFIED except S2-003 (`NOT_A_DEFECT_WITH_EVIDENCE`). |
 | Session 4 start | HEAD `e51e2df`, `origin/master` `38cedfe` (PR #35 merged, carrying S2-014/S2-015); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 96 migrations, gates green (`test:db` 366/366). |
 | Session 4 end | Session 4 commits. **101 migrations**; `test:db` **381/381**; unit 245/245. New: S2-018 and S2-019 **VERIFIED**; S2-016/S2-017 `NOT_A_DEFECT_WITH_EVIDENCE`. |
+| Session 5 start | HEAD `985154d`, `origin/master` `2e68c58` (PR #36 merged); `git diff --stat HEAD origin/master` **empty**, nothing to integrate. 101 migrations, all gates green (`test:db` 381/381). |
+| Session 5 end | HEAD `b4b0732`. **102 migrations**; `test:db` **388/388**; unit 248; new gate `test:concurrency` 3/3. S2-023…S2-026 **VERIFIED**. PR #37 opened. |
+| **Session 6 start** | **2026-12-05 06:18 UTC.** HEAD `b4b0732`; `origin/master` **`e78b6c6`** (PR #37 **merged**). `git merge-base --is-ancestor HEAD origin/master` → true and `git diff --stat HEAD origin/master` **empty**: Session 5's work is fully in master and nothing needed integrating. 102 migrations applied, PG 16.16 :55432, `Etc/UTC`, Node v22.22.3 / npm 10.9.8. |
+| Session 6 baseline result | `typecheck`, `lint`, `test` 248, `test:auth` 13, `test:storage` 9, `test:concurrency` 3 all **PASS**; **`test:db` FAILED 387/388** — the S2-026 test from Session 5, with **no code change** since it passed. Root cause found and fixed as **S2-028**; `test:db` back to **388/388**. |
 
 ### Session start-up routine (perform at the beginning of EVERY session)
 1. Read this ledger end-to-end.
@@ -698,6 +702,170 @@ database instead of bypassing it.
 signature and callback format) remain **NOT VERIFIED** — owner-only. `auth:preflight`'s
 `DATABASE_TARGET_FINGERPRINT` check remains OWNER_ACTION_REQUIRED.
 
+### S2-028 — my own S2-026 regression test was time-of-day dependent
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (test integrity — a test that fails for reasons unrelated to the code is worse than no test) |
+| Found by | Cycle 1 baseline at the start of Session 6: `test:db` came back **387/388** with the S2-026 test red, on a tree whose code had not changed since it last passed |
+| Original problem | The S2-026 test asserted that `Africa/Dar_es_Salaam` (UTC+3) and `Pacific/Kiritimati` (UTC+14) disagree about "today", to prove the sweep no longer reads the session clock. **Those two dates coincide for part of every day.** Measured: over a full UTC day the pair matches for **781 of 1440 minutes (~54%)**. It passed when written at 18:42 UTC and failed at 06:18 UTC the next session, with no code change in between. |
+| Affected files | `tests/db/fee-engine.test.mjs` |
+| Root cause | I proved the *mechanism* at one instant and generalised it — exactly the error I had been auditing elsewhere. The assertion was about the wall clock, not about the behaviour. |
+| Remediation | Replaced the pair with **`Etc/GMT+12` (UTC-12) vs `Pacific/Kiritimati` (UTC+14)** — 26 hours apart, so the two calendar dates can never coincide. Verified exhaustively rather than assumed: sampling **every minute of a full UTC day**, the new pair differs in **0 of 1441** samples, while the old pair matches for **781 of 1440**. |
+| Stronger evidence | The rewritten test is now **behavioural, not textual**. It sets the school to UTC+14, uses an already-overdue invoice and a real `late_fee_rules` row, runs `run_late_fees_all()`, and reads `late_fee_applications.applied_on`. It asserts the penalty is dated on the **school's** calendar day while the caller's session sits on a different day, then repeats from the opposite side of the globe and asserts the applied date does not move. |
+| Bite evidence | Reverting the applied function to `v_on := coalesce(p_on, current_date)` at **06:18 UTC** — the hour at which the old test silently passed — now turns it **red (35/36)**. Restored: **36/36**. |
+| Verification | `test:db` **388/388**. |
+| Status | **VERIFIED** |
+
+### S2-029 — the eight original protections had no single executable contract
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (regression protection — Section 2 exit condition 5 requires S2-001…S2-008 to be rechecked, but there was no single command that answered it) |
+| Original problem | The eight original corrections were protected inside context-specific suites (`section2-money-integrity`, `settlement-concurrency`, `idempotency-key-render`, `online-payments`). Rechecking them meant reading four suites and cross-referencing the ledger — which is exactly the "trust the report, not the code" failure mode this audit exists to prevent. S2-003 in particular had **no test at all**: it was recorded as `NOT_A_DEFECT_WITH_EVIDENCE` and left to prose. |
+| Affected files | `tests/db/section2-protected-contracts.test.mjs` (new, 8 tests) |
+| Remediation | One file that asserts the contracts as **business invariants against the live database** wherever possible, falling back to source inspection only for TypeScript boundaries that need a live provider to exercise. |
+| Coverage | **S2-003** — the `invoices` status CHECK permits only `issued`/`void`, and inserting `'paid'` is refused by the database (`23514`); settlement remains derived, never stored. **S2-002** — a replay returns the *same* payment and creates no second row, while the same key aimed at a *different* invoice is rejected. **S2-006** — the whole-unit amount contract is still enforced inside `create_gateway_order`, while a fractional **manual cash** payment is still accepted (the restriction stays at the provider boundary). **S2-004/005/008** — no `CRON_SECRET` fallback, 503 on missing secret, `Buffer.byteLength(..., "utf8")` on both webhooks (and no `rawText.length` byte measure), idempotency key fixed at render. |
+| Bite evidence | Three independent saboteurs, each restoring cleanly afterwards: (a) reintroduced the `SCHOOL_WEBHOOK_SECRET ?? CRON_SECRET` fallback → **S2-004 red**; (b) added `'paid'` to the invoice status CHECK → **2 tests red**, including the attempt to insert a paid invoice; (c) deleted the cross-invoice guard from `record_payment` → **S2-002 red**. Restored: **8/8 green**. |
+| Verification | `test:db` **396/396**. |
+| Status | **VERIFIED** |
+
+### The 12 adversarial scenarios — permanent test mapping (Session 6)
+
+Exit condition 4 requires evidence for all 12 scenarios. R1 recorded them, but much of that evidence lived in
+git-excluded `.cache/` probes (see **S2-023**). This table maps every scenario to a test that runs as part of
+`npm run test:db` / `test:concurrency`, so the claim is reproducible from the repository alone. **All 12 now
+have permanent coverage**; no scenario depends on a `.cache/` script any more.
+
+| # | Scenario | Permanent evidence | Status |
+|---|---|---|---|
+| 1 | Duplicate valid webhook → exactly one payment/receipt/allocation | `online-payments.test.mjs` ("replaying a verified settlement is idempotent"); `section2-settlement-concurrency` (replay produces no second effect) | **PASS** |
+| 2 | Concurrent duplicate webhook + poll → one settlement | `tests/s8n/section2-settlement-concurrency.test.mjs` — two real sessions, same token, `Promise.all`: exactly one `paid`, loser refused on the token | **PASS** |
+| 3 | Invalid/missing signature or bearer → no state change | `section2-money-integrity` (503/401 before any DB write, no `CRON_SECRET` fallback); `section2-protected-contracts` (S2-004 fence) | **PASS** |
+| 4 | Valid auth, wrong amount/currency/order/school/invoice → no settlement | `section2-money-integrity`; `unmatched-payments.test.mjs` (cross-invoice, wrong amount, wrong currency, provenance forgery); `settlement-concurrency` (single-use token) | **PASS** |
+| 5 | Over / under / partial / late each follow defined behaviour | `section2-money-integrity` (S2-001 over-payment preserved); `settlement-concurrency` (over-balance held, not destroyed); `section2-protected-contracts` (S2-006 boundary) | **PASS** |
+| 6 | Same idempotency key across different school/invoice → rejected | `section2-protected-contracts` (replay idempotent **and** cross-invoice reuse refused); `section2-money-integrity` (S2-002) | **PASS** |
+| 7 | Two concurrent settlements on one invoice cannot double-pay | `test:concurrency` (three tests: in-flight serialisation, racing settle, structural lock ordering before the balance read) | **PASS** |
+| 8 | Duplicate/overlapping cron runs do not duplicate invoices, late fees, reminders, renewals | `billing.test.mjs` ("term generation and the daily job are idempotent"); `fee-engine` ("each run twice… apply exactly once per week", "duplicate period row rejected — overlapping cron safety"); `platform-settlement` (renewal idempotency) | **PASS** |
+| 9 | Unmatched resolution cannot credit another school's or a closed/paid invoice | `unmatched-payments.test.mjs` (cross-school, wrong payment, reused payment, already-resolved, evidence required); S2-025 reversal test | **PASS** |
+| 10 | Fee calc and installment sums exact across rounding edges | `section2-settlement-concurrency` ("sum exactly at every edge, never negative" — full grid); `fee-calculator` unit suite | **PASS** |
+| 11 | Entitlement only after trusted settlement or authorised platform action | `section1-tenant-boundaries` (owner cannot call `record_platform_payment`/`_platform_apply_payment`, cannot update `school_subscriptions`); `quota-integrity` | **PASS** |
+| 12 | Quota races cannot exceed capacity | `quota-integrity.test.mjs` — real two-session `Promise.allSettled`, final slot → one `fulfilled`, loser `54000` | **PASS** |
+
+### S2-030 — the three barriers against a double platform charge were unpinned (area D)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (no defect found; the protections are correct but none had a permanent test) |
+| Found by | area **D** (state machines) — the platform *subscription* invoice machine had replay coverage but no coverage of a second charge on an **already-paid** invoice |
+| Original problem | `settle_verified_platform_order` is protected against re-settling the *same* order (`already_settled`) and the same *token* (single use). But a double charge could also arrive as a **second order on an already-paid invoice**, where neither of those fires. Three independent barriers actually stop it, and **none was tested**: (1) `create_platform_checkout` requires `status='issued'`; (2) `_platform_apply_payment` refuses `status <> 'issued'`; (3) `settle_verified_platform_order` parks a charge on a closed invoice as `invoice_not_open` in the review queue rather than applying or discarding it. |
+| Affected files | `tests/db/platform-settlement.test.mjs` (+2 tests) |
+| Remediation | No production change — all three barriers are correct as written. Added tests pinning each, so a future edit removing any one of them fails loudly instead of silently relying on the other two. |
+| Bite evidence | Guard removed from `_platform_apply_payment` → **2 tests red** (including the pre-existing unmatched-refund test, a genuine second-order dependency). `invoice_not_open` branch disabled in `settle_verified_platform_order` → **1 test red**. Each restored to green: **36/36**. |
+| Note on a wrong first attempt | My first version of this test asserted that a second settlement must *throw*. It does not, and that is **correct**: the provider really did take the money, so it is parked as `invoice_not_open` for review — the same evidence-preserving rule as S2-001. I corrected the assertion to the real behaviour rather than "fixing" correct code to match a wrong expectation. |
+| Verification | `test:db` **398/398**. |
+| Status | **VERIFIED** |
+
+### S2-031 — the S2-001 split meets the reversal path (areas B × E): no defect, invariant now pinned
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (no defect found; an unguarded intersection of two previously-fixed behaviours) |
+| Found by | area **E** — deliberately probing the *intersection* of S2-001 (over-payment preserved in `unmatched_payments`) and S2-025 (a reversal restores the balance), which neither fix's tests covered together |
+| Question asked | If a settlement credits only part of a charge (the invoice absorbed 60 000 of 100 000, the other 40 000 parked for review) and that **payment is then refunded**, does the parked surplus stay claimable? If it did, the school would keep a credit for money it had given back — a double credit reachable by a refund followed by an "apply". |
+| How it was reached | Through the **real gateway path**, not a hand-built fixture: order created at the full 100 000 balance, then a 40 000 waiver shrinks the balance, then the charge settles. Measured: `payment 100000 confirmed`, `allocated 60000`, `unmatched 40000 pending_review`, balance `0.00`; after `reverse_payment` the balance returns to `60000.00`. |
+| Result | **The double credit is not reachable.** Three independent guards each stop it: (1) resolution requires a payment that is still `status='confirmed'`, and the refunded one no longer is; (2) the parked evidence names 40 000, so supplying a *new* 60 000 payment fails on amount (`Payment does not match verified provider evidence`); (3) a new 40 000 payment cannot even be recorded, because `record_payment` refuses to allocate past the outstanding balance. |
+| Affected files | `tests/db/section2-money-integrity.test.mjs` (+1 test) |
+| Remediation | **No production change** — the behaviour is correct. Added a permanent test that walks the whole path and asserts every guard, so "simplifying" either the confirmed-status check or the evidence match in `resolve_unmatched_payment` now fails loudly. |
+| Bite evidence | Removing both the `status='confirmed'` requirement and the evidence-match branch from `resolve_unmatched_payment` → **test red**. Restored: **22/22**. |
+| Note on the residual | The parked surplus stays `pending_review` after its payment is refunded — it is *not* auto-dismissed. That is the conservative outcome (it stays visible for a human decision and cannot be claimed), and matches the documented "unmatched payments are a human judgement" stance. Recorded here so a later session does not mistake it for stuck state. |
+| Verification | `test:db` **399/399**. |
+| Status | **VERIFIED (no defect — invariant pinned)** |
+
+**Session 6 close-out — full gate sweep at `HEAD`**
+
+| Command | Environment | Result | Evidence | Outstanding |
+|---|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run lint` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run test` | Node 22.22.3 | **PASS** 248/248 | — | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 399/399 | was 388 at session start | — |
+| `npm run test:auth` | disposable PG | **PASS** 13/13 | — | — |
+| `npm run test:storage` | disposable PG | **PASS** 9/9 | — | — |
+| `npm run test:migrations` | disposable PG (creates/drops DB) | **PASS** exit 0 | fresh-DB path | — |
+| `npm run test:migrations:populated` | disposable PG | **PASS** exit 0 | upgrade path | — |
+| `npm run check:rls` | disposable PG | **PASS** exit 0 | — | — |
+| `npm run audit:rls` | disposable PG | **PASS** exit 0 | — | — |
+| `npm run runtime:preflight` | least-privilege login | **PASS** exit 0 | inspects `session_user` | — |
+| `npm run auth:preflight` | disposable PG | **PASS** exit 0 | provider identity check is owner-only | `DATABASE_TARGET_FINGERPRINT` |
+| `npm run build` | Node 22.22.3 | **PASS** exit 0 | — | — |
+| `npm run test:concurrency` | **disposable PG (creates/drops its own DB)** | **PASS** 3/3 | true two-session settlement | — |
+| `npm run verify:neon-runtime` | hosted Neon | **BLOCKED_ENVIRONMENT** exit 2 | `not_a_hosted_neon_endpoint` | needs a non-production Neon test branch |
+
+Production/provider acceptance remains **NOT VERIFIED** — no deploy, no real provider payment, no secret
+rotation was performed.
+
+## Session 6 final deliverables
+
+### A. Final audit summary
+
+| Field | Value |
+|---|---|
+| Starting SHA | `b4b0732` (origin/master `e78b6c6` — PR #37 already merged, trees identical) |
+| Final SHA | `fbfb9e4` |
+| Issues discovered this session | **4** — S2-028 (test integrity), S2-029 (missing contract coverage), S2-030 (unpinned double-charge barriers), S2-031 (unpinned split×reversal invariant) |
+| Real defects repaired | **1** — S2-028: my own S2-026 regression test was time-of-day dependent and was failing `test:db` at session start |
+| Coverage gaps closed | **3** — S2-029 (8 tests), S2-030 (2 tests), S2-031 (1 test) |
+| No-defect findings proven | **2** — the double-credit path (S2-031) and the double platform charge (S2-030) are both correctly blocked; now pinned |
+| Regression tests added | **11** new + **1** rewritten |
+| Previously repaired behaviours revalidated | S2-001…S2-008 (new single-file contract), S2-022 containment, S2-025 reversal, S2-026 timezone, plus all 12 adversarial scenarios mapped to permanent tests |
+| Migrations | **102** (unchanged — no production change was required this session) |
+| `test:db` | 388 → **399** |
+
+### B. Issue closure table (this session)
+
+| Issue | Severity | Root cause | Files changed | Regression test | Final status |
+|---|---|---|---|---|---|
+| **S2-028** | Medium | the S2-026 test asserted two timezones disagree using a pair (UTC+3 vs UTC+14) whose dates coincide for 781/1440 minutes of every day | `tests/db/fee-engine.test.mjs` | fee-engine (rewritten, behavioural) | **VERIFIED** |
+| **S2-029** | Medium | S2-001…S2-008 had no single executable contract; S2-003 had no test at all | `tests/db/section2-protected-contracts.test.mjs` (new) | 8 tests | **VERIFIED** |
+| **S2-030** | Medium | three barriers against a double charge on an already-paid platform invoice, none tested | `tests/db/platform-settlement.test.mjs` | +2 | **VERIFIED** |
+| **S2-031** | Medium | the S2-001 split × S2-025 reversal intersection was untested (no defect found) | `tests/db/section2-money-integrity.test.mjs` | +1 | **VERIFIED (no defect)** |
+
+### C. Protected-feature verification
+
+Every one proven by a **saboteur**, i.e. the protection was removed and the test was observed to fail before restoring:
+
+| Protection | Saboteur applied | Result |
+|---|---|---|
+| S2-003 no `paid` invoice status | added `'paid'` to the CHECK | **2 tests red** |
+| S2-004 no `CRON_SECRET` fallback | reintroduced the `?? CRON_SECRET` fallback | **1 test red** |
+| S2-002 idempotency isolation | deleted the cross-invoice guard | **1 test red** |
+| S2-030 double platform charge | removed `_platform_apply_payment`'s status guard | **2 tests red** |
+| S2-030 preserved charge | disabled the `invoice_not_open` branch | **1 test red** |
+| S2-031 surplus re-credit | removed the confirmed-status and evidence-match guards | **1 test red** |
+| S2-026 school-local date | reverted to `current_date` **at 06:18 UTC** | **1 test red** (the old test passed at this hour) |
+
+### D. Test execution matrix
+
+See the Session 6 close-out table above: **13 of 14 gates PASS**, `verify:neon-runtime` **BLOCKED_ENVIRONMENT**.
+
+### E. Remaining risks — classified
+
+- **Unresolved code defects:** **none** in Section 2. No Critical, High or Medium money-integrity defect is open.
+- **Infrastructure/environment blockers:** `verify:neon-runtime` — requires a non-production hosted Neon test branch plus `RUNTIME_DATABASE_URL`. No hosted endpoint exists in this sandbox; the verifier correctly refuses local evidence.
+- **External provider limitations:** the real AzamPay signature algorithm, callback format and refund API cannot be exercised without a sandbox account. Server-side polling is the only settlement path by design.
+- **Owner-only operational acceptance:** `auth:preflight`'s `DATABASE_TARGET_FINGERPRINT`; AzamPay sandbox end-to-end; Vercel deployment pipeline; legacy `enc:v1` secret rotation (`npm run secrets:reencrypt`).
+- **Deliberately deferred:** the `gateway_orders.provider` CHECK still permits the retired `'selcom'`. Proven unreachable (schools hold only `SELECT`; every order comes from a SECURITY DEFINER function with an `'azampay'` literal; `payment_gateways` forces `azampay`). Tightening it is a one-line forward migration with no behavioural change; not smuggled into a test-only session.
+- **Production/provider acceptance:** **NOT VERIFIED**, unchanged and by instruction.
+
+### F. Final change record
+
+| File | Change |
+|---|---|
+| `tests/db/fee-engine.test.mjs` | S2-026 test rewritten to be clock-independent and behavioural |
+| `tests/db/section2-protected-contracts.test.mjs` | **new** — 8 tests covering S2-002/003/004/005/006/008 |
+| `tests/db/platform-settlement.test.mjs` | +2 tests (S2-030) |
+| `tests/db/section2-money-integrity.test.mjs` | +1 test (S2-031) |
+| `docs/audit-loop/SECTION-2-CONTINUATION-LEDGER.md` | §A baseline, §B S2-028…S2-031, §C session log, §D3 time model, 12-scenario mapping, gate sweep, this section |
+
+**No new migrations** (none were required — every finding this session was a test-integrity or coverage gap, not a code defect). **No uncommitted changes.** Commits `d6850ca`, `ca810c4`, `f844201`, `fbfb9e4` are pushed to `arena/d5b46d4e-new-school-management-saas-dev` and await review.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -1021,6 +1189,26 @@ lock that S2-015 added. Deterministic two-session probe `.cache/s2-017-determini
 than reading the same balance → **PASS**. Before S2-015 there was no invoice lock (only a per-order advisory
 lock), so two *different* orders on one invoice could have read the same remaining balance.
 
+### D3. The time model (current, corrected by S2-026 and S2-028)
+
+"Today" is not one thing in this system, and the distinction is now explicit because two different expressions
+coexisted and produced a real defect:
+
+| Question | Correct expression | Where |
+|---|---|---|
+| Is this invoice overdue, for display and balance? | `(now() at time zone 'Africa/Dar_es_Salaam')::date` — a **fixed** expression, independent of the caller | `public.invoice_balances` |
+| Which day should a penalty be charged for? | `(now() at time zone <school's timezone>)::date`, resolved **per school** from `school_settings.timezone` with a `Africa/Dar_es_Salaam` fallback | `public.run_late_fees_all(date)` |
+| Did a human mean a specific day (backfill, replay, test)? | the explicit `p_on` argument, which always wins | `run_late_fees_all(p_on)` |
+
+**Never use bare `current_date` for a business date.** It follows the *session* `TimeZone` (the server default is
+`Etc/UTC`), so it silently changes meaning with the connection. Demonstrated: `set timezone='Pacific/Kiritimati'`
+moves `current_date` a day ahead while `(now() at time zone …)` does not.
+
+**Related test-quality rule (S2-028).** A test may only assert that two timezones *disagree* if their offsets
+differ by more than 24 hours. `Africa/Dar_es_Salaam` vs `Pacific/Kiritimati` differ by 11 hours, so their dates
+coincide for **781 of 1440 minutes** of every day — a test built on that pair passes by luck. `Etc/GMT+12` vs
+`Pacific/Kiritimati` are 26 hours apart and differ in **0 of 1441** samples.
+
 ## E. Test execution matrix (Session 4 final — all 14 gates re-run)
 
 | Command | Environment | Result | Evidence | Outstanding problem |
@@ -1056,6 +1244,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-031** | Medium | a refunded payment's parked surplus must never be re-creditable — no defect found, three guards confirmed, invariant previously untested | tests/db/section2-money-integrity.test.mjs (+1) | section2-money-integrity (22) | **VERIFIED (no defect)** |
+| **S2-030** | Medium | the three barriers against a double charge on an already-paid platform invoice were all unpinned | tests/db/platform-settlement.test.mjs (+2) | platform-settlement (36) | **VERIFIED** |
+| **S2-029** | Medium | the S2-001…S2-008 protections had no single executable contract; S2-003 had no test at all | tests/db/section2-protected-contracts.test.mjs (new) | section2-protected-contracts (8) | **VERIFIED** |
+| **S2-028** | Medium | the S2-026 regression test used a timezone pair whose dates coincide for ~54% of every day, so it failed for wall-clock reasons, not code reasons | tests/db/fee-engine.test.mjs | fee-engine (rewritten) | **VERIFIED** |
 | **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` instead of the school's timezone; dormant at the 03:30 UTC schedule | db/migrations/…000058 | fee-engine (+1) | **VERIFIED** |
 | **S2-025** | Medium | a reversed (refunded) invoice is re-payable; the balance view must exclude reversed payments — behaviour correct, contract unpinned | tests only | section2-money-integrity (+1) | **VERIFIED** |
 | **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
@@ -1162,3 +1354,260 @@ change, not assumed. Specific re-checks performed deliberately when the change t
 * Docs: this ledger — S2-018 register entry, Session 4 activity log, §D2 invariant correction, §E all 14
   gates, §F closure table, §G protected-feature revalidation, §H risks. `SECTION-2-CYCLE-R1.md` left
   untouched (historical).
+
+---
+
+## Session 7 — 2026-12-03: the CI failure, and retiring the Selcom provider
+
+Two owner requests arrived after Session 6 closed: **(1)** GitHub CI is red on
+`CI / Database and identity` and `CI / Required checks` — explain and fix it; **(2)** remove every
+trace of Selcom payments without damaging anything. Both are recorded here because both changed
+shared behaviour and both needed evidence, not assertion.
+
+### S2-032 — CI had never once passed, and the reason was provisioning order
+
+**Status: VERIFIED.**
+
+`CI / Required checks` is not an independent failure. It is the aggregator job
+(`Enforce every mandatory independent gate`) and it can only fail when a dependency fails. The
+real failure is `Database and identity`, and within it exactly one step: `Run database integration
+tests`. Quality, Security, Build and Browser were green on every run.
+
+Proving this needed the actual CI errors, and the usual routes to them are dead from this sandbox:
+`gh run view --log-failed`, `gh api …/logs` and `gh run download` all return `EOF` (network policy
+blocks the results receiver and blob storage). `gh api
+repos/…/check-runs/<id>/annotations` **does** work, and it named two distinct test failures in run
+`47487961869` (sha `e78b6c6`):
+
+| Annotation | Meaning |
+| --- | --- |
+| `operator: notStrictEqual`, `expected: '2026-12-05'`, `actual: '2026-12-05'` in `fee-engine` "the late-fee sweep evaluates today in the school's timezone" | the S2-028 defect (a time-of-day–dependent assertion of my own) was still present in the merged tree. **Already fixed** in `d6850ca` this audit. |
+| `'42501' !== 'OK'`, `public_gateway_order must be executable by the runtime login itself` at `tests/db/public-payment-reachability.test.mjs:38` | a genuine **permission** failure, not a test defect. |
+
+The second one is the interesting one, and it is a real bug rather than a flake.
+
+**Root cause.** `20261203000049_public_payment_page_reachability.sql` grants `EXECUTE` on
+`public_gateway_order(text)` and `gateway_order_config(text)` to the runtime login by *discovering*
+the login at migration time:
+
+```sql
+select rolname from pg_roles where rolcanlogin and pg_has_role(oid,'authenticated','member') …
+```
+
+If no such role exists yet, the DO-block no-ops and logs `grants stay role-only`. On a fresh cluster
+that is exactly what happens, because the CI job runs `npm run migrate` **before**
+`npm run db:provision-runtime` — and it has to, because the provisioning script deliberately refuses
+to run against an unmigrated database (it checks for `public.schema_migrations` first). So the login
+is always created *after* the only migration that grants it anything, and nothing ever re-grants.
+
+Locally this never showed. `pg_roles` is **cluster-wide**: the login `shuledesk_app_test` already
+existed from earlier work, so the discovery query found it and granted correctly. That is why the
+suite was 399/399 here and red on every CI run — the local evidence was real but not
+*representative*, which is the trap that hid this for three sessions.
+
+**Reproduction, on a genuinely fresh cluster.** Deleting the login from the shared cluster is not
+possible (objects depend on it in six other databases), so I stood up an empty cluster with the
+vendored `initdb`/`pg_ctl` in `.cache/pg-dist` on a throwaway port and confirmed `0` runtime logins
+before migrating. The CI sequence then reproduced the annotation exactly:
+
+| Stage | `test:db` |
+| --- | --- |
+| migrate only (login absent, as in CI) | 391 pass / **6 fail** — `runtime-role-contract` (3), `public-payment-reachability`, the acceptance ACL check, and the dispatcher test |
+| + `alter role better_auth_runtime login` + `db:provision-runtime` | **399 / 399** |
+
+Six failures, one cause: every one of them needs the runtime login to hold a function grant that
+nothing had applied.
+
+**Fix.** Two parts, both forward-only.
+
+1. `db/migrations/20261203000059_runtime_login_grant_reassertion.sql` — an idempotent DO-block that
+   grants `EXECUTE` on those two functions to every non-superuser, non-`BYPASSRLS`, `rolcanlogin`
+   role that is a member of `authenticated`, plus `public.reassert_runtime_login_grants()`
+   (`SECURITY DEFINER`, `search_path = ''`, revoked from `public`, `anon` and `authenticated`) so the
+   rule can be re-applied at will without re-running schema history.
+2. `scripts/provision-runtime-role.mjs` now calls it as a new step `[5/5]`, immediately after
+   memberships. Provisioning is the one place that is guaranteed to run after the login exists, so
+   this makes the outcome **independent of migrate/provision ordering** — which is the actual
+   defect. No permission is widened: the grant goes to the same least-privilege login the migration
+   was already trying to grant to, and the function is not executable by any application role.
+
+**Verification on the fresh cluster (real execution).** After `migrate` → `alter role … login` →
+`db:provision-runtime`:
+
+```
+[5/5] runtime login function grants re-asserted (1 login)
+OK: shuledesk_app_test satisfies the runtime role contract.
+```
+
+`public-payment-reachability` 5/5, and `test:db` **399/399**. The whole database job was then run in
+CI order on that cluster — `auth:target-fingerprint`, `auth:preflight`, `runtime:preflight`
+(`{"ok":true,…}`), `runtime-role-contract` 5/5, `test:migrations`, `test:migrations:populated`,
+`test:auth` 13, `test:storage` 9, `test:db` 399/399 — all PASS. The job that had never passed passes.
+
+One honest caveat: this was proven on a disposable local PostgreSQL 16 cluster built to match the CI
+service container, not by a green GitHub run. A push to `main`/`master` (or a PR) is the only way to
+close that last step, and this branch does not trigger CI by design (`on: push [main, master]`), so
+**the GitHub run itself remains NOT VERIFIED.** The root cause, the fix and the local reproduction are
+complete; the remote confirmation is owner-side.
+
+### S2-033 — the retired Selcom gateway identity was still a permitted value
+
+**Status: VERIFIED.**
+
+The audit at Session 6 recorded this as *deliberately deferred*: `gateway_orders_provider_check`
+still read `CHECK (provider IN ('selcom','azampay'))` long after Selcom was replaced by AzamPay. It
+was provably unreachable — schools hold only `SELECT` on `gateway_orders`, every row is created by
+`create_gateway_order()` with a literal `'azampay'`, and `payment_gateways` forces `azampay` — so
+tightening it changed no behaviour and could not honestly be smuggled into a test-only session.
+
+The owner has now asked for the provider to be gone, which makes this in-scope. Measured first, on a
+fully migrated database:
+
+| Check | Result |
+| --- | --- |
+| `gateway_orders` rows with `provider='selcom'` | **0** |
+| `gateway_orders` rows with `provider='azampay'` | 0 |
+| `payment_gateways` distinct providers | none (empty) |
+| application-code references | **0** — the only two were comments, now neutralised |
+| insert path for a non-service role | none (`SELECT` only) |
+
+So no financial history existed to protect, and none was touched.
+
+**What changed.**
+
+- `db/migrations/20261203000060_retire_selcom_provider.sql` — narrows the CHECK to
+  `provider = 'azampay'` and adds a constraint comment. It **refuses to run** if even one row still
+  carries the retired identity (`raise exception … % gateway_orders row(s) still carry it`), so on a
+  database we have not measured it stops rather than validating-or-rewriting. It never rewrites
+  financial data. Rollback is lossless and quoted in the header: drop the constraint and re-add
+  `IN ('selcom','azampay')`.
+- The two application comments (`src/lib/payments/gateway.ts`, `src/lib/payments/webhook.ts`) were
+  reworded. **The guard itself was not touched:** `webhook.ts` still rejects any order whose
+  `gateway_provider !== 'azampay'` with a 409, and the comment now says why it stays generic — it must
+  reject *any* non-AzamPay identity stored on an order, including a retired one. Removing that guard
+  because the provider name is gone would have been a security regression dressed up as cleanup.
+- Migration `20261130000005_restore_historical_selcom.sql` is **untouched**. It is applied history and
+  the rule is forward-only; the retirement is expressed as the new migration rather than by editing it.
+
+**Verification.** `tests/db/retired-provider.test.mjs` (3 tests) pins the contract at the constraint,
+at the row, and over live data. Positive and negative proof by probe on a rolled-back transaction:
+
+```
+selcom   -> rejected  23514 gateway_orders_provider_check
+azampay  -> rejected  23503 gateway_orders_school_id_student_id_fkey   (passes the provider check)
+```
+
+AzamPay still satisfies the provider domain; the foreign key is what stops the probe row, which is the
+expected outcome for a synthetic row. Saboteur check — re-widening the constraint to
+`IN ('selcom','azampay')` turned **2 of 3 red**; restoring it returned 3/3. Fresh-DB and
+upgrade-path migration verification both pass (39 prerequisite/base + **65** upgrade, canonical
+contract, idempotent re-run).
+
+**Documentation.** Six root-level apply guides (`MERGE_GUIDE.md`, `FINAL_APPLY_GUIDE.md`,
+`PRODUCTION_READINESS_FIXES.md`, `PRODUCTION_READY_APPLY_GUIDE.md`,
+`SECURITY_FIXES_APPLY_GUIDE.md`, `STAGE1_REMOVAL_INVENTORY.md`) carried most of the remaining
+references. They are manifests from the AzamPay cut-over that instruct the operator to `rm -f` paths
+under `supabase/migrations/` — a directory that **does not exist in this repository**, and that no
+script, test, workflow or document linked to. They were moved with `git mv` to
+`docs/archive/superseded-apply-guides/` (byte-identical, history preserved, with a README explaining
+why and pointing at current guidance) rather than deleted. `docs/IMPROVEMENTS-2026-11-29.md` is a real
+record of shipped work, so it was updated in place with a note that these notes predate the switch
+instead of being discarded. `docs/audit-loop/SECTION-1-CATALOG.local.json` was **regenerated** from
+the migrated schema by its own generator (`scripts/section1-catalog-snapshot.mjs`), not hand-edited:
+156 policies, 250 functions, 97 triggers, 7 roles, 4 memberships, zero references, and it now reports
+the tightened constraint.
+
+Remaining references are all intentional: the applied migrations that record the history, the new
+retirement migration, its test, this ledger, and the archive. Nothing executable references the
+retired provider.
+
+### Session 7 gate sweep
+
+Node 22.22.3, PostgreSQL 16, disposable local databases, CI-equivalent environment. All 15 gates:
+
+| Gate | Result | Count |
+| --- | --- | --- |
+| `typecheck` | PASS | — |
+| `lint` | PASS | — |
+| `test` | PASS | 248 |
+| `test:db` | PASS | **402** (399 + 3 new) |
+| `test:auth` | PASS | 13 |
+| `test:storage` | PASS | 9 |
+| `test:concurrency` | PASS | 3 |
+| `test:migrations` | PASS | 39 + 65 upgrade |
+| `test:migrations:populated` | PASS | — |
+| `check:rls` | PASS | — |
+| `audit:rls` | PASS | 0 violations |
+| `runtime:preflight` | PASS | `{"ok":true,"findings":[{"code":"ok"}]}` |
+| `auth:preflight` | PASS | fingerprint supplied |
+| `verify:neon-runtime` | **BLOCKED_ENVIRONMENT** | exit 2, no hosted target reachable |
+| `build` | PASS | — |
+
+**14 of 15 PASS. One BLOCKED_ENVIRONMENT** (`verify:neon-runtime` needs a reachable hosted database;
+unchanged from Session 6 and not an application defect). Production and provider acceptance remain
+**NOT VERIFIED**, and the GitHub-side confirmation of S2-032 remains owner-side.
+
+### Session 7 change record
+
+- **New migrations:** `20261203000059_runtime_login_grant_reassertion.sql`,
+  `20261203000060_retire_selcom_provider.sql` (103 → **104**). Both transactional and forward-only; a
+  new SECURITY DEFINER function that is revoked from every application role, and a narrowing
+  constraint guarded against unmeasured data.
+- **Changed scripts:** `scripts/provision-runtime-role.mjs` — new step `[5/5]`.
+- **New test:** `tests/db/retired-provider.test.mjs` (3).
+- **Changed source:** comment rewordings only in `src/lib/payments/gateway.ts` and
+  `src/lib/payments/webhook.ts`; no logic changed, and the 409 provider guard is intact.
+- **Moved:** six superseded apply guides → `docs/archive/superseded-apply-guides/` (+ README) via
+  `git mv`.
+- **Updated:** `docs/IMPROVEMENTS-2026-11-29.md` (provider note),
+  `docs/audit-loop/SECTION-1-CATALOG.local.json` (regenerated), this ledger.
+- **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md` and every already-applied
+  migration.
+
+---
+
+## S2-032 — remote confirmation (PR #38): CI is green for the first time
+
+**Status: VERIFIED (was NOT VERIFIED at the time of the local fix).**
+
+The local proof of S2-032 was on a disposable cluster built to match the CI service container,
+and it left one honest gap: the GitHub run itself. PR #38
+([`#38`](https://github.com/qountau/new-school-management-saas-development/pull/38)) closed it,
+because `on: pull_request` is one of the two triggers.
+
+Run `47496286103`, head `cfbb136`:
+
+| Check | Result | Duration |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m25s |
+| `Required checks` | **pass** | 2s |
+| `Quality` | pass | 41s |
+| `Security and repository policy` | pass | 47s |
+| `Production build` | pass | 36s |
+| `Production browser acceptance` | pass | 2m36s |
+
+Whole run: `completed / success`. The `Database and identity` job ran every step in order —
+`npm run auth:preflight`, read-only runtime membership preflight, restricted runtime role
+contract, `test:migrations`, `test:migrations:populated`, **`Run database integration tests`**,
+`test:auth`, `test:storage` — all green, and the failure-evidence/diagnostics steps were skipped
+because there was no failure to capture. Zero annotations on the job that previously carried two.
+
+This is the meaningful part: the same job that failed on `e78b6c6`, `b4b0732`, `2e68c58` and
+`985154d` — i.e. on **every run in the repository's history** — passes on a fresh cluster. The
+root cause was the provisioning-order dependency, and the outcome no longer depends on ordering.
+
+Two claims testable only by this run are now settled:
+
+- the `42501` on `public.public_gateway_order(text)` was a genuine permission gap and not a
+  mis-scoped test — a fresh CI cluster now grants the runtime login correctly;
+- `Required checks` really is only an aggregator: with its dependency green it passes in 2s
+  without any change to its own logic.
+
+Production and provider acceptance remain **NOT VERIFIED** — nothing was deployed and no real
+payment was made.
+
+### Note for future sessions
+
+CI is a genuine gate on this branch **only via a pull request**. Pushes to `arena/*` produce
+just Vercel checks, which is why the local-only verification in Session 7 was unavoidable at the
+time. If a change touches the database job, open the PR before claiming it is verified.
