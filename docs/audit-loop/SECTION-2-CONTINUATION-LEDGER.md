@@ -2676,7 +2676,7 @@ This is the value of the existing tests: they caught me changing a signature in 
 
 ## Session 16 — S2-054: money could be dated into the future, so the period was chosen by whoever typed it
 
-**Severity: High. Status: fixed, verified. Migration `20261203000072_money_cannot_be_dated_future.sql`.**
+**Severity: High. Status: fixed, verified, in PR #47 (9/9 checks green). Migration `20261203000072_money_cannot_be_dated_future.sql`.**
 
 ### The question this session started from
 
