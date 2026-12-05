@@ -763,6 +763,21 @@ have permanent coverage**; no scenario depends on a `.cache/` script any more.
 | Verification | `test:db` **398/398**. |
 | Status | **VERIFIED** |
 
+### S2-031 — the S2-001 split meets the reversal path (areas B × E): no defect, invariant now pinned
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (no defect found; an unguarded intersection of two previously-fixed behaviours) |
+| Found by | area **E** — deliberately probing the *intersection* of S2-001 (over-payment preserved in `unmatched_payments`) and S2-025 (a reversal restores the balance), which neither fix's tests covered together |
+| Question asked | If a settlement credits only part of a charge (the invoice absorbed 60 000 of 100 000, the other 40 000 parked for review) and that **payment is then refunded**, does the parked surplus stay claimable? If it did, the school would keep a credit for money it had given back — a double credit reachable by a refund followed by an "apply". |
+| How it was reached | Through the **real gateway path**, not a hand-built fixture: order created at the full 100 000 balance, then a 40 000 waiver shrinks the balance, then the charge settles. Measured: `payment 100000 confirmed`, `allocated 60000`, `unmatched 40000 pending_review`, balance `0.00`; after `reverse_payment` the balance returns to `60000.00`. |
+| Result | **The double credit is not reachable.** Three independent guards each stop it: (1) resolution requires a payment that is still `status='confirmed'`, and the refunded one no longer is; (2) the parked evidence names 40 000, so supplying a *new* 60 000 payment fails on amount (`Payment does not match verified provider evidence`); (3) a new 40 000 payment cannot even be recorded, because `record_payment` refuses to allocate past the outstanding balance. |
+| Affected files | `tests/db/section2-money-integrity.test.mjs` (+1 test) |
+| Remediation | **No production change** — the behaviour is correct. Added a permanent test that walks the whole path and asserts every guard, so "simplifying" either the confirmed-status check or the evidence match in `resolve_unmatched_payment` now fails loudly. |
+| Bite evidence | Removing both the `status='confirmed'` requirement and the evidence-match branch from `resolve_unmatched_payment` → **test red**. Restored: **22/22**. |
+| Note on the residual | The parked surplus stays `pending_review` after its payment is refunded — it is *not* auto-dismissed. That is the conservative outcome (it stays visible for a human decision and cannot be claimed), and matches the documented "unmatched payments are a human judgement" stance. Recorded here so a later session does not mistake it for stuck state. |
+| Verification | `test:db` **399/399**. |
+| Status | **VERIFIED (no defect — invariant pinned)** |
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -1121,6 +1136,7 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-031** | Medium | a refunded payment's parked surplus must never be re-creditable — no defect found, three guards confirmed, invariant previously untested | tests/db/section2-money-integrity.test.mjs (+1) | section2-money-integrity (22) | **VERIFIED (no defect)** |
 | **S2-030** | Medium | the three barriers against a double charge on an already-paid platform invoice were all unpinned | tests/db/platform-settlement.test.mjs (+2) | platform-settlement (36) | **VERIFIED** |
 | **S2-029** | Medium | the S2-001…S2-008 protections had no single executable contract; S2-003 had no test at all | tests/db/section2-protected-contracts.test.mjs (new) | section2-protected-contracts (8) | **VERIFIED** |
 | **S2-028** | Medium | the S2-026 regression test used a timezone pair whose dates coincide for ~54% of every day, so it failed for wall-clock reasons, not code reasons | tests/db/fee-engine.test.mjs | fee-engine (rewritten) | **VERIFIED** |
