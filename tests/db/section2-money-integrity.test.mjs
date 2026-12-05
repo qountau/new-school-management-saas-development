@@ -526,7 +526,7 @@ describe("S2 area E: a reversed payment restores the balance and the invoice is 
       "the invoice is settled by the first payment");
     assert.equal((await root("select payment_status s from public.invoice_balances where invoice_id=$1", [inv])).rows[0].s, "paid");
 
-    await as(U.owner, "select public.reverse_payment($1,$2,'refund','parent requested a refund')", [S, first]);
+    await as(U.owner, "select public.reverse_payment($1,$2,'refund','parent requested a refund','TEST-RF-0002')", [S, first]);
     const after = (await root("select balance b, payment_status s from public.invoice_balances where invoice_id=$1", [inv])).rows[0];
     assert.equal(Number(after.b), 25000, "a reversed payment no longer counts toward the invoice");
     // 'unpaid' or 'overdue' depending on the fixture's due date — what matters is
@@ -596,7 +596,7 @@ describe("S2-031: a refunded payment's parked surplus can never be re-credited",
     assert.equal(parked.status, "pending_review");
 
     // Now the parent disputes the charge and it is refunded.
-    await as(U.owner, "select public.reverse_payment($1,$2,'refund','disputed charge')", [S, payment.id]);
+    await as(U.owner, "select public.reverse_payment($1,$2,'refund','disputed charge','TEST-RF-0003')", [S, payment.id]);
     assert.equal(Number((await root(
       "select balance b from public.invoice_balances where invoice_id=$1", [inv])).rows[0].b), 60000,
       "the reversal restores exactly what had been allocated");

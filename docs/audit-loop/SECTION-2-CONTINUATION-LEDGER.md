@@ -2587,3 +2587,87 @@ this sandbox; and **Section 2 continues**.
 | `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
 | Vercel (master `3dde8cd`, `0abb87d`, `7b11b4d`) | success, success, success |
 | Real provider / production credentials | **NOT VERIFIED** |
+
+---
+
+## Session 15 — 2026-12-05: the refund button recorded refunds as internal reversals
+
+### S2-053 — a refund was recorded without provider proof, and the gateway order stayed `paid`
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-053 |
+| **Severity** | **High** — money leaves the school and the books still show it received; the refund is unreconcilable against the provider statement. |
+| **Area** | B/E: online payments, refunds, reconciliation. |
+| **Found by** | Asking who calls which reversal path. Two entry points existed and the UI used the lenient one. |
+
+**The two paths, before this session:**
+
+| Function | Provider reference | Closes gateway orders | Audits |
+| --- | --- | --- | --- |
+| `refund_payment(school, payment, provider_reference, reason)` | **required** | moves to `refunded` | yes |
+| `reverse_payment(school, payment, kind, reason)` | none — no parameter | **no** | no |
+
+The UI's only refund control (`src/app/(app)/finance/payments/[id]/page.tsx`) asks for a `kind` of `reversal` or `refund` plus a reason, and calls the **lenient** one. There is no field for a provider reference because that function had no parameter for one.
+
+Measured on a parent's real online payment (50000 settled through AzamPay), then the refund form:
+
+```
+after the 'refund':  order status = paid        <- the money went back to the parent
+                     close_reason = null
+                     payment_reversals.kind = refund
+                     provider refund reference stored = NO (free text only)
+                     orders in 'refunded' state = 0
+```
+
+**Two harms, from opposite sides of the desk:**
+
+- **With the parent:** the refund exists nowhere the provider can be reconciled against. `refund_payment` exists precisely to keep that reference.
+- **Against the school:** a payment whose money was genuinely returned stays attached to a `paid` order. `settle_verified_gateway_order` treats a `refunded` order as terminal and refuses to credit it again (S2-007), writing `rejected_after_refund`. **That guard could never fire here, because the order never left `paid`.** A defect that makes another guard unreachable is easy to miss in either review direction.
+
+**Fix (`000071`) — the guard goes in the primitive, for the same reason as S2-049.** Fixing the form alone would leave the state reachable by any future caller. `reverse_payment` now takes `p_provider_reference` and **requires** it when `p_kind = 'refund'`; it closes the settled gateway orders and audits the reference exactly as `refund_payment` did. The unguarded three-argument overload is dropped, and the migration fails closed if it survives or if the function becomes PUBLIC-executable.
+
+**A `reversal` still needs no reference** — an entry made in error moves no money. Demanding one there would push operators to label real refunds as reversals, which is the defect itself.
+
+**One implementation.** `refund_payment` now delegates to `reverse_payment`, passing the reference through. Before, it stitched the reference into the reason string (`"… [provider refund: X]"`) because the delegate had nowhere else to put it. Collapsing them also fixes the drift that caused this.
+
+**App wiring.** The form gained the provider-reference field (EN + SW), and `reversePaymentAction` requires it for `kind = 'refund'` so the operator gets a field error rather than a database `22023` they cannot act on.
+
+**Verification.** New suite `tests/db/section2-refund-provenance.test.mjs` → **6/6**, including a test that the S2-007 revival guard is now *reachable* (which it was not before). Saboteur: restoring the unguarded three-argument function turns **3 of 6** red. `test:db` **461/461** on a fresh 115-migration build.
+
+### A mistake I made inside this fix
+
+My first version added the guard but left `refund_payment` calling the four-argument `reverse_payment` that the same migration dropped. **Six existing tests failed** — including S2-007, S2-010 and S2-031 — because `refund_payment` broke internally, not because those behaviours regressed. I had checked that the new guard refused the bad case and had not re-run the suite that proves the *good* cases still work. Fixed by rewiring the delegation and extending the migration; the full suite then passed 461/461.
+
+This is the value of the existing tests: they caught me changing a signature in a way that looked additive.
+
+### Also probed this session, no defect found
+
+| Probe | Outcome |
+| --- | --- |
+| `payments_guard` | Every business column frozen; status may only move to `reversed`; DELETE refused. Period-shifting or amount-editing a confirmed payment is impossible. |
+| `expenses_guard` / `void_expense` | Amount, currency, date, vendor frozen; DELETE refused; only `recorded → voided`, audited. An inflated expense cannot be silently edited later. |
+| `finance_immutable()` on `payment_allocations`, `receipts`, `payment_reversals` | All UPDATE/DELETE blocked on the money ledger. |
+| Double refund | `for update` + `status = 'reversed'` check; a second refund of the same payment raises. |
+| Over-refund / partial refund | Impossible by construction: the reversal amount is derived from the payment, never supplied. Refund *amount* is always the full payment. |
+| Voiding a paid invoice | Refused: *"The invoice has payment history. Reverse or adjust it instead of voiding."* (checked across reversed/refunded allocations too) |
+| Idempotency replay | Advisory lock per `(school, key)`; replay with a different student/amount/invoice is rejected rather than returning the old payment. |
+| Receipt numbering | Atomic `update … returning` on `school_settings.next_receipt_seq`; unique per school. |
+| Duplicate provider transaction | A replayed transid collides on the payment's `(school, method, reference)` uniqueness, because `sync_gateway_order` uses the transid as the reference. Blocked. |
+| Gateway order amount | Bounded by the live outstanding balance at creation. |
+| `gwo:` key forgery | `payments_gateway_provenance_only` requires a **consumed** settlement token matching order, amount and currency, and `issue_settlement_token` is not executable by `authenticated`. |
+| `public_token` | Display-only. No settlement function accepts it; `settle_verified_gateway_order` takes the 256-bit internal token, single-use, expiring, unreadable to `authenticated`. |
+
+### Session 15 gates
+
+| Gate | Result |
+| --- | --- |
+| `test:db` | **461/461** on a fresh, provisioned **115**-migration build |
+| `npm test` | **263/263** |
+| `test:migrations` | PASS, idempotent |
+| `test:migrations:populated` | PASS |
+| typecheck / lint | PASS |
+| auth / storage / concurrency | PASS |
+| `check:rls` / `audit:rls` | PASS |
+| `auth:preflight` / `runtime:preflight` | PASS / `{"ok":true}` |
+| Production / real provider | **NOT VERIFIED** |

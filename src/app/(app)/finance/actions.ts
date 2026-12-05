@@ -93,9 +93,22 @@ export async function recordPaymentAction(_p: ActionState, fd: FormData): Promis
 export async function reversePaymentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
     const ctx = await requireSchool("finance.approve_refund");
-    const p = parseForm(z.object({ payment_id: uuid, kind: z.enum(["reversal", "refund"], { message: "v.required" }), reason: text(5, 300) }), fd);
+    const p = parseForm(z.object({
+      payment_id: uuid,
+      kind: z.enum(["reversal", "refund"], { message: "v.required" }),
+      reason: text(5, 300),
+      // S2-053: a refund moves real money out, so the provider reference is required by
+      // the database. The form asks for it rather than letting the operator hit a 22023
+      // they cannot act on. A reversal (an entry made in error) needs none.
+      provider_reference: z.string().trim().max(120).optional(),
+    }), fd);
     if (!p.ok) return p.state;
-    await withUser(ctx.userId, (db) => db.query("select public.reverse_payment($1,$2,$3,$4)", [ctx.schoolId, p.data.payment_id, p.data.kind, p.data.reason]));
+    if (p.data.kind === "refund" && !p.data.provider_reference) {
+      return { ok: false, errors: { provider_reference: "v.required" }, messageKey: "err.fixFields", ts: Date.now() };
+    }
+    await withUser(ctx.userId, (db) => db.query(
+      "select public.reverse_payment($1,$2,$3,$4,$5)",
+      [ctx.schoolId, p.data.payment_id, p.data.kind, p.data.reason, p.data.provider_reference ?? null]));
     refresh();
     return done("fin.reversed.done");
   });
