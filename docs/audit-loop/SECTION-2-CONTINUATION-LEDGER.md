@@ -3341,3 +3341,38 @@ completes a refund through the UI as the headmaster and asserts the accountant h
 - `complete_unmatched_refund` does not talk to any provider API: it records the reference the
   operator provides. Whether that reference is genuine is a reconciliation question this cycle
   did not touch.
+
+### S2-065 — the queue was invisible to the person who must release the money
+
+The first CI run of this cycle failed one browser test: the headmaster saw no
+"Confirm refund completed" button. That was not a locator problem.
+
+The review queue was readable only with `finance.record_payment`, in the **RLS policy** as well as
+the page. The headmaster holds `finance.view` and `finance.approve_refund` but not
+`finance.record_payment`, and alone holds the permission that completes a refund (S2-063). So the
+one person who could finish a refund could not see what needed finishing:
+
+```
+headmaster: finance.view = true, finance.record_payment = false
+select from public.unmatched_payments as the headmaster -> 0 rows (RLS, no error)
+```
+
+Which means S2-063's fix was, in practice, reachable only by the school owner. A silent empty
+list is the worst shape for this bug: no error, no warning, just nothing to do.
+
+Fixed at the source (`…000083`): reading the queue is `finance.view` work; deciding a charge stays
+`finance.record_payment`; completing a refund stays `finance.approve_refund`. The page hides each
+control accordingly, so a headmaster sees the charge and the completion form but no decision form.
+
+Verified the widening did not overreach:
+
+```
+headmaster of school A sees 1 row (A's), not the other school's
+teacher (no finance permissions) sees 0
+owner of school B cannot read A's row
+headmaster can see the charge but resolve_unmatched_payment -> 42501
+```
+
+**Regression tests:** three more in `section2-parked-money-state.test.mjs` (13 total), including a
+cross-school isolation check, and the browser test that found it now completes a refund as the
+headmaster and asserts the accountant has no such control.

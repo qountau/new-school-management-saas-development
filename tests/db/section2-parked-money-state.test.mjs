@@ -78,7 +78,7 @@ const replay = async (orderId) => {
 before(async () => {
   await c.connect();
   await c.query("begin");
-  for (const n of ["platform", "owner", "acct"]) U[n] = await newUser(n);
+  for (const n of ["platform", "owner", "acct", "head", "teacher"]) U[n] = await newUser(n);
   await root("insert into public.platform_admins (user_id) values ($1)", [U.platform]);
   S = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
     [U.owner, `Parked ${tag}`, `park-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
@@ -88,6 +88,15 @@ before(async () => {
   accountant = (await root("insert into public.school_memberships (school_id,user_id,status) values ($1,$2,'active') returning id", [S, U.acct])).rows[0].id;
   const rid = (await q1("select id from public.roles where school_id=$1 and key='accountant'", [S])).id;
   await root("insert into public.membership_roles (school_id,membership_id,role_id) values ($1,$2,$3)", [S, accountant, rid]);
+
+  // S2-065: the headmaster must be able to SEE the queue (they alone can complete a refund)
+  const give = async (user, key) => {
+    const mid = (await root("insert into public.school_memberships (school_id,user_id,status) values ($1,$2,'active') returning id", [S, user])).rows[0].id;
+    const rid = (await q1("select id from public.roles where school_id=$1 and key=$2", [S, key])).id;
+    await root("insert into public.membership_roles (school_id,membership_id,role_id) values ($1,$2,$3)", [S, mid, rid]);
+  };
+  await give(U.head, "headmaster");
+  await give(U.teacher, "teacher");
 
   year = (await q1("insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,'2026','2026-01-01','2026-12-31',true) returning id", [S])).id;
   cls = (await q1("insert into public.classes (school_id,name,level_group,level_order) values ($1,'Std 1','primary',1) returning id", [S])).id;
@@ -218,5 +227,34 @@ describe("S2-063 a refund of parked money must record the money leaving", () => 
     const payments = await q1(`select count(*)::int n from public.payments p join public.gateway_orders g
       on g.school_id=p.school_id and g.payment_id=p.id where g.school_id=$1 and g.order_id=(select order_id from public.unmatched_payments where id=$2)`, [S, parked.id]);
     assert.equal(payments.n, 0);
+  });
+});
+
+describe("S2-065 the queue is readable by the desk that must release the money", () => {
+  test("the headmaster can read a parked charge but cannot decide it", async () => {
+    const { parked } = await parkedCharge();
+    // before this policy the headmaster's SELECT silently matched 0 rows, so the completion
+    // control never rendered and only the owner could finish a refund
+    assert.equal((await as(U.head, "select public.has_permission($1,'finance.record_payment') p", [S])).rows[0].p, false);
+    assert.equal((await as(U.head, "select public.has_permission($1,'finance.approve_refund') p", [S])).rows[0].p, true);
+    const seen = (await as(U.head, "select count(*)::int n from public.unmatched_payments where id=$1", [parked.id])).rows[0].n;
+    assert.equal(seen, 1, "the headmaster can see the charge awaiting a refund decision");
+    await assert.rejects(as(U.head, "select public.resolve_unmatched_payment($1,'dismissed','not our charge',null)", [parked.id]),
+      (e) => e.code === "42501");
+  });
+
+  test("a teacher still sees nothing in the queue", async () => {
+    assert.equal((await as(U.teacher, "select count(*)::int n from public.unmatched_payments")).rows[0].n, 0);
+  });
+
+  test("reading the queue stays inside one school", async () => {
+    const other = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
+      [await newUser("other"), `Other ${tag}`, `other-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+    const foreign = (await root(`insert into public.unmatched_payments
+      (domain,school_id,order_id,amount,currency,reason,status,seen_count,first_seen_at,last_seen_at,provider_amount,provider_currency,evidence_status,evidence_confirmed_at)
+      values ('school_fee',$1,$2,10000,'TZS','late_after_closure','pending_review',1,now(),now(),10000,'TZS','provider_confirmed',now()) returning id`,
+      [other, `pay999999-x${tag}`])).rows[0].id;
+    assert.equal((await as(U.head, "select count(*)::int n from public.unmatched_payments where id=$1", [foreign])).rows[0].n, 0,
+      "another school's parked charge is invisible");
   });
 });
