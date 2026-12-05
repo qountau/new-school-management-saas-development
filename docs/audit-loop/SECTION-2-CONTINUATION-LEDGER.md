@@ -1710,3 +1710,68 @@ siblings", and I applied it too eagerly: the index naming (`…_ref_idx` rather 
 like the unguarded sibling. It isn't. The general rule this leaves behind: an index's name is not its
 definition, and a `pg_indexes` filter is only as good as the string it matches — query the catalogue
 for `CREATE UNIQUE INDEX` directly, and confirm dismissal with behaviour, not with naming.
+
+### Session 8 gate sweep
+
+Node 22.22.3, PostgreSQL 16.16 on `127.0.0.1:55432`, disposable databases, CI-equivalent environment.
+
+| Gate | Command | Environment | Result | Evidence |
+| --- | --- | --- | --- | --- |
+| `typecheck` | `npm run typecheck` | Node 22 | **PASS** | exit 0 |
+| `lint` | `npm run lint` | Node 22 | **PASS** | exit 0 |
+| `test` | `npm test` | Node 22 | **PASS** | **251** pass / 0 fail (248 baseline + 3 S2-034) |
+| `test:db` | `npm run test:db` | disposable PG 16 | **PASS** | **408** pass / 0 fail (402 baseline + 6 S2-035) |
+| `test:auth` | `npm run test:auth` | disposable PG 16 | **PASS** | 13 / 0 |
+| `test:storage` | `npm run test:storage` | disposable PG 16 | **PASS** | 9 / 0 |
+| `test:concurrency` | `npm run test:concurrency` | disposable PG 16, 2 live sessions | **PASS** | 3 / 0 — scenario 7 evidence re-confirmed this session |
+| `test:migrations` | `npm run test:migrations` | disposable PG 16 | **PASS** | 39 prerequisite/base + **66** upgrade, canonical contract, idempotent re-run |
+| `test:migrations:populated` | `npm run test:migrations:populated` | disposable PG 16 | **PASS** | exit 0 |
+| `check:rls` | `npm run check:rls` | disposable PG 16 | **PASS** | exit 0 |
+| `audit:rls` | `npm run audit:rls` | disposable PG 16 | **PASS** | 0 violations |
+| `runtime:preflight` | `DATABASE_URL=$RUNTIME_DATABASE_URL npm run runtime:preflight` | least-privilege login | **PASS** | `{"ok":true,"loginVerified":true,"findings":[{"code":"ok"}]}` |
+| `auth:preflight` | `npm run auth:preflight` | disposable PG 16 | **PASS** | exit 0 |
+| `verify:neon-runtime` | `npm run verify:neon-runtime` | — | **BLOCKED_ENVIRONMENT** | exit 2, no reachable hosted non-production Neon branch |
+| `build` | `npm run build` | Node 22 | **PASS** | exit 0 |
+
+**14 of 15 PASS, 1 BLOCKED_ENVIRONMENT.** As required by the prompt, a clean build is not offered as
+evidence of financial integrity: the money claims above rest on `test:db`, `test:concurrency` and the
+saboteur runs recorded per issue, not on the build.
+
+### Areas re-audited this session (evidence recorded so they are not re-litigated)
+
+| Area | What I checked | Outcome |
+| --- | --- | --- |
+| **A** provider trust | `azampay/webhook/route.ts`, `platform/webhook/route.ts`: bearer from a dedicated secret, fail-closed 503 when unset, no `CRON_SECRET` fallback, body capped in **bytes** not code units, body used only to find an order id, raw payload never persisted | Sound; S2-004/S2-005 intact |
+| **A** environment selection | every `PLATFORM_AZAMPAY_*` read | **S2-034 defect found and fixed** |
+| **B** replay / idempotency | `issue_settlement_token` + `settle_verified_gateway_order`: token bound to order/amount/currency, consumed under `update … where consumed=false`, then an advisory lock and `for update` on the order; refund check precedes settlement | Sound |
+| **C** arithmetic | `percentOf` (BigInt cents, half-up, rejects negatives and >100%) compared against PostgreSQL `round(numeric,2)` on **48** amount×percent pairs | **Agree on every pair** |
+| **D** state machine | void-invoice guards, order status guards, `refunded` terminal handling | Sound |
+| **E** reconciliation | `resolve_unmatched_payment` (evidence must be `provider_confirmed`, payment must match provider amount **and** currency, must belong to the invoice, must not be reused), `guard_unmatched_application_evidence` trigger | Sound |
+| **E** platform references | duplicate bank reference across invoices | **S2-035 defect found and fixed** |
+| **E** plan-payment references | uniqueness + race | **S2-036 dismissed with evidence** |
+| **G** scheduling | all 7 cron routes vs `vercel.json` — 1:1, ordering coherent (invoices 02:00 → reminders 02:30 → sms 02:45) | Sound |
+| **G** token hygiene | `cleanup_settlement_tokens()` exists, is granted only to `settlement_service`, and is invoked by the `platform-sync` cron | Sound |
+| **G** logging | `workerFailure()` allow-lists SQLSTATEs and emits only `{worker, category, sqlstate}`; SMS logs emit `{messageId, category}` | No secret or PII leakage |
+| **G** time handling | DB session is `Etc/UTC` and the JS `toISOString().slice(0,10)` agrees; per-school local dates are handled in SQL by `run_late_fees_all` (S2-026) | No new divergence; S2-028's lesson applied (I checked the *authority*, not just the call site) |
+
+### Session 8 — issue summary
+
+| ID | Severity | Verdict | Status |
+| --- | --- | --- | --- |
+| S2-034 | High | platform checkout silently selected the sandbox provider environment (PAY-003 recurrence at a second call site) | **VERIFIED** |
+| S2-035 | High | one platform bank transfer creditable twice under a re-keyed idempotency key | **VERIFIED** |
+| S2-036 | Informational | suspected plan-payment reference gap — dismissed, index is `CREATE UNIQUE INDEX`, race serialises on the subscription row lock | **NOT_A_DEFECT_WITH_EVIDENCE** |
+
+No Critical issue found. No issue is left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.
+
+### Session 8 change record
+
+- **Changed source:** `src/lib/payments/azampay/environment.ts` (added `platformAzamPayEnvironment()`,
+  the platform twin of the existing school resolver — additive, nothing existing altered);
+  `src/app/api/payments/platform/checkout/route.ts` (config resolution only).
+- **New migrations:** `20261203000061_platform_payment_reference_uniqueness.sql` (104 → **105**).
+  Transactional, guard-first, forward-only, rollback = drop the index (lossless).
+- **New tests:** `tests/unit/platform-env-fail-closed.test.mjs` (3),
+  `tests/db/section2-platform-reference-uniqueness.test.mjs` (6).
+- **Untouched by design:** `docs/audit-loop/SECTION-2-CYCLE-R1.md`, every already-applied migration,
+  all settlement/amount/idempotency/refund logic, and the S2-001…S2-008 behaviours.
