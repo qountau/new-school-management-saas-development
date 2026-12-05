@@ -143,7 +143,7 @@ export const sw: Record<keyof typeof en, string> = {
   "fin.print": "Chapisha", "fin.reverse": "Batilisha malipo", "fin.reverseTitle": "Batilisha malipo haya", "fin.reverseHint": "Malipo yanabaki kwenye rekodi kama yaliyobatilishwa na salio la ankara linarudishwa.",
   "fin.reverseKind": "Aina", "fin.kind.reversal": "Kubatilisha (yaliingizwa kimakosa)", "fin.kind.refund": "Kurejesha pesa kwa mlipaji", "fin.refundReference": "Kumbukumbu ya marejesho ya mtoa huduma", "fin.refundReferenceHint": "Inahitajika kwa marejesho: muamala wa M-Pesa au benki uliorejesha pesa. Tumia Kubatilisha kwa ingizo la kimakosa.", "fin.balancesHint": "Wanafunzi wenye ankara ambazo hazijalipwa, wakubwa kwanza.",
   "fin.studentsOwing": "Wanafunzi wanaodaiwa", "fin.guardianPhone": "Simu ya mlezi", "fin.openInvoices": "Ankara wazi", "fin.noBalances": "Hakuna madeni", "fin.noBalancesHint": "Kila ankara iliyotolewa imelipwa kikamilifu.",
-  "fin.expensesHint": "Matumizi ya shule. Matumizi yanabatilishwa, hayafutwi.", "fin.addExpenseCategory": "Ongeza kundi", "fin.addExpense": "Rekodi matumizi", "fin.vendor": "Muuzaji", "fin.voidExpense": "Batilisha matumizi",
+  "fin.expensesHint": "Matumizi ya shule. Gharama ni ombi hadi mtu mwingine aidhinishe; gharama zilizoidhinishwa tu ndizo zinazohesabiwa.", "fin.approveExpense": "Idhinisha", "fin.rejectExpense": "Kataa", "fin.approveHint": "Imeandikwa na", "fin.awaitingApproval": "Inasubiri idhini", "fin.cannotApproveOwn": "Wewe umeandika hii — mtu mwingine lazima aidhinishe.", "fin.rejectReason": "Kwa nini imekataliwa?", "fin.decisionDone": "Imeamuliwa", "fin.addExpenseCategory": "Ongeza kundi", "fin.addExpense": "Rekodi matumizi", "fin.vendor": "Muuzaji", "fin.voidExpense": "Batilisha matumizi",
   "fin.noExpenses": "Hakuna matumizi yaliyorekodiwa", "fin.noExpensesHint": "Rekodi matumizi ili kuanza kufuatilia gharama.", "fin.noExpenseCategories": "Ongeza kundi la matumizi kwanza.",
 
   // staff
@@ -287,7 +287,7 @@ export const sw: Record<keyof typeof en, string> = {
 
   // enumerations
   "status.active": "Hai", "status.pending": "Inasubiri", "status.suspended": "Amesimamishwa", "status.closed": "Imefungwa", "status.inactive": "Si hai", "status.paid": "Imelipwa", "status.partially_paid": "Imelipwa kiasi",
-  "status.unpaid": "Haijalipwa", "status.overdue": "Imepita muda", "status.void": "Imebatilishwa", "status.voided": "Imebatilishwa", "status.recorded": "Imerekodiwa", "status.confirmed": "Imethibitishwa", "status.reversed": "Imebatilishwa",
+  "status.unpaid": "Haijalipwa", "status.overdue": "Imepita muda", "status.void": "Imebatilishwa", "status.voided": "Imebatilishwa", "status.approved": "Imeidhinishwa", "status.recorded": "Imerekodiwa", "status.confirmed": "Imethibitishwa", "status.reversed": "Imebatilishwa",
   "status.present": "Amehudhuria", "status.absent": "Mtoro", "status.late": "Amechelewa", "status.excused": "Ameruhusiwa", "status.on_leave": "Likizo", "status.terminated": "Ameachishwa", "status.transferred": "Amehamishwa",
   "status.graduated": "Amehitimu", "status.withdrawn": "Ameondoka", "status.archived": "Amehifadhiwa", "status.enrolled": "Amesajiliwa", "status.promoted": "Amepandishwa", "status.repeated": "Amerudia", "status.completed": "Amekamilisha",
   "status.left": "Ameondoka", "status.submitted": "Imewasilishwa", "status.under_review": "Inakaguliwa", "status.accepted": "Imekubaliwa", "status.rejected": "Imekataliwa", "status.removed": "Ameondolewa",

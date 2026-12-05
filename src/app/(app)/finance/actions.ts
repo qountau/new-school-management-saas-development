@@ -223,9 +223,25 @@ export async function createExpenseAction(_p: ActionState, fd: FormData): Promis
   });
 }
 
+// S2-069: approving, rejecting and voiding are one decision with one rule, so they share one
+// action and the database's decide_expense arbitrates. The page gates the buttons; this gates
+// the request, and the database refuses self-decisions either way.
+export async function decideExpenseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
+  return safe(async () => {
+    const ctx = await requireSchool(["finance.approve_expense", "finance.manage_expenses"]);
+    const p = parseForm(z.object({ id: uuid, decision: z.enum(["approved", "rejected", "voided"]), note: text(0, 300).optional() }), fd);
+    if (!p.ok) return p.state;
+    await withUser(ctx.userId, (db) => db.query("select public.decide_expense($1,$2,$3)", [p.data.id, p.data.decision, p.data.note ?? null]));
+    refresh();
+    return done("msg.saved");
+  });
+}
+
 export async function voidExpenseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
   return safe(async () => {
-    const ctx = await requireSchool("finance.manage_expenses");
+    // S2-069: voiding needs the approving permission now -- the recorder cannot erase their own
+    // spending. The database enforces the same rule; this keeps the UI honest.
+    const ctx = await requireSchool(["finance.approve_expense", "finance.manage_expenses"]);
     const p = parseForm(z.object({ id: uuid, reason: text(5, 300) }), fd);
     if (!p.ok) return p.state;
     await withUser(ctx.userId, (db) => db.query("select public.void_expense($1,$2)", [p.data.id, p.data.reason]));

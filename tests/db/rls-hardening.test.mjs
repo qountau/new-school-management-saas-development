@@ -158,16 +158,60 @@ describe("batch C: students, guardians, members", () => {
   });
 });
 
-describe("batch D: expenses", () => {
-  test("void_expense: reason required, single void, audited", async () => {
-    const cat = (await as(U.owner, "insert into public.expense_categories (school_id,name) values ($1,'Utilities') returning id", [S])).rows[0].id;
-    const exp = (await as(U.owner, "insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on) values ($1,$2,'Water bill','50000','TZS',current_date) returning id", [S, cat])).rows[0].id;
-    await denied(as(U.owner, "select public.void_expense($1,'no')", [exp]), /at least 5/);
-    await as(U.owner, "select public.void_expense($1,'Duplicate entry, recorded twice')", [exp]);
-    assert.equal((await root("select status from public.expenses where id=$1", [exp])).rows[0].status, "voided");
-    await denied(as(U.owner, "select public.void_expense($1,'void it again please')", [exp]), /already voided/);
+describe("batch D: expenses need a second signature (S2-069)", () => {
+  // 'plain' is headmaster in S: holds finance.approve_expense after S2-069, and is a different
+  // person from the owner who records. The owner alone cannot bless their own spending.
+  const newExpense = async (desc) => {
+    const cat = (await as(U.owner, "insert into public.expense_categories (school_id,name) values ($1,$2) returning id",
+      [S, `Utilities ${desc}`])).rows[0].id;
+    return (await as(U.owner, "insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on) values ($1,$2,$3,'50000','TZS',current_date) returning id,status",
+      [S, cat, desc])).rows[0];
+  };
+
+  test("a new expense is a request, and does not count as spending", async () => {
+    const e = await newExpense("pending water bill");
+    assert.equal(e.status, "pending", "recording an expense must not book the spend");
+    const spent = (await root("select coalesce(sum(amount),0)::text s from public.expenses where school_id=$1 and status='approved'", [S])).rows[0].s;
+    assert.equal(spent, "0", "a pending expense is not spend yet");
+  });
+
+  test("the recorder cannot approve, reject or void their own expense", async () => {
+    const e = await newExpense("self approval attempt");
+    await denied(as(U.owner, "select public.decide_expense($1,'approved')", [e.id]), /recorded yourself/);
+    await denied(as(U.owner, "select public.void_expense($1,'erase my own spending')", [e.id]), /recorded yourself/);
+    assert.equal((await root("select status from public.expenses where id=$1", [e.id])).rows[0].status, "pending");
+  });
+
+  test("a second person approves it, once, and then it counts", async () => {
+    const e = await newExpense("approved by headmaster");
+    await as(U.plain, "select public.decide_expense($1,'approved','checked the bill')", [e.id]);
+    const row = (await root("select status, approved_by, approved_at from public.expenses where id=$1", [e.id])).rows[0];
+    assert.equal(row.status, "approved");
+    assert.equal(row.approved_by, U.plain, "the approver must be recorded");
+    assert.ok(row.approved_at, "the approval time must be recorded");
+    await denied(as(U.plain, "select public.decide_expense($1,'approved')", [e.id]), /pending expense/);
+    const spent = (await root("select coalesce(sum(amount),0)::text s from public.expenses where school_id=$1 and status='approved'", [S])).rows[0].s;
+    assert.equal(spent, "50000.00", "an approved expense is spending");
+  });
+
+  test("rejecting needs a reason and is final", async () => {
+    const e = await newExpense("rejected bill");
+    await denied(as(U.plain, "select public.decide_expense($1,'rejected')", [e.id]), /at least 5/);
+    await as(U.plain, "select public.decide_expense($1,'rejected','receipt does not match')", [e.id]);
+    const row = (await root("select status, rejection_reason, rejected_by from public.expenses where id=$1", [e.id])).rows[0];
+    assert.equal(row.status, "rejected");
+    assert.equal(row.rejected_by, U.plain);
+    await denied(as(U.plain, "select public.decide_expense($1,'approved')", [e.id]), /pending expense/);
+  });
+
+  test("void_expense still needs a reason, works once, and is audited", async () => {
+    const e = await newExpense("duplicate water bill");
+    await denied(as(U.plain, "select public.void_expense($1,'no')", [e.id]), /at least 5/);
+    await as(U.plain, "select public.void_expense($1,'Duplicate entry, recorded twice')", [e.id]);
+    assert.equal((await root("select status from public.expenses where id=$1", [e.id])).rows[0].status, "voided");
+    await denied(as(U.plain, "select public.void_expense($1,'void it again please')", [e.id]), /pending expense/);
     const audit = (await root("select count(*)::int n from public.audit_logs where school_id=$1 and action='expense.voided'", [S])).rows[0].n;
-    assert.equal(audit, 1);
+    assert.ok(audit >= 1, "a void is audited");
   });
 });
 

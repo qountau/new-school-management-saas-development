@@ -7,7 +7,7 @@ import { expenseData } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
 import { formatDate, formatMoney, todayIn } from "@/lib/format";
 import { page as parsePage, PAGE_SIZE } from "@/lib/validation";
-import { createExpenseAction, createExpenseCategoryAction, voidExpenseAction } from "../actions";
+import { createExpenseAction, createExpenseCategoryAction, decideExpenseAction } from "../actions";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const ctx = await requireSchool(["finance.view", "finance.manage_expenses"]);
@@ -15,6 +15,9 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const page = parsePage((await searchParams).page);
   const d = await expenseData(ctx, page);
   const manage = can(ctx, "finance.manage_expenses");
+  // S2-069: deciding an expense needs the approving permission AND a different person.
+  const approver = can(ctx, "finance.approve_expense");
+  const canDecide = (recordedBy: string) => approver && recordedBy !== ctx.userId;
   const today = todayIn(ctx.settings.timezone);
   const plus = (l: string) => <><Plus className="size-4" aria-hidden />{l}</>;
 
@@ -42,9 +45,25 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                   <td data-label={t("common.date")} className="num text-[13px]">{formatDate(e.incurred_on, ctx.settings.dateFormat, ctx.lang)}</td><td data-label={t("common.description")} className="font-medium">{e.description}</td>
                   <td data-label={t("fin.category")}>{e.category}</td><td data-label={t("fin.vendor")}>{e.vendor ?? "—"}</td><td data-label={t("fin.amount")} className="right num">{formatMoney(e.amount, e.currency.trim(), ctx.lang)}</td>
                   <td data-label={t("common.status")}><StatusBadge status={e.status} t={t} /></td>
-                  {manage && <td data-label="" className="right">{e.status === "recorded" && (
-                    <ActionDialog action={voidExpenseAction} variant="danger" title={t("fin.voidExpense")} trigger={t("fin.voidExpense")} submitLabel={t("fin.voidExpense")} triggerClassName="btn btn-ghost btn-sm">
-                      <input type="hidden" name="id" value={e.id} /><TextAreaField name="reason" label={t("att.reason")} required maxLength={300} /></ActionDialog>)}</td>}
+                  {(manage || approver) && <td data-label="" className="right">
+                    {e.status === "pending" && canDecide(e.recorded_by) && (<>
+                      <ActionDialog action={decideExpenseAction} title={t("fin.approveExpense")} trigger={t("fin.approveExpense")} submitLabel={t("fin.approveExpense")} triggerClassName="btn btn-primary btn-sm">
+                        <input type="hidden" name="id" value={e.id} /><input type="hidden" name="decision" value="approved" />
+                        <p className="text-[13px] text-muted">{formatMoney(e.amount, e.currency.trim(), ctx.lang)} — {e.description}{e.recorder_name && ` · ${t("fin.approveHint")} ${e.recorder_name}`}</p>
+                      </ActionDialog>
+                      <ActionDialog action={decideExpenseAction} variant="danger" title={t("fin.rejectExpense")} trigger={t("fin.rejectExpense")} submitLabel={t("fin.rejectExpense")} triggerClassName="btn btn-ghost btn-sm">
+                        <input type="hidden" name="id" value={e.id} /><input type="hidden" name="decision" value="rejected" />
+                        <TextAreaField name="note" label={t("fin.rejectReason")} required maxLength={300} />
+                      </ActionDialog>
+                    </>)}
+                    {e.status === "pending" && !canDecide(e.recorded_by) && (
+                      <span className="text-xs text-muted">{e.recorded_by === ctx.userId ? t("fin.cannotApproveOwn") : t("fin.awaitingApproval")}</span>)}
+                    {e.status === "approved" && canDecide(e.recorded_by) && (
+                      <ActionDialog action={decideExpenseAction} variant="danger" title={t("fin.voidExpense")} trigger={t("fin.voidExpense")} submitLabel={t("fin.voidExpense")} triggerClassName="btn btn-ghost btn-sm">
+                        <input type="hidden" name="id" value={e.id} /><input type="hidden" name="decision" value="voided" />
+                        <TextAreaField name="note" label={t("att.reason")} required maxLength={300} />
+                      </ActionDialog>)}
+                  </td>}
                 </tr>))}
               </tbody></table></div>
             <Pagination page={page} total={d.total} pageSize={PAGE_SIZE} params={{}} basePath="/finance/expenses" t={t} />

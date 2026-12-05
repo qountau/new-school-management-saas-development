@@ -166,8 +166,8 @@ describe("S2-043 the school currency cannot change once money exists", () => {
       "insert into public.expense_categories (school_id,name) values ($1,$2) returning id",
       [s2, `Supplies-${tag}`])).id;
     await root(
-      `insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on,status,recorded_by)
-       values ($1,$2,'Chalk',5000,'TZS',current_date,'recorded',$3)`, [s2, cat, U.owner]);
+      `insert into public.expenses (school_id,category_id,description,amount,currency,incurred_on,status,recorded_by,approved_by,approved_at)
+       values ($1,$2,'Chalk',5000,'TZS',current_date,'approved',$3,$3,now())`, [s2, cat, U.owner]);
 
     const r = await attempt(() => root(
       "update public.school_settings set currency = 'KES' where school_id = $1", [s2]));
