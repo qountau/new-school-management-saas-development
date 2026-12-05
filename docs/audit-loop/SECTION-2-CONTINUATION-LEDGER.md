@@ -2034,3 +2034,28 @@ Recorded because they cost real time and are easy to mistake for regressions:
 | 13 | `npm run runtime:preflight` | **PASS** | against the runtime login (`ok: true`) |
 | 14 | `npm run migrate` from empty | **PASS** | **108** migrations |
 | 15 | Production / real-provider acceptance | **NOT VERIFIED** | out of scope by instruction: no deploys, no real payments |
+
+### S2-042 — one school's reminder failure silently cancelled every other school's reminders
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-042 |
+| **Severity** | **High** — cross-tenant loss of the revenue-collection path, with no error an operator would connect to the cause |
+| **Found by** | Area **G** (background jobs). Asked the S2-039 question of the *other* sweeps: "what does each one claim to guarantee, and is that claim actually enforced?" Comparing the three per-school jobs showed the gap immediately. |
+| **Original problem** | `run_auto_invoicing` and `run_late_fees_all` each wrap their per-school work in `begin … exception when others` (the S2-022 fix). `run_reminder_generation` never did. Its only handler catches **`sqlstate '54000'`** — deliberately narrow, so it catches nothing else — and that handler covers just the single outbox insert. Every other failure in the stage → invoice → guardian loops escaped to the caller. |
+| **How the comparison was made** | Rather than reading the source by eye, I pulled `pg_get_functiondef` for all four sweep functions and tested each loop body for a handler: `run_auto_invoicing` YES, `run_late_fees_all` YES, `run_subscription_renewals` YES, `run_reminder_generation` **NO**. |
+| **Reachable trigger (no privilege required)** | `reminder_stages_template_sms_check` requires only `char_length(template_sms) >= 10`, so a template of **ten spaces** is accepted by the database and saved by the settings UI. Its rendered body then fails `message_outbox_body_check` (≥ 2 characters after `btrim`) with `23514`. A school-configured value, not a contrived injection. |
+| **Measured blast radius** | Two active schools, one due-today invoice each, one stage each. The **first** school is healthy and queues its reminder successfully; the **second** has the blank template. Result: `threw: 23514 message_outbox_body_check`, `returned: null`, **healthy school queued: 0**, broken school queued: 0. The healthy school's row was rolled back with the transaction. **A stage that fails anywhere cancels the whole day's reminders.** |
+| **Why this is worse than "the bad school is skipped"** | The match is `due_on + offset_days = current_date`. A day that produced no reminders cannot be replayed once the day has passed, so the loss is permanent for that cohort. The cron route answers `500 {"error":"Reminder generation failed"}` (`src/app/api/cron/reminders/route.ts`), which names no school and suggests no cause. |
+| **Lineage** | S2-018 (identity), S2-020 (suppression visibility) and S2-021 (quota isolation) were each fixed *inside this function* because one tenant's condition destroyed every other tenant's work. All three are special cases of the general containment that was still missing. |
+| **Remediation** | New forward migration `000065`. The body of each **stage** iteration is wrapped in `begin … exception when others`: increment a new `v_failed`, `raise warning` naming the school and stage, and continue. The inner `54000` handler is preserved exactly, because a quota failure is a suppression of *one message* and the rest of that stage must still be evaluated. |
+| **Protected contracts** | S2-018: actor still `platform_automation_actor()`, counter still `IS DISTINCT FROM`, claim still **before** the outbox enqueue. S2-020: suppression row still written and counted. S2-021: quota check still precedes the claim; `54000` still contained per message. Return object keeps its four existing keys with unchanged meanings and **adds** `failed` — additive for the route and for every existing assertion. `schools` deliberately still counts stages *visited*, not successes, because redefining it would silently change a counter S2-018 fixed; a caller wanting to know whether anything went wrong reads `failed`. |
+| **Regression test** | `tests/db/section2-reminder-generation.test.mjs` → "one school's stage failure does not abort reminders for others (S2-042)": two schools, one with the ten-space template; asserts the job returns an object, `failed >= 1`, the healthy school gains exactly one outbox row, and the failing school gains none. |
+| **Verification** | Suite 10/10. **Saboteur:** re-applying `000056`'s pre-fix definition turns test 7 red and everything else green; re-applying `000065` returns to 10/10. Full `test:db` **417/417** on a fresh, provisioned database. |
+| **Status** | **VERIFIED** (local). |
+
+**A note on what this cycle actually found.** S2-039, S2-041 and S2-042 are not three unrelated bugs. Each
+was a *claim asserted more broadly than it was enforced*: a lockdown that verified one of seven
+attributes, a report that stated a day it had not charged for, and a job whose name promises every
+school gets its reminders. The productive question across this whole section has been "what exactly does
+this code guarantee, and what would prove it?" — not "does it look right?".
