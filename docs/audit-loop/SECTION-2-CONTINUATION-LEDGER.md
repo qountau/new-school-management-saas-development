@@ -1914,3 +1914,28 @@ No Critical issue. Nothing left `OPEN`, `IN_PROGRESS` or `FIXED_UNVERIFIED`.
 - **New test:** `tests/db/section2-test-fixture-isolation.test.mjs` (3).
 - **Untouched by design:** every production money path, all S2-001…S2-008 behaviours, all Section 1
   work, `docs/audit-loop/SECTION-2-CYCLE-R1.md`, and every already-applied migration.
+
+### Session 9 — remote confirmation (PR #40)
+
+Run `47501036563`, head `dbc2661`:
+
+| Check | Result |
+| --- | --- |
+| `Database and identity` | **pass** (1m25s) |
+| `Required checks` | **pass** (3s) |
+| `Quality` | pass (34s) |
+| `Production build` | pass (43s) |
+| `Production browser acceptance` | pass (2m52s) |
+| `Security and repository policy` | pass (40s) |
+
+This run is meaningful beyond a green tick. The `database` job migrates a **fresh** cluster, so it
+executes `section2-subscription-entitlements` against the clean catalogue — precisely the condition in
+which those three tests could never have passed before S2-038. Their passing here is independent
+confirmation that the suite now establishes its own precondition rather than relying on residue.
+
+It also confirms `20261203000062` applies cleanly on a new cluster (106 migrations) and that the guard
+does not reject the real `trial`/`standard`/`growth` catalogue.
+
+**Exit condition 13 respected.** What CI confirms is code verification. Production and real-provider
+acceptance remain `NOT VERIFIED`; `verify:neon-runtime` remains `BLOCKED_ENVIRONMENT`;
+`auth:preflight` fingerprint and AzamPay sandbox settlement remain `OWNER_ACTION_REQUIRED`.
