@@ -18,6 +18,7 @@ const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const tag = randomUUID().slice(0, 8);
 const U = {};
 let S;
+let SMALL_PLAN;
 
 const as = async (user, text, params = []) => {
   await c.query("savepoint t");
@@ -67,15 +68,28 @@ before(async () => {
   await root("insert into public.platform_admins (user_id) values ($1)", [platform]);
   S = (await as(platform, "select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) s",
     [U.owner, `Ent ${tag}`, `ent-${tag}`, "primary", null, null, null, null, "trial", 30])).rows[0].s;
+
+  // S2-038: this suite needs a paid plan SMALLER than the trial allowance, because the
+  // whole point of S2-014 is that a cancelled/expired subscription must not silently
+  // fall back to the bigger trial capacity. The real catalogue does not contain one
+  // (trial 150, standard 600, growth 2000), and this suite used to pass only because
+  // leaked 20-seat test fixtures from quota-integrity happened to be present - the
+  // tests were verifying behaviour against residue. Create the precondition explicitly
+  // instead. Everything here runs inside the file's single transaction and is rolled
+  // back in `after`, so nothing survives the suite.
+  SMALL_PLAN = "ent_small_plan";
+  await root("insert into public.subscription_plans(key,name,description,max_students,max_staff,max_sms_per_month,price_monthly,sort_order) values($1,'Ent small','Test plan smaller than trial',10,10,10,1000,900)", [SMALL_PLAN]);
 });
 
 after(async () => { await c.query("rollback"); await c.end(); });
 
 describe("S2-014 inactive subscriptions must not regain capacity", () => {
   test("an active subscription grants its own plan's capacity", async () => {
-    // pick a real, active paid plan that is SMALLER than trial so the bug is visible
-    const p = await q1(`select key, max_students, max_staff from public.subscription_plans
-                         where is_active and key <> 'trial' order by max_students limit 1`);
+    // S2-038: use the explicit small paid plan rather than whatever the catalogue
+    // happens to contain. Picking "the smallest non-trial plan" made this test depend
+    // on residue: on a clean database standard(600) is the answer and is larger than
+    // trial(150), so the scenario it is meant to protect never occurs.
+    const p = await q1("select key, max_students, max_staff from public.subscription_plans where key=$1", [SMALL_PLAN]);
     await root("update public.school_subscriptions set plan_key=$2, status='active' where school_id=$1", [S, p.key]);
     const r = await plan(S);
     assert.equal(r.k, p.key, "the active plan is used verbatim");
@@ -84,8 +98,7 @@ describe("S2-014 inactive subscriptions must not regain capacity", () => {
 
   for (const status of ["cancelled", "expired", "past_due"]) {
     test(`a ${status} subscription cannot fall back to a larger trial allowance`, async () => {
-      const small = await q1(`select key, max_students from public.subscription_plans
-                               where is_active and key <> 'trial' order by max_students limit 1`);
+      const small = await q1("select key, max_students from public.subscription_plans where key=$1", [SMALL_PLAN]);
       const trial = await q1("select max_students from public.subscription_plans where key='trial'");
       await root("update public.school_subscriptions set plan_key=$2, status='active' where school_id=$1", [S, small.key]);
       assert.equal((await plan(S)).k, small.key);
