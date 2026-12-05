@@ -2901,3 +2901,31 @@ same-day entry is unchanged.
 - **Expired academic year** still permits backdating within it — now disclosed.
 - **Timezone drift** ±1 day maximum, measured above.
 - Real provider / production behaviour: **NOT VERIFIED.**
+
+### The browser suite caught my new field twice — both were real
+
+Production browser acceptance went red on the first two pushes of this session. Both failures
+were caused by the new optional "backdating reason" input, and both are worth recording because
+the first fix was wrong for a reason I had to learn from the log rather than guess:
+
+1. **Accessible-name collision.** The expense dialog now holds both `Date` and the new field, and
+   `getByLabel("Date")` is a case-insensitive *substring* match — so my first label, "Reason for
+   the earlier date", contained the word **date** and made that locator resolve to two elements
+   (strict-mode violation). Fixed as product text, not just a test: the label is now
+   **"Reason for backdating"** / "Sababu ya kuandika kwa tarehe ya nyuma", which keeps the word
+   out of the same dialog.
+2. **`exact: true` can never match a required field.** A required label renders as `Name *`, so
+   `getByLabel("Reason", { exact: true })` waits forever — the run took 6m25s and reported
+   "Test ended" rather than a mismatch. The locators now use anchored patterns tolerant of the
+   asterisk while still picking exactly one field:
+   `getByLabel(/^Date(?! received)/)` and `getByLabel(/^Reason(?! for backdating)/)`.
+
+The spec now also derives `today` from **the school's timezone** instead of the runner's UTC date,
+because the form caps at the school's today and the database refuses a future date.
+
+I could not run Playwright locally (no browser binaries and the CDN is unreachable from this
+sandbox), so both fixes were reasoned from the check annotations and then confirmed by CI —
+first one still failing differently, second one green. That is a slower loop than a local run and
+is recorded here as such.
+
+**Result:** Production browser acceptance **PASS** (24 tests, 2m42s) on `14a2ea0`.
