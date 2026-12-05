@@ -22,6 +22,10 @@ test("the unmatched review link follows the page's own read gate", () => {
   assert.match(payments, /can\(ctx,"finance\.record_payment"\)&&<><Link href="\/finance\/payments\/new"/);
 });
 
+// S2-067 gated this on the permission alone. S2-072 added the fact: a refund of a charge the
+// provider never confirmed would record money leaving the books on a guess, so the control now
+// also requires confirmed evidence -- independently of what the database refuses.
 test("the refund completion control stays limited to finance.approve_refund", () => {
-  assert.match(detail, /item\.status==="refund_required"&&!item\.refund_reference&&can\(ctx,"finance\.approve_refund"\)/);
+  assert.match(detail, /item\.status==="refund_required"&&!item\.refund_reference&&confirmed&&can\(ctx,"finance\.approve_refund"\)/);
+  assert.match(detail, /const confirmed=item\.evidence_status==="provider_confirmed"&&item\.provider_amount&&item\.provider_currency/);
 });

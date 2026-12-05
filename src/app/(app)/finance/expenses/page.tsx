@@ -7,7 +7,7 @@ import { expenseData } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
 import { formatDate, formatMoney, todayIn } from "@/lib/format";
 import { page as parsePage, PAGE_SIZE } from "@/lib/validation";
-import { createExpenseAction, createExpenseCategoryAction, decideExpenseAction } from "../actions";
+import { createExpenseAction, createExpenseCategoryAction, decideExpenseAction, voidApprovedExpenseAction } from "../actions";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const ctx = await requireSchool(["finance.view", "finance.manage_expenses"]);
@@ -18,6 +18,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   // S2-069: deciding an expense needs the approving permission AND a different person.
   const approver = can(ctx, "finance.approve_expense");
   const canDecide = (recordedBy: string) => approver && recordedBy !== ctx.userId;
+  // S2-072: correcting an APPROVED expense is the owner's act, never the recorder's, and only
+  // inside an open month -- a closed month's spend is immutable (decide_expense refuses too).
+  const corrector = can(ctx, "finance.void_approved_expense");
+  const canCorrect = (recordedBy: string, incurredOn: string) =>
+    corrector && recordedBy !== ctx.userId &&
+    !d.closedPeriods.some((p) => p.period_year === Number(incurredOn.slice(0, 4)) && p.period_month === Number(incurredOn.slice(5, 7)));
   const today = todayIn(ctx.settings.timezone);
   const plus = (l: string) => <><Plus className="size-4" aria-hidden />{l}</>;
 
@@ -58,10 +64,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                     </>)}
                     {e.status === "pending" && !canDecide(e.recorded_by) && (
                       <span className="text-xs text-muted">{e.recorded_by === ctx.userId ? t("fin.cannotApproveOwn") : t("fin.awaitingApproval")}</span>)}
-                    {e.status === "approved" && canDecide(e.recorded_by) && (
-                      <ActionDialog action={decideExpenseAction} variant="danger" title={t("fin.voidExpense")} trigger={t("fin.voidExpense")} submitLabel={t("fin.voidExpense")} triggerClassName="btn btn-ghost btn-sm">
-                        <input type="hidden" name="id" value={e.id} /><input type="hidden" name="decision" value="voided" />
-                        <TextAreaField name="note" label={t("att.reason")} required maxLength={300} />
+                    {e.status === "approved" && canCorrect(e.recorded_by, e.incurred_on) && (
+                      <ActionDialog action={voidApprovedExpenseAction} variant="danger" title={t("fin.voidExpense")} trigger={t("fin.voidExpense")} submitLabel={t("fin.voidExpense")} triggerClassName="btn btn-ghost btn-sm">
+                        <input type="hidden" name="id" value={e.id} />
+                        <p className="text-[13px] text-muted">{formatMoney(e.amount, e.currency.trim(), ctx.lang)} — {e.description}</p>
+                        <p className="text-[13px] text-muted">{t("fin.voidApprovedHint")}</p>
+                        <TextAreaField name="reason" label={t("fin.voidReasonPrompt")} required maxLength={300} />
                       </ActionDialog>)}
                   </td>}
                 </tr>))}

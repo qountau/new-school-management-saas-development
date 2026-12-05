@@ -30,8 +30,11 @@ export async function financeOverview(ctx: SchoolCtx, today: string) {
               coalesce(sum(p.amount) filter (where p.status = 'reversed'), 0)::text as reversed,
               coalesce(sum(p.amount) filter (where r.kind = 'refund'), 0)::text as refunded
        from public.payments p left join public.payment_reversals r on r.school_id = p.school_id and r.payment_id = p.id where p.school_id = $1`, [s, today]);
+    // S2-072: S2-069 replaced the 'recorded' status with 'pending'/'approved'. 'approved' is
+    // the only status that counts as spending, so this filter must say so; 'recorded' can no
+    // longer match any row and the dashboard silently reported zero for every school.
     const exp = await one<{ n: string }>(db,
-      "select coalesce(sum(amount), 0)::text as n from public.expenses where school_id = $1 and status = 'recorded' and date_trunc('month', incurred_on) = date_trunc('month', $2::date)", [s, today]);
+      "select coalesce(sum(amount), 0)::text as n from public.expenses where school_id = $1 and status = 'approved' and date_trunc('month', incurred_on) = date_trunc('month', $2::date)", [s, today]);
     const monthly = await rows<{ m: string; total: string }>(db,
       `select to_char(date_trunc('month', received_on), 'YYYY-MM') as m, sum(amount)::text as total from public.payments
        where school_id = $1 and status = 'confirmed' and received_on >= date_trunc('month', $2::date) - interval '5 months' group by 1 order by 1`, [s, today]);
@@ -225,9 +228,13 @@ export async function expenseData(ctx: SchoolCtx, page: number) {
       categories: await rows<{ id: string; name: string }>(db, "select id, name from public.expense_categories where school_id = $1 order by lower(name)", [s]),
       total: (await one<{ n: number }>(db, "select count(*)::int as n from public.expenses where school_id = $1", [s]))?.n ?? 0,
       pending: (await one<{ n: number }>(db, "select count(*)::int as n from public.expenses where school_id = $1 and status = 'pending'", [s]))?.n ?? 0,
-      list: await rows<{ id: string; description: string; vendor: string | null; amount: string; currency: string; incurred_on: string; status: string; category: string; recorded_by: string; recorder_name: string | null; rejection_reason: string | null }>(db,
+      // S2-072: a correction is only possible inside an open month, so the page needs to know
+      // whether each row's month is closed before it offers the button.
+      closedPeriods: await rows<{ period_year: number; period_month: number }>(db,
+        "select period_year, period_month from public.financial_periods where school_id = $1 and status = 'closed'", [s]),
+      list: await rows<{ id: string; description: string; vendor: string | null; amount: string; currency: string; incurred_on: string; status: string; category: string; recorded_by: string; recorder_name: string | null; rejection_reason: string | null; void_reason: string | null }>(db,
         `select e.id, e.description, e.vendor, e.amount::text, e.currency, e.incurred_on, e.status, c.name as category,
-                e.recorded_by, p.full_name as recorder_name, e.rejection_reason
+                e.recorded_by, p.full_name as recorder_name, e.rejection_reason, e.void_reason
            from public.expenses e
            join public.expense_categories c on c.school_id = e.school_id and c.id = e.category_id
            left join public.profiles p on p.id = e.recorded_by

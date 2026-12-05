@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   { key: "finance.manage_fees", module: "finance", description: "Manage fee structures, invoices and adjustments" },
   { key: "finance.record_payment", module: "finance", description: "Record payments and issue receipts" },
   { key: "finance.view", module: "finance", description: "View invoices, payments and balances" },
+  { key: "finance.void_approved_expense", module: "finance", description: "Void an approved expense that is already in the books" },
   { key: "guardians.manage", module: "students", description: "Create and edit guardians and link them to students" },
   { key: "members.manage", module: "administration", description: "Invite, suspend and assign roles to members" },
   { key: "messages.send", module: "communication", description: "Send messages to guardians" },
