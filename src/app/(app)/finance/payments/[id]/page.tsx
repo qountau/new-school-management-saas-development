@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ActionDialog } from "@/components/ui/dialog";
-import { SelectField, TextAreaField } from "@/components/ui/Form";
+import { SelectField, TextAreaField, TextField } from "@/components/ui/Form";
 import { PrintButton } from "@/components/ui/PrintButton";
 import { receiptData } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
@@ -37,6 +37,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
             <ActionDialog action={reversePaymentAction} variant="danger" title={t("fin.reverseTitle")} description={t("fin.reverseHint")} trigger={t("fin.reverse")} submitLabel={t("fin.reverse")} triggerClassName="btn btn-secondary text-danger">
               <input type="hidden" name="payment_id" value={p.id} />
               <SelectField name="kind" label={t("fin.reverseKind")} required defaultValue="reversal" options={[{ value: "reversal", label: t("fin.kind.reversal") }, { value: "refund", label: t("fin.kind.refund") }]} />
+              <TextField name="provider_reference" label={t("fin.refundReference")} hint={t("fin.refundReferenceHint")} maxLength={120} />
               <TextAreaField name="reason" label={t("att.reason")} required maxLength={300} />
             </ActionDialog>)}
         </div>

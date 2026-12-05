@@ -176,7 +176,7 @@ test("void_invoice refuses invoices with payment history or an open plan", async
   await assert.rejects(auth(U.owner, "select public.void_invoice($1,$2,'void live payment')", [A, inv]),
     /payment history/, "a live payment blocks voiding");
 
-  await auth(U.owner, "select public.reverse_payment($1,$2,'refund','parent refunded in full')", [A, payment]);
+  await auth(U.owner, "select public.reverse_payment($1,$2,'refund','parent refunded in full','TEST-RF-0001')", [A, payment]);
   assert.equal((await root("select status from public.payments where id=$1", [payment])).rows[0].status, "reversed");
   assert.equal((await root("select count(*)::int n from public.payment_allocations where payment_id=$1", [payment])).rows[0].n, 1,
     "precondition: the refunded allocation still exists");
