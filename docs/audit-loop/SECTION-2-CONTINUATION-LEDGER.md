@@ -2463,3 +2463,57 @@ New suite `tests/db/section1-worker-cron-entry-points.test.mjs` → **4/4**, inc
 ### On the Neon row
 
 The staging run (5/5) is real progress and is appreciated, but it is **not** the attestation §1.3 asks for, and I have not recorded the row as MET. That row requires the output of `npm run verify:neon-runtime`, which refuses a non-`*.neon.tech` endpoint and will not emit `verified` without `DATABASE_TARGET_FINGERPRINT`. The reason is not bureaucracy: the checks it performs are the *hosting-level* ones a test suite cannot observe — actual role ownership in Neon, Neon's default-privilege behaviour, per-branch pooling, and that the runtime login holds **0** implicit table grants. A test transcript and a migration are both worth having; neither answers that question. The row stays **NOT MET** until the JSON is attached, and marking it MET on a transcript would make every other status in this ledger unfalsifiable.
+
+---
+
+## Session 13 (cont.) — the Neon evidence runbook
+
+### Tooling added for §1.3
+
+The row has been open across several cycles because it needs an operator-run artifact and
+credentials that must not pass through an agent. What was missing was not the verifier — it
+was a *procedure*. Added:
+
+| File | Purpose |
+| --- | --- |
+| `docs/audit-loop/NEON-RUNTIME-EVIDENCE-RUNBOOK.md` | The five steps, the exact environment variables, how to read the JSON, every exit code, and the nine common findings with their fixes. |
+| `scripts/print-db-fingerprint.mts` | Produces `DATABASE_TARGET_FINGERPRINT` with the **same** derivation the verifier compares against, so an operator cannot hand-roll a hash that fails as `target_expected_mismatch`. Exposed as `npm run db:fingerprint`. |
+| `tests/unit/database-target-fingerprint.test.mjs` | **5/5**. Pins the helper to `checkDatabaseTargets` (a fingerprint we emit must satisfy it as `verified`), pins pooled/direct equivalence, branch/database separation, that the digest leaks no secret, and that an invalid target is rejected rather than hashed. |
+
+**Why the helper earned a test.** If the helper and the verifier drift, the operator sees
+`target_expected_mismatch` and reasonably concludes the hosted database is misconfigured —
+when the tooling is at fault. That misdiagnosis costs a round trip against a live branch and
+erodes trust in the evidence itself.
+
+**Verified end to end on the lab** (lab switch on, since this is not Neon):
+
+```
+npm run db:fingerprint '<url>'   -> 3f5a6201…7c1dea
+verify:neon-runtime              -> exit 2, status "lab_only_not_neon"
+                                    targetFingerprintVerified: true
+                                    implicitTableGrants: 0
+                                    rlsTables 93 / rlsEnabled 93
+                                    tenantTablesOwnedByLogin: 0
+                                    migrationsApplied: 114
+```
+
+Failure modes reproduced rather than assumed: a non-Neon host without the switch gives
+`unverified` / `not_a_hosted_neon_endpoint` / exit 2; the switch gives `lab_only_not_neon`
+and can never print `verified`.
+
+**Status of the row: still NOT MET.** The procedure now exists; the artifact does not. Nothing
+in this session can stand in for it.
+
+### Session 13 gate results
+
+| Gate | Result |
+| --- | --- |
+| `test:db` | **455/455** on a fresh, provisioned 114-migration build |
+| `npm test` | **256/256** (incl. the 5 new fingerprint tests) |
+| `test:migrations` | 39 base + 75 upgrade, idempotent |
+| typecheck / lint | PASS |
+| auth / storage / concurrency | 13/13, 9/9, 3/3 |
+| `check:rls` / `audit:rls` / `test:migrations:populated` | PASS |
+| `auth:preflight` | PASS |
+| `runtime:preflight` (as the runtime login) | `{"ok":true,"loginVerified":true}` |
+| Production / real provider | **NOT VERIFIED** |
