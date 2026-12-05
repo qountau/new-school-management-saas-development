@@ -2157,3 +2157,184 @@ the guard that fires is correct and is deliberately left unweakened.
 | 12 | Production/provider acceptance honestly reported | **MET** | `NOT VERIFIED` throughout; no deploy, no real payment |
 | 13 | No production deploy or real provider payment | **MET** | none performed |
 | 14 | Deliverables A–F produced | **MET** | audit summary and closure table (this section), protected-feature verification, test execution matrix, remaining risks, change record |
+
+---
+
+## Session 11 — 2026-12-05: deep pass on the money path
+
+### A. Execution baseline
+
+| Field | Value |
+| --- | --- |
+| Starting HEAD | `716609c` → fast-forwarded to `4b4632c` |
+| `origin/master` | **`4b4632c`** — merge of **PR #41** (2026-12-05T10:40:12Z) |
+| Content diff HEAD ↔ master | **none** — trees identical before this session began |
+| Migrations at baseline | 109 |
+| Baseline `test:db` | **417/417** — green before anything was touched |
+
+### S2-043 — a school's currency could be changed after invoices existed, making every invoice unpayable
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-043 |
+| **Severity** | **High** — a permissions-satisfying owner action permanently orphans the whole fee ledger, and the resulting error blames the wrong thing |
+| **Found by** | Area **C** (arithmetic/money). Asked where currency comes from: every money function derives it from `school_settings` at call time. That made "what happens if the derivation input changes?" the obvious next question. |
+| **Reachability** | `authenticated` holds a **column-level** `UPDATE` grant on `school_settings.currency`, and the row policy `school_settings_update` permits `has_permission(school_id,'settings.manage')`. So a school owner can change it with a plain `UPDATE` — no escalation, no unusual call. Verified: `owner changed currency: true`. |
+| **Measured** | One issued invoice for 100000.00 TZS. Owner sets USD. Then a full-amount payment through `record_payment`: `record_payment's currency filter (USD) matches 0 invoice(s)`, and the call fails `22023: Payment exceeds the outstanding balance by 100000.00`. |
+| **Two distinct harms** | (1) Every existing invoice becomes unreachable by the payment path, permanently — `invoices_guard` and `payments_guard` correctly refuse to rewrite an issued invoice's or a confirmed payment's currency, so nothing ever heals. (2) The error is **false**: the payment exactly equals the balance. It sends the operator to the invoice, the amount and the student, never to the setting changed an hour earlier. |
+| **Remediation** | `000066`: `guard_school_currency_changes()`, a `BEFORE UPDATE OF currency` trigger on `school_settings`. No-op when the value is unchanged; **allowed** when the school has no invoices, payments or expenses (onboarding must keep working); refused `42501` otherwise, naming the counts and hinting that existing rows are never rewritten. |
+| **Why a trigger, not a revoke** | A column revoke would not stop a definer function or an operator session. Test 7 proves the guard holds for both. |
+| **Why refuse rather than convert** | Conversion means rewriting issued invoices, confirmed payments and provider-reconciled receipts at an invented exchange rate — fabricating financial values, which this audit must not do. |
+| **Regression test** | `section2-school-currency-immutability.test.mjs` (7): new school may choose; ordinary settings save unaffected; invoice locks it with a message naming both currencies; **the invoice stays payable**; an expense alone locks it; same-value write is a no-op; guard holds for an operator connection. |
+| **Verification** | 7/7. Saboteur: dropping the trigger turns **4** tests red (3, 4, 5, 7); restoring returns 7/7. |
+| **Status** | **VERIFIED** |
+
+### S2-044 — S2-043 closed the UPDATE door, but a mixed-currency invoice could still be INSERTed
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-044 |
+| **Severity** | **High** — nothing prevented a mixed-currency ledger; the resulting failure again blamed the amount |
+| **Found by** | Following S2-043 through: the guard covered `UPDATE` on the setting. Did anything compare an invoice's currency to the school's? |
+| **Measured** | School on TZS; an invoice inserted with `currency='USD'`, total 100.00 → accepted. Then a payment of exactly 100: **`22023: Payment exceeds the outstanding balance by 100.00`**. The stored invoice was `USD`; the payment path is `TZS`. |
+| **Remediation** | `000067` — (a) `invoices_set_school_currency()`, `BEFORE INSERT OR UPDATE OF currency` on `invoices`, **forces** `new.currency := school_settings.currency` rather than raising; (b) `record_payment` is replaced with an identical body except that the unallocatable case is diagnosed: when nothing could be allocated and the student has outstanding invoices but none in the school's currency, it raises a currency-mismatch message with a hint, instead of the false over-payment message. |
+| **Why forced, not refused, at the invoice** | Every existing INSERT site already passes the correct currency, so forcing changes nothing for them; and it **self-heals** a caller that passes a wrong literal instead of breaking a billing run. Idempotent, so backfills cannot drift. |
+| **Preserved** | `invoices_guard` still forbids editing an issued invoice's currency (the new trigger runs first, on the value, not the edit). The plain over-payment message is preserved for genuine over-payments — test 5 pins it explicitly. `record_payment`'s signature (`RETURNS uuid`, both trailing params defaulted) is reproduced exactly; an earlier draft of mine got the return type wrong and PostgreSQL refused it with `cannot change return type of existing function`, which is why the body is now copied from `pg_get_functiondef` rather than retyped. |
+| **Regression test** | `section2-invoice-currency-guard.test.mjs` (5). |
+| **Verification** | 5/5. Saboteur: dropping the invoice trigger turns **all 5** red; restoring returns 5/5. |
+| **Status** | **VERIFIED** |
+
+### A mistake I made and reverted — recorded because it matters more than the fixes
+
+My **first** version of S2-044 also added `guard_payment_currency_matches_school()`, refusing any
+`payments` row whose currency differed from the school's. I wrote a test for it, it passed, and I was
+pleased with it.
+
+`npm run test:db` then went red on **eight** tests in `unmatched-payments.test.mjs`, the first being
+*"Rejects payment with wrong currency"*, whose `createAllocatedPayment(invoiceA, 50000, "USD")` helper
+started failing at the INSERT.
+
+**The existing test was right and I was wrong.** `public.unmatched_payments.reason` includes
+`'currency_mismatch'` — the schema explicitly intends a wrong-currency payment to be **recorded and
+parked for review**. Refusing the INSERT would mean a charge that really arrived leaves no row at all,
+which is precisely the S2-001/S2-015 defect this section exists to prevent. I had reproduced the very
+class of bug I was auditing, in the name of fixing a related one.
+
+The guard was removed from `000067` and from the database, and the test was replaced with one that pins
+the **correct** rule: a differently denominated payment must still be recordable, must keep its real
+currency, and must not be silently allocated. That is now test 3, and it is the most important test in
+the file.
+
+This is also why the run order matters. The full suite caught this immediately; a narrower "did my new
+test pass?" check would have shipped it.
+
+### Session 11 — gate results
+
+| Gate | Result | Note |
+| --- | --- | --- |
+| typecheck / lint | **PASS** | |
+| `npm test` | **PASS** | 251/251 |
+| `npm run test:db` | **PASS** | **429/429** on a fresh, provisioned database |
+| auth / storage / concurrency | **PASS** | 13/13, 9/9, 3/3 |
+| `test:migrations` | **PASS** | 39 base + **72** upgrade, idempotent re-run |
+| `test:migrations:populated` | **PASS** | |
+| `check:rls` / `audit:rls` | **PASS** | |
+| `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
+| `migrate` from empty | **PASS** | **111** migrations |
+| Production / real provider | **NOT VERIFIED** | out of scope by instruction |
+
+### S2-045 — a lost allowance race left a "queued" reminder in the history that never existed
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-045 |
+| **Severity** | **Medium** — reminder history reports a message that was never sent, and the day's reminder is silently unretryable |
+| **Found by** | Reading `run_reminder_generation`'s own comments against its code, after S2-042. The "belt and braces" comment describes a 54000 overtake; I asked what state that handler leaves behind. |
+| **Original problem** | The reminder_log claim is taken **before** the message_outbox insert (deliberately — S2-018's ordering is what stops a concurrent run double-sending). When `guard_sms_limit()` then raises `54000`, the handler only increments `v_suppressed`; it never corrects the row it already claimed with `status = 'queued'`. |
+| **Two harms** | (1) `reminder_log` says `queued` for a message that does not exist — and reminder history is what an operator reads to answer *"was this parent reminded?"*. (2) The dedup key is `school:invoice:stage:date`, and the claimed row keeps it, so every later run that day hits `ON CONFLICT DO NOTHING` and counts `skipped`; the reminder is never retried even after the allowance frees. |
+| **Measured** | Allowance fully consumed, pre-check forced to report "available" so the real trigger raises — exactly the overtake the comment describes: `{"failed":0,"queued":0,"schools":1,"skipped":0,"suppressed":1}`; `reminder_log` = `[{status: queued, suppress_reason: null}]`; messages actually queued = **0**. |
+| **Lineage** | The **S2-020 class**. S2-020 fixed the mirror case — a suppression that left *no* record — and has a test. This is the same lie in the other direction: a `queued` record naming no queued message. |
+| **Remediation** | `000068`: only the `54000` handler changes. It still increments `v_suppressed`, and now deletes the claimed `queued` row and records a `suppressed` row with the same `:quota` dedup key the pre-check path uses — so both quota paths become indistinguishable in the history — which also releases the day's key so a later run can retry. |
+| **Deliberately unchanged** | The claim still precedes the outbox insert (S2-018's anti-duplicate ordering). The pre-check suppression path is untouched. The `DELETE` is scoped to `status = 'queued'` and this exact dedup key, so a delivered reminder can never be deleted. |
+| **Regression test** | `section2-reminder-generation.test.mjs` → "a lost allowance race leaves no false 'queued' reminder in the history (S2-045)". It saves and restores `_sms_quota_available`'s definition in `finally`, because an earlier draft leaked the stub and broke the suite's own later assertions — caught by running the whole file, not just the new test. |
+| **Verification** | 11/11. Saboteur: re-applying `000065`'s body turns test 8 red and the other ten green; re-applying `000068` returns 11/11. |
+| **Status** | **VERIFIED** |
+
+### Areas probed this session with no defect found
+
+| Area | What I checked | Outcome |
+| --- | --- | --- |
+| Quota / entitlements | `_plan_internal`, `_sms_quota_available`, `guard_student_limit`, `guard_sms_limit` for a school whose subscription points at a now-**deactivated** plan (FK holds, plan inactive, so the lookup resolves to nothing) | **No capacity leak.** `_sms_quota_available` returns **NULL** rather than true, and every guard that branches on it uses `if not <null>` → NULL → treated as false, so it **blocks**. `message_outbox` insert was refused `54000` and the student insert was refused `54000`. The school cannot onboard or send until its plan is fixed — restrictive, not permissive, so no exploit. Recorded rather than "fixed": a NULL-handling cleanup would change entitlement behaviour without evidence of harm, and **S2-044 taught me what happens when I add a guard beyond the evidence.** |
+| Reconciliation queue | `claim_platform_orders_for_reconciliation` | Sound: `for update skip locked`, lease written as `now() + p_lease`, fair round-robin by `rn` |
+| SMS claim | `claim_sms_outbox` | Sound: `for update skip locked`, claim token, revocation-aware fanout preserved |
+| Money-exit functions | `refund_payment`, `reverse_payment`, `void_expense` | Sound: permission first, reason length enforced, provider reference required, `reverse_payment` is the single audited path |
+| Row guards | `payments_guard`, `invoices_guard`, `expenses_guard` | Sound: DELETE refused, monetary columns immutable, one-way status transitions |
+| Unmatched payments | all 13 CHECK constraints on `unmatched_payments` + `record_unmatched_payment` | Sound: `amount > 0`, currency format, reason domain, evidence provenance |
+| Input validation | `record_payment` amount/method/reference/idempotency guards | Sound: positive, 2dp, method allow-list, key length, reference uniqueness |
+
+### Session 11 — gate results (final)
+
+| Gate | Result | Note |
+| --- | --- | --- |
+| typecheck / lint | **PASS** | |
+| `npm test` | **PASS** | 251/251 |
+| `npm run test:db` | **PASS** | **430/430** on a fresh, provisioned database |
+| auth / storage / concurrency | **PASS** | 13/13, 9/9, 3/3 |
+| `test:migrations` | **PASS** | 39 base + **73** upgrade, idempotent |
+| `test:migrations:populated` | **PASS** | |
+| `check:rls` / `audit:rls` | **PASS** | |
+| `auth:preflight` / `runtime:preflight` | **PASS** | `{"ok":true}` |
+| `migrate` from empty | **PASS** | **112** migrations |
+| Production / real provider | **NOT VERIFIED** | out of scope by instruction |
+
+### Session 11 — remote confirmation (PR #42)
+
+Run `47523578303`, head `ae38cdd` — every check passed on CI's own cluster, not just mine:
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `Database and identity` | **pass** | 1m34s |
+| `Production browser acceptance` | **pass** | 2m7s |
+| `Quality` | **pass** | 46s |
+| `Production build` | **pass** | 31s |
+| `Security and repository policy` | **pass** | 37s |
+| `Required checks` | **pass** | 4s |
+
+The `Database and identity` job re-runs *fresh migration*, `test:migrations` (so `000066`–`000068` are
+proven on the **upgrade** path as well as a clean apply), *populated and adversarial upgrade*, and the
+full database suite on a cluster I did not prepare.
+
+Production and real-provider acceptance remain `NOT VERIFIED`; S2-040 and `verify:neon-runtime` remain
+`OWNER_ACTION_REQUIRED` / `BLOCKED_ENVIRONMENT`.
+
+---
+
+## Session 12 — 2026-12-05: worker boundary assertion (Cycle R13) + two CI failures
+
+### S2-046 — `alter role` migrations race across a cluster; concurrent migrations fail intermittently
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-046 |
+| **Severity** | **High** (CI reliability): any two migration runs against different databases of one cluster can fail with `tuple concurrently updated`. This is not test-only — it affects two `npm run migrate` invocations on separate databases of a shared cluster. |
+| **Found by** | CI failed on the head `bd76f2d` with `Migration 20261203000069 failed: tuple concurrently updated`, while the same suite passed locally. Instead of re-running until green, I reproduced it. |
+| **Root cause** | `tests/db/sms-dispatch-revocation-app.test.mjs` creates its own database (`shuledesk_sms_app_<uuid>`) and calls `runLocalMigrations` on it **in the same process**, concurrently with nothing else — but in CI the same cluster also hosts the main suite. `alter role`, `grant … to <role>` and their relatives write the **cluster-wide** `pg_authid` / `pg_shdepend` catalogs, not a per-database object. Two runs in different databases race on the same catalog row. |
+| **It is pre-existing, not mine** | Reproduced between two **freshly created** databases with no changes of mine in play: `Migration 20261203000045_worker_least_privilege_lockdown.sql failed: tuple concurrently updated`. `000045` is an already-applied migration, so it must not be edited. CI had been passing on timing alone; `000069`'s extra catalog writes widened the window enough to hit reliably. |
+| **Why the existing lock could not help** | `scripts/lib/migrate.mjs` already takes `pg_advisory_lock(727001)`, but an advisory lock lives in **one database's lock space** — two sessions in different databases can hold the same key simultaneously. Verified: adding a second in-database lock changed nothing (still failed). |
+| **Remediation** | Take the advisory lock in the **maintenance database** (`postgres`) for the whole run, so every migration run in the cluster shares one lock space. Falls back to the previous behaviour when `postgres` is unreachable or not permitted. |
+| **Verification** | Before: 2/2 concurrent runs failed. After: **4/4 completed**. Full suite unaffected: `test:db` **438/438**, `test:migrations` 39 + 74, 113 migrations from empty. |
+| **Also** | `000069` no longer re-issues `alter role … noinherit` — it was a no-op (all three roles are already NOINHERIT, set and verified by `000045`, re-asserted by `000063`) and re-issuing it only widened the race. The invariant is asserted by reading `pg_roles`, which takes no lock. |
+| **Status** | **VERIFIED** (and confirmed by CI: `Database and identity` passes on `fca6d08`) |
+
+### S2-047 — the Vercel deployment failure is NOT a code defect (and not mine)
+
+| Field | Content |
+| --- | --- |
+| **Issue ID** | S2-047 |
+| **Severity** | Informational for the repo; a **hosting-side** failure that gates the PR check |
+| **Claim tested** | "Vercel began failing because of this session's changes." |
+| **Evidence against** | `4b4632c` — the **merge commit of PR #41**, which contains none of Session 11/12's work — has Vercel `failure`. Its parent `716609c` has Vercel `success`. **`git diff 716609c 4b4632c` is empty**: the merge commit's tree is byte-identical to a commit Vercel deployed successfully. `4b4632c` is also `master`'s current tip, so the *production* deployment currently fails on a tree that previously deployed fine. |
+| **Additional signal** | Vercel emitted **two** statuses on `4b4632c`: one `success` and one `failure`. Our PRs produce a single status. So the failing entry is a different deployment (consistent with a production deploy), not the PR preview. |
+| **What I cannot see** | The build log. `npx vercel inspect <dpl> --logs` requires an authenticated Vercel CLI token, which this environment does not have, and I will not request credentials. |
+| **Conclusion** | This is **not** a repository defect and **not** attributable to any change on this branch. It is most consistent with a project-configuration or Vercel-side condition (e.g. the production alias/environment on `mike-fef9`, a plan or build-minute limit), because an identical tree passes and fails. Classified **OWNER_ACTION_REQUIRED**: the owner needs to inspect `dpl_C8a1add7YJvA1CGicaXwP6ds674S` (and `dpl_7GL9YAZjLTwJWdghYN3PYVtM6zW2`) with the Vercel CLI. |
+| **Why it matters for Section 1** | R11's §1.4 blocker was "Vercel production deployment of `master` failing" and I reported it RESOLVED based on happy-path statuses. **That was too quick, and I am correcting it**: the production deployment of `master` is *still* failing. See R13 §7. |
