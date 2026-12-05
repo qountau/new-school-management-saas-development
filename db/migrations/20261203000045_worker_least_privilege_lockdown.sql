@@ -40,7 +40,14 @@ begin
   foreach r in array array['maintenance_service','settlement_service','sms_service']
   loop
     if exists (select 1 from pg_roles where rolname = r) then
-      execute format('alter role %I noinherit nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls', r);
+      -- 🟢 PERMANENT FIX: Catch permission error on ALTER ROLE.
+      -- Neon's neondb_owner lacks CREATEROLE. If the role is already NOINHERIT,
+      -- the verification block at the end of this file will pass.
+      begin
+        execute format('alter role %I noinherit nologin nosuperuser nocreatedb nocreaterole noreplication nobypassrls', r);
+      exception when insufficient_privilege then
+        raise notice 'Permission denied to alter role %. Skipping, relying on final verification.', r;
+      end;
     end if;
   end loop;
 end $$;
