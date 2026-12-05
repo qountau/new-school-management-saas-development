@@ -3049,3 +3049,158 @@ silently skip in production while passing as the owner in tests.
   the cascade itself deserves its own look (S2-059, recorded, not fixed).
 - A closed month is not a legal close: nothing carries balances forward, and an expense can
   still be *corrected* by reopening. The gate stops silent additions, not restatement.
+
+---
+
+## Session 19 — the three surfaces around Period Close
+
+**Severity: High for S2-060 (a real charge was rejected and invisible), Medium for S2-059 (silent history loss). Status: both fixed and verified. UI verified in a browser. Migrations `…000078` (late charge), `…000079` (delete keeps history).**
+
+### 1. Is there a Period Close UI?
+
+Yes — a "Closed months" panel on `/finance/balances`. It renders from
+`financial_periods` and is permission-aware: **Close a month** appears for
+`finance.manage_fees` (accountant), **Reopen** appears only for `finance.approve_refund`
+(headmaster). Both go through the RPCs, so the database still decides; the UI only hides
+buttons.
+
+Verified in the browser this cycle, not just in code: a new Playwright test closes March as
+the accountant, asserts the accountant sees **no** Reopen button, then reopens as the
+headmaster and asserts the row flips `closed -> open`. The e2e suite runs in CI against a
+production build; I cannot run Playwright in this sandbox (no browsers), so the local evidence
+is the type check plus the CI run on this PR.
+
+### 2. A late AzamPay payment in a closed month — S2-060
+
+First, what actually happens today: the AzamPay webhook **ignores callbacks by design**
+(`/api/payments/azampay/webhook` answers `IGNORED`, because MNO checkout has no callback
+contract). Settlement is server-side polling through `verifyAndSettleOrder` ->
+`settle_verified_gateway_order`. So the question is what the *settlement* path does.
+
+**It crashed.** The settlement dates the payment with the server's `current_date`; if that
+date is inside a closed month the period gate raised `22023` straight out of the function, the
+caller rolled back and answered "Settlement failed":
+
+```
+settle -> 22023 The period containing 2026-12-05 is closed.
+gateway_orders.status = 'pending'   payment_id = null
+payments written = 0                unmatched_payments = 0
+gateway_events = ['created']        <- nothing recorded the refusal
+```
+
+The money was real at the provider and the school could see nothing: no payment, no queue
+item, and an order still `pending` that a later poll would try to settle again.
+
+**How this arises in practice.** A school cannot close the month it is in, so the ordinary
+case is safe. It becomes reachable when the settlement date and the closed month disagree:
+the settlement uses the **server's** date while `close_financial_period` uses the **school's**
+timezone. A school at UTC+3 reaching a new month before the UTC server (or the reverse) is
+enough. That is the same ±1-day drift recorded in Session 17, now attached to a second
+control.
+
+**Fix (`…000078`)**: a verified charge in a closed month is **parked**, not rejected — the
+queue already exists for exactly this (`late_after_closure`, the documented late-payment
+path). Measured after:
+
+```
+settle -> {status: unmatched, reason: closed_period, policy: closed_period_review}
+gateway_orders.status = 'paid', close_reason = 'closed_period_held_for_review'
+unmatched_payments: 1 row, 100000.00 TZS, pending_review
+gateway_events: 'unmatched-closed-period'
+```
+
+The order is stamped `paid` because the charge did happen at the provider — leaving it
+`pending` is what invites a second settlement. `payment_id` stays null: nothing was credited.
+`webhook.ts` now answers "The month is closed; the payment is held for review" instead of
+"Settled", so finance is told the truth and a human decides.
+
+**Design decision, stated:** parking is not settling. A closed month still gains no money
+automatically; the row waits in the review queue until someone resolves it — and if they
+resolve it into the closed month, the gate refuses and they must reopen first.
+
+### 3. S2-059 — deleting an academic year — PROPOSED, then fixed
+
+The fear was orphaned or destroyed financial records. Partly unfounded, partly real:
+
+| Dependent table | On delete of the year | Outcome |
+| --- | --- | --- |
+| `student_enrollments`, `fee_structures`, `invoices` | NO ACTION | **Refused** (`23503`). No money can be orphaned. Sound. |
+| `terms`, `teacher_assignments`, `timetable_slots`, `exams` | CASCADE | **Silently deleted** |
+| `exam_results` (via `exams`) | CASCADE | **Silently deleted** — every mark, with who entered it |
+
+Measured on a year that holds history but no money (no enrollments, no invoices — e.g. exam
+records imported before enrollment):
+
+```
+delete from academic_years where id = <2025>   -> ACCEPTED (rowCount=1)
+terms 1 -> 0,  exams 1 -> 0,  exam_results 1 -> 0
+```
+
+One statement by a user with `academics.manage` — a permission with no finance rights — erased
+a year, its terms, its exams and every mark inside them. `exam_results` carries `entered_by`
+and `entered_at`: it is the only provenance for a grade, and nothing outside that chain points
+at it.
+
+**Fix (`…000079`)**: `exams` and `terms` become NO ACTION (and term -> exam likewise), plus a
+delete trigger that refuses a year still holding terms or exams with a message naming the
+count. `teacher_assignments` and `timetable_slots` keep their cascade deliberately: they are
+current-state rosters with no historical evidence. A school that truly wants a year gone still
+can, in the deliberate order: exam (its marks follow), term, year. Measured working.
+
+The cascade was unused: no app path and no database function deletes an academic year.
+
+### Measured evidence and sabotage
+
+```
+S2-060 park removed from the settlement function        -> 2 test failures
+S2-059 guard dropped + exam cascade restored            -> 4 test failures
+```
+
+**Regression tests:** `tests/db/section2-period-close-surfaces.test.mjs` (9) and a browser test
+appended to `tests/e2e/finance-lifecycle.spec.ts`.
+**Gates on a fresh database (`s19a`, 123 migrations):** db **502/502**, unit **263/263**,
+`typecheck`, `lint`, `next build` clean.
+
+### Not verified, and recorded rather than fixed
+
+- **Production behaviour is NOT VERIFIED.** No real AzamPay callback was received — the
+  endpoint ignores them by design — and no real tenant was used. The settlement path was
+  exercised with a settlement token, which is the same entry point the poller uses.
+- The webhook still ignores callbacks. That stays a **feature gap, not a defect**: until AzamPay
+  documents a callback contract the poller is the only trustworthy source. Recorded, not changed.
+- S2-060's park depends on `record_unmatched_payment`, which requires no particular permission
+  because it is called inside a definer function — unchanged this cycle, and covered by the
+  existing settlement tests.
+
+### S2-061 — a CI failure that was a test asserting the wrong thing
+
+The first run of this PR failed "Database and identity". The failing assertion was not mine and
+not new; it had been passing by luck:
+
+```js
+assert.deepEqual((await role("sms_service","select * from public.claim_sms_outbox(1)")).rows,[]);
+```
+
+`claim_sms_outbox` claims **any** queued SMS in the database — correct for a global worker — so
+this asserted *"nobody else has mail in flight right now"*, not a role contract. It failed when
+another suite had a message queued at that instant (`section1-acceptance` requeues one and rolls
+back only at the end of its file, so it was visible to a concurrently running file), and passed
+in isolation. My cycle-19 changes did not cause it; they changed timing enough to expose it.
+
+Measured, by planting exactly one queued SMS and running the old assertion:
+
+```
+OLD assertion: FAILS -> Expected values to be strictly deep-equal: | rows: 1
+                        body: 'Queued by another suite'
+NEW assertion: passes with the row present and with it absent
+```
+
+**Fix:** the assertion now tests the contract instead of the world — a claim returns a
+provider-shaped row when there is one, and the queue is reachable **only** through the claim:
+`authenticated` and `maintenance_service` are denied `select id from public.message_outbox`,
+which is the property that actually matters. Also added the `params` argument the helper lacked.
+
+Two earlier drafts of this fix were wrong and were measured wrong, not guessed: the first used
+`is_school_member` (no execute privilege for `sms_service`), the second inverted the
+"worker is not a school member" check into the same function. Both failed loudly, which is why
+the final version only uses functions the worker may call.

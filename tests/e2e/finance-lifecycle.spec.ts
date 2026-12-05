@@ -39,3 +39,32 @@ test("accountant creates and voids an expense with durable history",async({brows
  expect(await query("select amount::text amount,status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{amount:"12345.67",status:"recorded"}]);
  const row=page.getByRole("row").filter({hasText:"E2E generator fuel"});await row.getByRole("button",{name:/void expense/i}).click();d=page.getByRole("dialog");await d.getByLabel("Reason").fill("Duplicate supplier document");await d.getByRole("button",{name:/void expense/i}).click();await page.reload();expect(await query("select status from public.expenses where school_id=$1 and description=$2",[f.school_id,"E2E generator fuel"])).toEqual([{status:"voided"}]);await page.close();
 });
+
+// S2-056: the closed-month gate has to be usable, not just present. The accountant closes a
+// past month; the headmaster -- and only the headmaster -- sees the reopen control, and the
+// database refuses new money in that month until it is reopened.
+test("accountant closes a month and only the headmaster can reopen it",async({browser})=>{
+ const f=await schoolFixture();
+ const accountant=await browser.newPage();await login(accountant,E2E_ROLE_USERS.accountant,E2E_ROLE_PASSWORD);await accountant.goto("/finance/balances");
+ await expect(accountant.getByRole("heading",{name:"Closed months"})).toBeVisible();
+ await accountant.getByRole("button",{name:"Close a month"}).click();
+ const close=accountant.getByRole("dialog");
+ await close.getByLabel("Year").fill("2026");await close.getByLabel("Month (1-12)").fill("3");
+ await close.getByLabel("Reason (5-300 characters)").fill("March signed off by the bursar");
+ await close.getByRole("button",{name:"Save"}).click();
+ await expect(accountant.getByText("2026-03")).toBeVisible();
+ // the closing desk cannot reopen what it closed: no reopen control is rendered for it
+ await expect(accountant.getByRole("button",{name:"Reopen"})).toHaveCount(0);
+ const locked=await query<{status:string}>("select status from public.financial_periods where school_id=$1 and period_year=2026 and period_month=3",[f.school_id]);
+ expect(locked).toEqual([{status:"closed"}]);
+
+ const head=await browser.newPage();await login(head,E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD);await head.goto("/finance/balances");
+ await expect(head.getByRole("heading",{name:"Closed months"})).toBeVisible();
+ await head.getByRole("button",{name:"Reopen"}).click();
+ const reopen=head.getByRole("dialog");
+ await reopen.getByLabel("Reason (5-300 characters)").fill("March correction approved");
+ await reopen.getByRole("button",{name:"Save"}).click();
+ await expect(head.getByRole("button",{name:"Reopen"})).toHaveCount(0);
+ expect(await query<{status:string}>("select status from public.financial_periods where school_id=$1 and period_year=2026 and period_month=3",[f.school_id])).toEqual([{status:"open"}]);
+ await accountant.close();await head.close();
+});

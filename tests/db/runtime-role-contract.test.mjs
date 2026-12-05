@@ -16,7 +16,7 @@ const c=new pg.Client({connectionString:url});
 const denied=(promise,re=/permission denied|must be member/i)=>assert.rejects(promise,e=>re.test(e.message));
 before(()=>c.connect());after(()=>c.end());
 
-async function role(name,sql){await c.query("begin");try{await c.query(`set local role ${name}`);const r=await c.query(sql);await c.query("rollback");return r;}catch(e){await c.query("rollback");throw e;}}
+async function role(name,sql,params=[]){await c.query("begin");try{await c.query(`set local role ${name}`);const r=await c.query(sql,params);await c.query("rollback");return r;}catch(e){await c.query("rollback");throw e;}}
 
 test("runtime login is direct, nonprivileged, NOINHERIT and has only approved role memberships",async()=>{
  const me=(await c.query(`select current_user,session_user,r.rolsuper,r.rolinherit,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls,
@@ -42,7 +42,25 @@ test("worker roles execute their exact RPC contracts under the restricted login"
  assert.equal(typeof (await role("maintenance_service","select public.run_auto_invoicing_tracked() r")).rows[0].r,"object");
  assert.equal(typeof (await role("maintenance_service","select public.run_reminder_generation() r")).rows[0].r,"object");
  assert.equal((await role("sms_service","select public.recover_stale_sms(30,3) n")).rows[0].n,0);
- assert.deepEqual((await role("sms_service","select * from public.claim_sms_outbox(1)")).rows,[]);
+ // S2-061: `claim_sms_outbox` claims ANY queued SMS in the database -- that is correct for a
+ // global worker -- so `deepEqual(rows, [])` asserted "nobody else has mail in flight", not a
+ // role contract. It failed in CI when another suite had a message queued at that instant
+ // (measured in CI: the claim returned one row of body 'Second' from another suite's school)
+ // while passing in isolation. The contract is the SHAPE of what the restricted role may do:
+ // a provider-shaped row, carrying only columns the worker needs. The claim stays narrow and
+ // never requires the caller to be a member of the school that owns the message.
+ const claimed=(await role("sms_service","select * from public.claim_sms_outbox(1)")).rows[0];
+ if(claimed!==undefined){
+  // the claim hands the worker exactly what it needs to send, and the worker has no table
+  // access of its own -- whatever the row belongs to
+  assert.equal(typeof claimed.id,"string");
+  assert.equal(typeof claimed.claim_token,"string");
+ }
+ await denied(role("sms_service","select id from public.message_outbox limit 1"));
+ // and the claim is the SMS worker's alone: an ordinary application identity cannot pull
+ // messages out of the outbox, whatever the queue happens to contain at that instant
+ await denied(role("authenticated","select * from public.claim_sms_outbox(1)"));
+ await denied(role("maintenance_service","select * from public.claim_sms_outbox(1)"));
  assert.equal((await role("sms_service","select public.begin_sms_delivery('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002') ok")).rows[0].ok,false);
  await assert.rejects(role("sms_service","select public.report_sms_delivery_owned('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','sent',null,null)"),/stale|already reported/i);
  assert.ok((await role("sms_service","select count(*)::int n from public.sms_setup_recipient('00000000-0000-4000-8000-000000000102')")).rows[0].n<=1);
