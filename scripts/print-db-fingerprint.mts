@@ -13,7 +13,7 @@
  *
  *   npx tsx scripts/print-db-fingerprint.mts '<connection-string>'
  */
-import { databaseTarget } from "../src/lib/database-target.js";
+import { databaseTarget } from "../src/lib/database-target.ts";
 const url = (process.argv[2] ?? process.env.DATABASE_URL_UNPOOLED ?? "").trim();
 if (!url) {
   console.error("usage: npx tsx scripts/print-db-fingerprint.mts '<connection-string>'");

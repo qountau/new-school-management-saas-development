@@ -1,0 +1,28 @@
+{
+  "status": "verified",
+  "findings": [],
+  "hostedNeonEndpoint": true,
+  "pooledEndpoint": true,
+  "targetFingerprintVerified": true,
+  "role": {
+    "canLogin": true,
+    "noinherit": true,
+    "superuser": false,
+    "bypassRls": false,
+    "memberships": [
+      "authenticated",
+      "maintenance_service",
+      "settlement_service",
+      "sms_service"
+    ]
+  },
+  "implicitTableGrants": 0,
+  "rlsTables": 93,
+  "rlsEnabled": 93,
+  "tenantTablesOwnedByLogin": 0,
+  "privilegedFunctionsWithAppExecute": [
+    "public.settle_verified_gateway_order(text)"
+  ],
+  "migrationsApplied": 114,
+  "statementSafety": "single read-only transaction; no rows read from business tables, nothing written"
+}

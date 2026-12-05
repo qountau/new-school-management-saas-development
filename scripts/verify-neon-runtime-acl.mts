@@ -17,8 +17,8 @@
  */
 import "dotenv/config";
 import pg from "pg";
-import { databaseTarget, checkDatabaseTargets } from "../src/lib/database-target.js";
-import { assessAppExecutablePrivilegedFunctions } from "./lib/privileged-function-acl.mts";
+import { databaseTarget, checkDatabaseTargets } from "../src/lib/database-target.ts";
+import { assessAppExecutablePrivilegedFunctions } from "./lib/privileged-function-acl.ts";
 
 const url = (process.env.RUNTIME_DATABASE_URL ?? process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "").trim();
 const authUrl = (process.env.AUTH_DATABASE_URL ?? "").trim();

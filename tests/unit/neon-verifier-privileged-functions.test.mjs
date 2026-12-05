@@ -13,7 +13,7 @@ import { test } from "node:test";
 import {
   assessAppExecutablePrivilegedFunctions,
   APP_EXECUTABLE_ALLOWED,
-} from "../../scripts/lib/privileged-function-acl.mts";
+} from "../../scripts/lib/privileged-function-acl.ts";
 
 const row = (proname, app_exec, signature = proname) => ({ proname, signature, app_exec });
 
