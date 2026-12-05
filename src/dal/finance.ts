@@ -224,10 +224,15 @@ export async function expenseData(ctx: SchoolCtx, page: number) {
     return {
       categories: await rows<{ id: string; name: string }>(db, "select id, name from public.expense_categories where school_id = $1 order by lower(name)", [s]),
       total: (await one<{ n: number }>(db, "select count(*)::int as n from public.expenses where school_id = $1", [s]))?.n ?? 0,
-      list: await rows<{ id: string; description: string; vendor: string | null; amount: string; currency: string; incurred_on: string; status: string; category: string }>(db,
-        `select e.id, e.description, e.vendor, e.amount::text, e.currency, e.incurred_on, e.status, c.name as category from public.expenses e
-         join public.expense_categories c on c.school_id = e.school_id and c.id = e.category_id where e.school_id = $1
-         order by e.incurred_on desc, e.created_at desc limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`, [s]),
+      pending: (await one<{ n: number }>(db, "select count(*)::int as n from public.expenses where school_id = $1 and status = 'pending'", [s]))?.n ?? 0,
+      list: await rows<{ id: string; description: string; vendor: string | null; amount: string; currency: string; incurred_on: string; status: string; category: string; recorded_by: string; recorder_name: string | null; rejection_reason: string | null }>(db,
+        `select e.id, e.description, e.vendor, e.amount::text, e.currency, e.incurred_on, e.status, c.name as category,
+                e.recorded_by, p.full_name as recorder_name, e.rejection_reason
+           from public.expenses e
+           join public.expense_categories c on c.school_id = e.school_id and c.id = e.category_id
+           left join public.profiles p on p.id = e.recorded_by
+          where e.school_id = $1
+          order by (e.status = 'pending') desc, e.incurred_on desc, e.created_at desc limit ${PAGE_SIZE} offset ${(page - 1) * PAGE_SIZE}`, [s]),
     };
   });
 }

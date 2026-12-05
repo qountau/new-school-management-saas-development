@@ -10,6 +10,7 @@ export const PERMISSIONS = [
   { key: "audit.view", module: "administration", description: "View the school audit log" },
   { key: "documents.manage", module: "students", description: "Upload and remove student documents" },
   { key: "documents.view", module: "students", description: "View student documents" },
+  { key: "finance.approve_expense", module: "finance", description: "Approve or reject expenses recorded by others" },
   { key: "finance.approve_refund", module: "finance", description: "Reverse payments and approve refunds" },
   { key: "finance.manage_expenses", module: "finance", description: "Record and void expenses" },
   { key: "finance.manage_fees", module: "finance", description: "Manage fee structures, invoices and adjustments" },
@@ -38,7 +39,7 @@ const ALL = PERMISSIONS.map((permission) => permission.key) as PermissionKey[];
 export type RoleTemplate = { key: string; name: string; description: string; permissions: PermissionKey[] };
 export const ROLE_TEMPLATES: RoleTemplate[] = [
   { key: "school_owner", name: "School Owner", description: "Canonical provisioned role template.", permissions: ALL },
-  { key: "headmaster", name: "Headmaster / Headmistress", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.correct", "attendance.record", "attendance.view", "audit.view", "documents.manage", "documents.view", "finance.approve_refund", "finance.view", "guardians.manage", "members.manage", "messages.send", "reports.export", "reports.view", "results.approve", "results.view", "staff.manage", "staff.view", "students.archive", "students.create", "students.update", "students.view"] },
+  { key: "headmaster", name: "Headmaster / Headmistress", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.correct", "attendance.record", "attendance.view", "audit.view", "documents.manage", "documents.view", "finance.approve_expense", "finance.approve_refund", "finance.view", "guardians.manage", "members.manage", "messages.send", "reports.export", "reports.view", "results.approve", "results.view", "staff.manage", "staff.view", "students.archive", "students.create", "students.update", "students.view"] },
   { key: "school_admin", name: "School Administrator", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.record", "attendance.view", "documents.manage", "documents.view", "guardians.manage", "members.manage", "messages.send", "reports.view", "settings.manage", "staff.manage", "staff.view", "students.archive", "students.create", "students.update", "students.view"] },
   { key: "academic_officer", name: "Academic Officer", description: "Canonical provisioned role template.", permissions: ["academics.manage", "academics.view", "announcements.manage", "attendance.correct", "attendance.view", "messages.send", "reports.view", "results.approve", "results.enter_marks", "results.view", "students.view"] },
   { key: "teacher", name: "Teacher", description: "Canonical provisioned role template.", permissions: ["academics.view", "attendance.record", "attendance.view", "results.enter_marks", "results.view", "students.view"] },

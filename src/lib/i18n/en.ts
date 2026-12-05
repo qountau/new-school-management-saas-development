@@ -141,7 +141,7 @@ export const en = {
   "fin.print": "Print", "fin.reverse": "Reverse payment", "fin.reverseTitle": "Reverse this payment", "fin.reverseHint": "The payment stays on record as reversed and the invoice balance is restored.",
   "fin.reverseKind": "Type", "fin.kind.reversal": "Reversal (entered in error)", "fin.kind.refund": "Refund to payer", "fin.refundReference": "Provider refund reference", "fin.refundReferenceHint": "Required for a refund: the M-Pesa or bank transaction that returned the money. Use Reversal for an entry made in error.", "fin.balancesHint": "Students with unpaid invoices, largest first.",
   "fin.studentsOwing": "Students owing", "fin.guardianPhone": "Guardian phone", "fin.openInvoices": "Open invoices", "fin.noBalances": "No outstanding balances", "fin.noBalancesHint": "Every issued invoice is fully paid.",
-  "fin.expensesHint": "School spending. Expenses are voided, never deleted.", "fin.addExpenseCategory": "Add category", "fin.addExpense": "Record expense", "fin.vendor": "Vendor", "fin.voidExpense": "Void expense",
+  "fin.expensesHint": "School spending. An expense is a request until someone else approves it; only approved expenses count as spending.", "fin.approveExpense": "Approve", "fin.rejectExpense": "Reject", "fin.approveHint": "Recorded by", "fin.awaitingApproval": "Waiting for approval", "fin.cannotApproveOwn": "You recorded this — someone else must approve it.", "fin.rejectReason": "Why is this rejected?", "fin.decisionDone": "Decided", "fin.addExpenseCategory": "Add category", "fin.addExpense": "Record expense", "fin.vendor": "Vendor", "fin.voidExpense": "Void expense",
   "fin.noExpenses": "No expenses recorded", "fin.noExpensesHint": "Record an expense to start tracking spending.", "fin.noExpenseCategories": "Add an expense category first.",
 
   // staff
@@ -285,7 +285,7 @@ export const en = {
 
   // enumerations
   "status.active": "Active", "status.pending": "Pending", "status.suspended": "Suspended", "status.closed": "Closed", "status.inactive": "Inactive", "status.paid": "Paid", "status.partially_paid": "Partially paid",
-  "status.unpaid": "Unpaid", "status.overdue": "Overdue", "status.void": "Void", "status.voided": "Voided", "status.recorded": "Recorded", "status.confirmed": "Confirmed", "status.reversed": "Reversed",
+  "status.unpaid": "Unpaid", "status.overdue": "Overdue", "status.void": "Void", "status.voided": "Voided", "status.recorded": "Recorded", "status.approved": "Approved", "status.confirmed": "Confirmed", "status.reversed": "Reversed",
   "status.present": "Present", "status.absent": "Absent", "status.late": "Late", "status.excused": "Excused", "status.on_leave": "On leave", "status.terminated": "Terminated", "status.transferred": "Transferred",
   "status.graduated": "Graduated", "status.withdrawn": "Withdrawn", "status.archived": "Archived", "status.enrolled": "Enrolled", "status.promoted": "Promoted", "status.repeated": "Repeated", "status.completed": "Completed",
   "status.left": "Left", "status.submitted": "Submitted", "status.under_review": "Under review", "status.accepted": "Accepted", "status.rejected": "Rejected", "status.removed": "Removed",
