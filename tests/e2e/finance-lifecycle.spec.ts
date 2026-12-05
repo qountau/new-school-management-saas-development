@@ -96,6 +96,10 @@ test("a refund-required charge can only be completed by the headmaster",async({b
  await expect(accountant.getByRole("button",{name:/confirm refund completed/i})).toHaveCount(0);
 
  const head=await browser.newPage();await login(head,E2E_ROLE_USERS.headmaster,E2E_ROLE_PASSWORD);await head.goto(href);
+ // staged assertions: if the page did not render for the headmaster at all, say so here rather
+ // than failing on the button and leaving the cause ambiguous
+ await expect(head.getByRole("heading",{name:/Review pay999999/})).toBeVisible();
+ await expect(head.getByText(/refund required/i).first()).toBeVisible();
  await expect(head.getByRole("button",{name:/confirm refund completed/i})).toBeVisible();
  await head.getByLabel("Provider refund reference").fill("E2E-MPESA-REF-1");
  await head.getByRole("button",{name:/confirm refund completed/i}).click();
