@@ -801,6 +801,71 @@ have permanent coverage**; no scenario depends on a `.cache/` script any more.
 Production/provider acceptance remains **NOT VERIFIED** — no deploy, no real provider payment, no secret
 rotation was performed.
 
+## Session 6 final deliverables
+
+### A. Final audit summary
+
+| Field | Value |
+|---|---|
+| Starting SHA | `b4b0732` (origin/master `e78b6c6` — PR #37 already merged, trees identical) |
+| Final SHA | `fbfb9e4` |
+| Issues discovered this session | **4** — S2-028 (test integrity), S2-029 (missing contract coverage), S2-030 (unpinned double-charge barriers), S2-031 (unpinned split×reversal invariant) |
+| Real defects repaired | **1** — S2-028: my own S2-026 regression test was time-of-day dependent and was failing `test:db` at session start |
+| Coverage gaps closed | **3** — S2-029 (8 tests), S2-030 (2 tests), S2-031 (1 test) |
+| No-defect findings proven | **2** — the double-credit path (S2-031) and the double platform charge (S2-030) are both correctly blocked; now pinned |
+| Regression tests added | **11** new + **1** rewritten |
+| Previously repaired behaviours revalidated | S2-001…S2-008 (new single-file contract), S2-022 containment, S2-025 reversal, S2-026 timezone, plus all 12 adversarial scenarios mapped to permanent tests |
+| Migrations | **102** (unchanged — no production change was required this session) |
+| `test:db` | 388 → **399** |
+
+### B. Issue closure table (this session)
+
+| Issue | Severity | Root cause | Files changed | Regression test | Final status |
+|---|---|---|---|---|---|
+| **S2-028** | Medium | the S2-026 test asserted two timezones disagree using a pair (UTC+3 vs UTC+14) whose dates coincide for 781/1440 minutes of every day | `tests/db/fee-engine.test.mjs` | fee-engine (rewritten, behavioural) | **VERIFIED** |
+| **S2-029** | Medium | S2-001…S2-008 had no single executable contract; S2-003 had no test at all | `tests/db/section2-protected-contracts.test.mjs` (new) | 8 tests | **VERIFIED** |
+| **S2-030** | Medium | three barriers against a double charge on an already-paid platform invoice, none tested | `tests/db/platform-settlement.test.mjs` | +2 | **VERIFIED** |
+| **S2-031** | Medium | the S2-001 split × S2-025 reversal intersection was untested (no defect found) | `tests/db/section2-money-integrity.test.mjs` | +1 | **VERIFIED (no defect)** |
+
+### C. Protected-feature verification
+
+Every one proven by a **saboteur**, i.e. the protection was removed and the test was observed to fail before restoring:
+
+| Protection | Saboteur applied | Result |
+|---|---|---|
+| S2-003 no `paid` invoice status | added `'paid'` to the CHECK | **2 tests red** |
+| S2-004 no `CRON_SECRET` fallback | reintroduced the `?? CRON_SECRET` fallback | **1 test red** |
+| S2-002 idempotency isolation | deleted the cross-invoice guard | **1 test red** |
+| S2-030 double platform charge | removed `_platform_apply_payment`'s status guard | **2 tests red** |
+| S2-030 preserved charge | disabled the `invoice_not_open` branch | **1 test red** |
+| S2-031 surplus re-credit | removed the confirmed-status and evidence-match guards | **1 test red** |
+| S2-026 school-local date | reverted to `current_date` **at 06:18 UTC** | **1 test red** (the old test passed at this hour) |
+
+### D. Test execution matrix
+
+See the Session 6 close-out table above: **13 of 14 gates PASS**, `verify:neon-runtime` **BLOCKED_ENVIRONMENT**.
+
+### E. Remaining risks — classified
+
+- **Unresolved code defects:** **none** in Section 2. No Critical, High or Medium money-integrity defect is open.
+- **Infrastructure/environment blockers:** `verify:neon-runtime` — requires a non-production hosted Neon test branch plus `RUNTIME_DATABASE_URL`. No hosted endpoint exists in this sandbox; the verifier correctly refuses local evidence.
+- **External provider limitations:** the real AzamPay signature algorithm, callback format and refund API cannot be exercised without a sandbox account. Server-side polling is the only settlement path by design.
+- **Owner-only operational acceptance:** `auth:preflight`'s `DATABASE_TARGET_FINGERPRINT`; AzamPay sandbox end-to-end; Vercel deployment pipeline; legacy `enc:v1` secret rotation (`npm run secrets:reencrypt`).
+- **Deliberately deferred:** the `gateway_orders.provider` CHECK still permits the retired `'selcom'`. Proven unreachable (schools hold only `SELECT`; every order comes from a SECURITY DEFINER function with an `'azampay'` literal; `payment_gateways` forces `azampay`). Tightening it is a one-line forward migration with no behavioural change; not smuggled into a test-only session.
+- **Production/provider acceptance:** **NOT VERIFIED**, unchanged and by instruction.
+
+### F. Final change record
+
+| File | Change |
+|---|---|
+| `tests/db/fee-engine.test.mjs` | S2-026 test rewritten to be clock-independent and behavioural |
+| `tests/db/section2-protected-contracts.test.mjs` | **new** — 8 tests covering S2-002/003/004/005/006/008 |
+| `tests/db/platform-settlement.test.mjs` | +2 tests (S2-030) |
+| `tests/db/section2-money-integrity.test.mjs` | +1 test (S2-031) |
+| `docs/audit-loop/SECTION-2-CONTINUATION-LEDGER.md` | §A baseline, §B S2-028…S2-031, §C session log, §D3 time model, 12-scenario mapping, gate sweep, this section |
+
+**No new migrations** (none were required — every finding this session was a test-integrity or coverage gap, not a code defect). **No uncommitted changes.** Commits `d6850ca`, `ca810c4`, `f844201`, `fbfb9e4` are pushed to `arena/d5b46d4e-new-school-management-saas-dev` and await review.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
