@@ -47,15 +47,22 @@ export async function GET(req: NextRequest) {
   const perSchool = int(process.env.RECONCILE_PER_SCHOOL, 3);
   const limiter = createRunLimiter({ ...DEFAULT_RUN_BUDGET, maxCalls: maxOrders });
 
+  // S2-024: token cleanup is housekeeping and is INDEPENDENT of reconciling
+  // money. Failing the whole run here meant a cleanup error (a lock, a transient
+  // failure on the token table) stopped every pending settlement from being
+  // reconciled -- the same "unrelated concern kills the money path" class as
+  // S2-021/S2-022, but at the route level. Cleanup failure is logged and reported
+  // in the tally; reconciliation proceeds regardless.
+  let cleanupOk = true;
   try {
-    // 🟢 PERMANENT FIX: Using withSettlementRole instead of raw pool.query
-    // 🟢 PERMANENT FIX: Removed .catch(() => undefined) to prevent silent failures
+    // PERMANENT FIX: Using withSettlementRole instead of raw pool.query
+    // PERMANENT FIX: Removed .catch(() => undefined) to prevent silent failures
     await withSettlementRole((c) =>
       c.query("select public.cleanup_settlement_tokens()")
     );
   } catch (cleanupError) {
-    logWorkerFailure("platform-sync-cleanup",cleanupError);
-    return NextResponse.json({ error: "Platform sync cleanup failed" }, { status: 500 });
+    cleanupOk = false;
+    logWorkerFailure("platform-sync-cleanup", cleanupError);
   }
 
   const claimed = await withSettlementRole((c) =>
@@ -64,7 +71,7 @@ export async function GET(req: NextRequest) {
     ),
   ).then((r) => r.rows);
 
-  const tally = { claimed: claimed.length, settled: 0, already_paid: 0, needs_review: 0, failed: 0, pending: 0, errors: 0, deferred: 0 };
+  const tally = { claimed: claimed.length, settled: 0, already_paid: 0, needs_review: 0, failed: 0, pending: 0, errors: 0, deferred: 0, cleanup_failed: !cleanupOk };
 
   for (const order of claimed) {
     if (!(await limiter.acquire())) { tally.deferred++; continue; }   // lease expires; picked up next run

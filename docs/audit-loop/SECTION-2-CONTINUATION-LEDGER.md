@@ -509,6 +509,195 @@ skipped for a day is not retried automatically for that period — `_apply_late_
 no gap. That is a money-path correctness issue, even though unlike S2-021 nothing is lost that was already
 committed.
 
+### S2-023 — the 12-scenario evidence could not outlive the sandbox (verification durability)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** (process/integrity, not runtime: exit condition 4 was satisfiable only inside one agent session) |
+| Original problem | Section 2 exit condition 4 requires reproducible evidence for the 12 adversarial scenarios. The R1 evidence was recorded as eight probe scripts under `.cache/` — and `.cache/` is **git-excluded** (`.git/info/exclude:8`), so none of it is in the repository. A future session inherits a ledger claiming PASS with no way to re-run it. Re-running all eight against current `master` confirmed the results still hold, but that confirmation lived only in a terminal. |
+| Affected files | `tests/db/section2-settlement-concurrency.test.mjs` (new), `tests/s8n/section2-settlement-concurrency.test.mjs` (new), `package.json` (`test:concurrency`), this ledger |
+| Root cause | Evidence was captured as **transcripts** instead of **executable tests**. The `.cache/` probes were never promoted because every `tests/db/` suite runs in one rolled-back transaction, and a single-connection suite physically cannot observe a lock held by another session — so the hardest scenario had no home. |
+| Remediation | Two suites, split by what each can actually prove. (1) `tests/db/section2-settlement-concurrency.test.mjs` — single-session proofs that belong in the fast rolled-back suite: single-use token, allocation cap, replay idempotency, over-balance preservation, and a full rounding grid. (2) `tests/s8n/section2-settlement-concurrency.test.mjs` + `npm run test:concurrency` — the existing migration-harness pattern (create disposable DB, migrate, probe, drop) so fixtures can be **committed** and a genuine second session can observe a genuine lock. |
+| Regression test | 8 new permanent tests (5 + 3). Promoted from the git-excluded probes, so scenarios 7 and 10 are now reproducible from the repository alone. |
+| Verification | `test:db` **381 → 386**; `test:concurrency` **3/3**; `typecheck`, `lint`, `test` 245, `test:auth` 13, `test:storage` 9 all exit 0. |
+| Commit | see §C session entry 10 |
+| Status | **VERIFIED** |
+
+**A test I had to weaken, and why that is the honest outcome.** My first cross-session test asserted
+"an uncommitted settlement blocks a second session **on the invoice row**". I sabotaged the migration source
+(removing the invoice-level `FOR UPDATE` from `20261203000052`) and re-ran: the test **still passed**,
+because the settlement also updates `gateway_orders` and `payments`, whose row locks are held for the rest of
+the transaction. So that test proves *serialisation against an in-flight settlement*, not the invoice row
+specifically. I renamed it to match what it proves and added a **structural** test that does fail when the
+lock is deleted — verified both directions:
+
+| Saboteur | Structural test | Serialisation test |
+|---|---|---|
+| invoice `FOR UPDATE` deleted from the migration | **FAILS** (correct) | still passes (row locks elsewhere) |
+| migration restored | passes | passes |
+
+**A claim I had to correct in my own earlier record.** S2-016 was written up as "**no** zero or negative
+installment" on the strength of 15 hand-picked cases. Sweeping the full grid shows the algorithm splits in
+integer **cents**, so the **sum is always exact** and no part is ever negative — but it emits **zero-value**
+installments whenever `total_cents < count`:
+
+| count | smallest totals that produce a zero-value installment |
+|---|---|
+| 3 | 0.01, 0.02 |
+| 7 | 0.01 … 0.05 |
+| 11, 13 | 0.01 … 0.05, 0.10 |
+| 24 | 0.01 … 0.05, 0.10, 0.20 |
+
+The earlier "never zero" statement was **wrong** and is corrected in the test comment. It is recorded as a
+**documented limitation, not repaired**: such a plan is only reachable for economically negligible invoices
+(a sub-cent per installment) and `_invoice_engine` skips `total <= 0`, while changing the split algorithm
+would alter a protected, finance-sensitive calculation for no real-world benefit. **S2-016 stays
+`NOT_A_DEFECT_WITH_EVIDENCE` on its money claim (exact sums, no drift, no negative), with the zero-installment
+edge now stated explicitly rather than denied.**
+
+### S2-024 — a housekeeping failure aborted the whole money-reconciliation run
+| Field | Detail |
+|---|---|
+| Severity | **High** (money path: pending settlements simply stop being reconciled, with no alert) |
+| Original problem | `src/app/api/cron/platform-sync/route.ts` begins each run by deleting expired settlement tokens. That cleanup was wrapped in `try/catch`, and the catch did `return NextResponse.json({error}, {status: 500})`. The catch was correct — it replaced an earlier `.catch(() => undefined)` that hid failures entirely — but it made housekeeping **fatal to the run**: a lock on `settlement_verifications` or one transient error stopped every pending platform settlement from being reconciled until the next hourly run, and the ledger would show an ordinary-looking 500. |
+| Affected files | `src/app/api/cron/platform-sync/route.ts` |
+| Root cause | Two independent concerns in one failure domain. The loop below is carefully per-order contained (`try/catch` around each `reconcilePlatformOrder`), so the *money* work was already isolated — only the housekeeping call could take the run down. This is the same class as **S2-021/S2-022** (one school's error aborting the sweep), one layer up: in the route rather than in the PL/pgSQL. |
+| Remediation | Cleanup failure is logged via `logWorkerFailure` and reported as `cleanup_failed: true` in the run tally, then reconciliation **proceeds**. Nothing is swallowed (the original defect) and nothing unrelated is fatal (this one). |
+| Regression test | `tests/unit/section2-worker-isolation.test.mjs` (3 tests): cleanup failure must not return a 5xx or return early; the failure must still be logged; and each per-order reconciliation must stay inside a `try` block so the property cannot silently regress. |
+| Bite evidence | Reverted the route to `HEAD`: **2 of 3 tests red**. Restored the fix: **3/3 green**. |
+| Verification | `unit` **245 → 248**, `test:db` 386, `test:concurrency` 3, `test:auth` 13, `test:storage` 9, `typecheck`, `lint`, `build` all exit 0. |
+| Status | **VERIFIED** |
+
+**Checked and found already correct (no change).** The other five cron routes (`invoices`, `reminders`, `sms`,
+`platform-renewals`, `late-fees`) wrap a *single* RPC and return 500 on failure — correct there, because the
+entire run is one unit and there is no later work to protect. `invoices`, `reminders` and `late-fees` are
+already school-isolated inside SQL by S2-021/S2-022.
+
+**Area G (logging/secrets) re-checked, no defect.** No payment path logs a token, secret, key, phone or email;
+the school webhook logs only `Buffer.byteLength` and explicitly documents why the payload is never logged.
+
+### S2-025 — a refunded invoice was silently unpayable (gap in coverage, not in code)
+| Field | Detail |
+|---|---|
+| Severity | **Medium** — the behaviour was already correct; the *contract* was unpinned, so the next edit could break it without any test noticing |
+| Original problem | Area E (refunds/reversals) re-audited end to end. `reverse_payment` flips `payments.status` to `reversed` and inserts into `payment_reversals`, but does **not** touch `payment_allocations` — that is the append-only audit trail. The balance is restored only because `invoice_balances` sums allocations `where p.status = 'confirmed'`. Probe: balance 0 → 10000 → 0 with a successful re-payment, i.e. the code is right. But `section1-cycle-r4` only pinned that a refunded payment **blocks void_invoice**; `security.test` pins permission and double-reversal. **Nothing asserted that a reversed invoice becomes payable again.** |
+| Affected files | `tests/db/section2-money-integrity.test.mjs` (+1 test) |
+| Root cause | The reversal path was tested for *authorisation* and for *blocking void*, but not for the money consequence that matters to a bursar: after a refund the parent owes the money again and can pay it. A future change to the balance view, or `record_payment` counting raw allocations, would break that silently in one direction and could double-count money in the other. |
+| Remediation | No production change — correct as written. Added a permanent test asserting both directions: balance 0 → full (reversed payment stops counting, allocation **retained** for audit) → 0 again via a second accepted payment, with both allocations present and only the confirmed one counting. |
+| Bite evidence | Replaced `invoice_balances` with a copy that drops the `p.status = 'confirmed'` filter: **2 tests red** (this one plus the existing integrity suite's invariant). Restored the view: **21/21 green**. |
+| Verification | `tests/db/section2-money-integrity.test.mjs` 20 → **21**; full `test:db` below. |
+| Status | **VERIFIED** |
+
+**Session 5 close-out — full gate sweep at `HEAD`**
+
+| Command | Environment | Result | Notes |
+|---|---|---|---|
+| `npm run typecheck` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run lint` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run test` | Node 22.22.3 | **PASS** 248/248 | was 245; +3 for S2-024 |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 388/388 | was 381; +5 S2-023, +1 S2-025 |
+| `npm run test:auth` | disposable PG | **PASS** 13/13 | |
+| `npm run test:storage` | disposable PG | **PASS** 9/9 | |
+| `npm run test:migrations` | disposable PG (creates/drops DB) | **PASS** exit 0 | fresh-DB path |
+| `npm run test:migrations:populated` | disposable PG | **PASS** exit 0 | upgrade path |
+| `npm run check:rls` | disposable PG | **PASS** exit 0 | |
+| `npm run audit:rls` | disposable PG | **PASS** exit 0 | |
+| `npm run runtime:preflight` | least-privilege login | **PASS** exit 0 | |
+| `npm run auth:preflight` | disposable PG | **PASS** exit 0 | |
+| `npm run build` | Node 22.22.3 | **PASS** exit 0 | |
+| `npm run test:concurrency` | **disposable PG (creates/drops its own DB)** | **PASS** 3/3 | new gate, S2-023 |
+| `npm run verify:neon-runtime` | hosted Neon | **BLOCKED_ENVIRONMENT** exit 2 | `not_a_hosted_neon_endpoint` — no hosted endpoint in the sandbox. Owner-only acceptance. |
+
+Production/provider acceptance remains **NOT VERIFIED** (no deploy, no real provider call performed).
+
+### Areas re-audited with no defect found (evidence recorded so it is not re-litigated)
+
+**A — payment/provider trust.** Re-walked both webhook routes. Secret handling fails closed (503 when
+unconfigured), the school secret can never fall back to `CRON_SECRET`, bodies are measured in **bytes**, and
+the school callback is deliberately *non-authoritative* — the body is never persisted or acted on, and never
+logged (only `byteLength`), because it may carry phone numbers and transaction ids. Server-side polling is the
+only settlement path. Unchanged from Sessions 3-4; no drift.
+
+**F — entitlements/quotas.** Both capacity counters are guarded **atomically** at the SQL level, not by
+read-then-write:
+
+| counter | guard |
+|---|---|
+| students | `insert … on conflict do update … where active_students + p_delta <= max_students returning school_id into v_ok` |
+| staff | same shape |
+| sms | same shape, keyed `(school_id, usage_month)` |
+
+The plpgsql variables are read **after** the locking upsert, so a concurrent request cannot pass on a stale
+count (consistent with `quota-integrity.test.mjs`'s real two-session `Promise.allSettled`). Quota release on
+failure was re-probed: a `failed` SMS returns the reservation to 0, while `ambiguous` **stays counted** —
+correct, because the provider may already have been paid. Both directions already pinned by
+`quota-integrity.test.mjs:19`, so no new test was needed.
+
+**C — state machines (gateway orders).** `gateway_orders_status_check` allows
+`pending|processing|paid|failed|cancelled|expired|refunded`. One latent gap: the `provider` check still permits
+the **retired** `'selcom'`, because `20261130000001` migrated rows and switched `create_gateway_order()` to a
+hardcoded `'azampay'` literal but did not tighten the constraint. Probed for reachability and found **none**:
+`authenticated` holds only `SELECT` on the table (a direct insert is refused `42501`), every order is created by
+the SECURITY DEFINER function with the literal, and `payment_gateways_provider_check` is `provider = 'azampay'`,
+so a school cannot even configure the retired provider. Recorded as a documented latent constraint gap,
+**not** a live defect — tightening it is a one-line forward migration with no behavioural change, deferred
+rather than smuggled into this cycle.
+
+### S2-026 — late fees evaluate "today" in UTC, not the school's timezone
+| Field | Detail |
+|---|---|
+| Severity | **Low-Medium** — off-by-one-day penalty timing, no money is lost or duplicated, self-correcting (the sweep runs daily) |
+| Found by | area **G** (background jobs / time) sweep, which was the least-exercised area in R1 |
+| Original problem | `run_late_fees_all(p_on date default current_date)` runs from the 03:30 **UTC** cron with no argument, so `p_on` is the server's `current_date`. The server default is `Etc/UTC`, verified by `show timezone`. Dar es Salaam is **UTC+3**, so `current_date` at 03:30 UTC is the **previous** calendar date there. `_apply_late_fees` then compares `b.due_on + v_rule.grace_days < p_on`, so a penalty that should apply "today" in the school's own day is postponed by one day, and the penalty day-count (`v_start`) is computed one day early. |
+| Affected files | `public.run_late_fees_all(date)` / `public._apply_late_fees(uuid,uuid,date)`; contrast `invoice_balances`, which *does* use `(now() at time zone 'Africa/Dar_es_Salaam')::date` |
+| Root cause | Two different notions of "today" in one system: the balance/overdue machinery uses a **fixed** Dar es Salaam expression, while the late-fee sweep uses **session-dependent** `current_date`. Demonstrated directly: `set timezone='Pacific/Kiritimati'` moves `current_date` to 2026-12-05 while the fixed expression stays 2026-12-04. `school_settings.timezone` exists and the **UI** honours it (`todayIn(ctx.settings.timezone)`, `formatDateTime(..., timezone)`), but **no SQL** reads it — the finance SQL hardcodes `Africa/Dar_es_Salaam`. So the column is decorative for penalty timing. |
+| Why not repaired in this cycle | `20261203000057` (the S2-022 containment fix) rebuilds `run_late_fees_all` *including its signature and default*, so changing the default date expression is a **body change to a just-verified money function**. That must be done deliberately, with the S2-022 per-school containment preserved and the whole gate sweep re-run — not as a drive-by in an unrelated cycle. Also latent: `_apply_late_fees` is `revoke`d from `authenticated`, so no school can supply its own `p_on` and the exposure is bounded to the cron's own clock. |
+| Status | **VERIFIED** (fixed in cycle 2 of this session, below) |
+
+**Live exponent note.** The lag only bites for UTC hours **21:00-23:59**, where Dar has already rolled over to the
+next day. The cron fires at 03:30 UTC (06:30 Dar), when the two dates **agree** — so today's production
+behaviour is unaffected. The bug is real but currently dormant; it becomes live if the schedule moves earlier or
+the platform is offered to schools west of UTC+3.
+
+### S2-026 — FIXED: late fees now use each school's own local date
+| Field | Detail |
+|---|---|
+| Migration | `db/migrations/20261203000058_late_fee_school_local_date.sql` (forward only, **102nd** migration) |
+| Change | `p_on date default current_date` → `p_on date default null`, and the loop resolves `v_on := coalesce(p_on, (now() at time zone v_tz)::date)` **per school**, with `v_tz` read from `school_settings.timezone` (fallback `Africa/Dar_es_Salaam`). Inside the loop, `v_tz` is reset to null each iteration so one school can never inherit another's zone. An explicit `p_on` still wins, so backfills and tests remain able to pin a date exactly. |
+| Contract preserved | **S2-022's per-school `begin … exception when others` containment is reproduced intact.** This mattered concretely: my first version of the migration changed the loop to `for v_school, v_tz in`, and the S2-022 regression test — which anchors on the loop header — went **red**. Rather than relax the protected test, I restored the original loop shape and looked the timezone up *inside* the loop. A comment containing the literal anchor text also had to be reworded, because the test scans the function body. |
+| Regression test | `fee-engine` +1 (36 total). Structural: default is no longer `current_date`, the per-school `at time zone v_tz` and the fallback are both present, and the S2-022 handler survives. Behavioural: an explicit date is honoured exactly, and the OLD vs NEW expressions are compared under two session timezones — they agree under UTC (the dormant case) and **diverge** under `Pacific/Kiritimati`, which is precisely the bug. |
+| Bite evidence | Reverted the applied function to `default current_date` + `v_on := coalesce(p_on, current_date)`: **1 test red** (`fee-engine` 35/36). Restored: **36/36**. |
+| Migration verification | `test:migrations` PASS — *39 prerequisite/base + 63 upgrade, canonical contract, idempotent re-run*; `test:migrations:populated` PASS. Applied to a rebuilt database: **102 migrations**. The runner's checksum guard fired when I edited the file *after* applying it locally, which is correct — I rebuilt the dev DB instead of bypassing the guard. |
+| Why one date per school, not one date per run | The sweep spans schools that may sit in different zones. A single run-level date would apply the same calendar day everywhere and re-introduce the bug for any school not in the operator's zone. |
+| Status | **VERIFIED** |
+
+**Session 5 outcome — 5 findings, 4 defects fixed, 1 coverage gap closed**
+
+| Issue | Severity | Finding | Outcome | Commit |
+|---|---|---|---|---|
+| **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by any later session | two permanent suites + a new `test:concurrency` gate; 8 tests | `45c0632` |
+| **S2-024** | High | a settlement-token **cleanup** failure returned 500 and skipped the whole platform reconciliation run | cleanup failure logged + reported in the tally, reconciliation proceeds; 3 tests, verified red when reverted | `c98e97e` |
+| **S2-025** | Medium | a reversed (refunded) invoice must be re-payable — behaviour already correct, but **nothing pinned it** | 1 test covering both directions; verified red when the balance view's confirmed-filter is removed | `d79da90` |
+| **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` (UTC), not the school's timezone | forward migration `…000058`, per-school local date; 1 test comparing old vs new expression | `96343b2` |
+| **S2-027** | — | *test hygiene*: the new concurrency suite passed only because an earlier file had enabled online payments | suite now declares its own gateway fixtures; passes from a freshly migrated DB | `96343b2` |
+
+**Numbers.** Migrations **101 → 102**. `test:db` **381 → 388**. `test` **245 → 248**. New gate
+`test:concurrency` **3/3**. Every one of the 14 declared gates re-run at final `HEAD`: 13 PASS,
+`verify:neon-runtime` BLOCKED_ENVIRONMENT (no hosted endpoint in the sandbox) — unchanged and owner-only.
+
+**Three corrections to my own earlier record**, all now in the ledger rather than quietly fixed:
+the "blocks on the invoice row" test claim (it proves serialisation, not that row), S2-016's "no zero
+installment" (zero-value installments do occur when `total_cents < count`; sums remain exact), and the
+concurrency suite's hidden dependency on ambient DB state.
+
+**Two places where a protected contract corrected my fix, not the reverse.** The S2-022 regression test went
+red when I widened the late-fee loop header, so I restored the loop shape and looked the timezone up inside it;
+and the runner's checksum guard refused my post-application edit of the new migration, so I rebuilt the
+database instead of bypassing it.
+
+**Still open / not verifiable here:** production and provider acceptance (real AzamPay sandbox contract,
+signature and callback format) remain **NOT VERIFIED** — owner-only. `auth:preflight`'s
+`DATABASE_TARGET_FINGERPRINT` check remains OWNER_ACTION_REQUIRED.
+
 ## C. Session-by-session activity log
 
 ### Session 1 — 2026-12-04 14:51 UTC (continuation)
@@ -740,6 +929,27 @@ handler, so one school's error denied penalties to every later school — with n
 already had the pattern, which is what made the omission visible. Fixed in `20261203000057`; the precedent
 is now itself protected by a test. `test:db` **381/381**.
 
+**Session 5 — 2026-12-03 (continuation; completion-condition audit)**
+
+**Cycle 1 — Reconcile.** `origin/master` had advanced to **`2e68c58`** (PR #36 merged). `HEAD` `985154d` is
+an ancestor of it and `git diff --stat HEAD origin/master` is empty, so the tree is identical to master and
+nothing needed integrating. 101 migrations on disk and applied. Node 22.22.3, PG 16.16 on :55432.
+
+**Cycle 2 — Baseline.** All exit 0: `typecheck`, `lint`, `test` 245/245, `test:db` 381/381, `test:auth` 13/13,
+`test:storage` 9/9.
+
+**Cycles 3-6 — Completion-condition audit, not another defect hunt.** I checked the 12 exit conditions against
+the repository rather than against my own notes. Every R1 probe still exists and still reproduces (all eight
+re-run against current master: settlement idempotency, concurrency, denial matrix, cron overlap, unmatched
+guards, arithmetic, subscription attack, quota race — all PASS; the "Already resolved" lines are the *intended*
+negative assertions at the end of that probe, not failures).
+
+**Cycles 7-12 — Repair/Verify → S2-023.** Found that the evidence for exit condition 4 lived entirely in
+`.cache/`, which is **git-excluded** — so the claim could not be re-verified by any future session. Promoted the
+hardest scenarios to permanent tests, splitting them by what each environment can actually prove: a fast
+single-session suite inside `test:db`, and a new `npm run test:concurrency` gate that owns a disposable
+migrated database so fixtures can be committed and two real sessions can race. 8 new tests.
+
 **Multi-tenant sweep audit — complete.** All three batch jobs that iterate schools have now been checked
 for per-tenant containment: `run_auto_invoicing` (already correct, now guarded by a test),
 `run_reminder_generation` (S2-018/S2-020/S2-021) and `run_late_fees_all` (S2-022). The remaining cron jobs
@@ -818,13 +1028,14 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | `npm run typecheck` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run lint` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm test` | Node 22.22.3 | **PASS** 245/245 | unit suite | — |
-| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 381/381 | +15 tests this session (reminders ×9, attribution ×4, fee-engine ×2) | — |
+| `npm run test:db` | disposable PG 16.16 :55432 | **PASS** 388/388 | +20 tests across Session 4-5 | — |
 | `npm run test:auth` | same | **PASS** 13/13 | — | — |
 | `npm run test:storage` | same | **PASS** 9/9 | — | — |
 | `npm run test:migrations` | disposable PG 16 (creates/drops DBs) | **PASS** (exit 0) | fresh + upgrade to **101**; canonical contract + idempotent re-run | — |
 | `npm run test:migrations:populated` | same | **PASS** (exit 0) | — | — |
 | `npm run check:rls` | same | **PASS** (exit 0) | — | — |
 | `npm run audit:rls` | same | **PASS** (exit 0) | — | — |
+| `npm run test:concurrency` | **disposable PG 16 (creates/drops its own DB)** | **PASS** 3/3 | new gate: true cross-session settlement serialisation | must not be pointed at a hosted DB — it creates and drops a database |
 | `npm run build` | Node 22.22.3 | **PASS** (exit 0) | — | — |
 | `npm run runtime:preflight` (runtime login) | `DATABASE_URL=$RUNTIME_DATABASE_URL` | **PASS** exit 0 `{ok:true,loginVerified:true,findings:[{code:"ok"}]}` | evaluates `session_user` | must be run with the runtime login, never the owner |
 | `npm run runtime:preflight` (owner login) | owner `DATABASE_URL` | **FAIL** exit 1 — recorded, not hidden | `inherit_enabled`, `elevated_privilege`, `missing_membership:authenticated`, `membership_inherit_enabled` ×3 | **not a regression**: the script inspects `session_user`, so the owner connection is the wrong subject. Running it as owner measures the owner, not the runtime role. |
@@ -845,6 +1056,10 @@ lock), so two *different* orders on one invoice could have read the same remaini
 | **S2-018** | High | reminders never queued (no identity → `created_by` NOT NULL violation); concurrent run aborted the whole job on 23505; first school uncounted | db/migrations/…000053 | section2-reminder-generation (9) | **VERIFIED** |
 | **S2-021** | High | one school's SMS quota (54000) aborted the reminder sweep for every tenant | db/migrations/…000056 | section2-reminder-generation (+2) | **VERIFIED** |
 | **S2-022** | High | one school's late-fee error aborted the penalty sweep for every later school | db/migrations/…000057 | fee-engine (+2) | **VERIFIED (structural)** |
+| **S2-026** | Low-Medium | late fees evaluated "today" as the server's `current_date` instead of the school's timezone; dormant at the 03:30 UTC schedule | db/migrations/…000058 | fee-engine (+1) | **VERIFIED** |
+| **S2-025** | Medium | a reversed (refunded) invoice is re-payable; the balance view must exclude reversed payments — behaviour correct, contract unpinned | tests only | section2-money-integrity (+1) | **VERIFIED** |
+| **S2-024** | High | a settlement-token cleanup failure returned 500 and skipped the entire platform reconciliation run | src/app/api/cron/platform-sync/route.ts | section2-worker-isolation (3) | **VERIFIED** |
+| **S2-023** | Medium (process) | the 12-scenario evidence lived only in git-excluded `.cache/` probes, so exit condition 4 could not be re-verified by a later session | 2 new test files, `package.json` | section2-settlement-concurrency (5) + s8n concurrency (3) | **VERIFIED** |
 | **S2-020** | Low-Med | reminder suppression left no record; `suppressed` counter always 0 | db/migrations/…000055 | section2-reminder-generation (+1) | **VERIFIED (partial)** — branch not execution-forcible |
 | **S2-019** | Medium | auto-invoicing ran with no identity, so `invoices.created_by` (nullable) was silently NULL — automated invoices had no author | db/migrations/…000054 | section2-invoice-attribution (4) | **VERIFIED** |
 | **S2-015** | High | partly-fitting gateway charge was rolled back and lost | db/migrations/…000052 | section2-money-integrity S2-015 (1, invariant-based) | **VERIFIED** |
