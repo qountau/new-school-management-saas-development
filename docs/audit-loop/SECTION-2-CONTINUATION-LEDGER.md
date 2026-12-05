@@ -3171,3 +3171,36 @@ appended to `tests/e2e/finance-lifecycle.spec.ts`.
 - S2-060's park depends on `record_unmatched_payment`, which requires no particular permission
   because it is called inside a definer function — unchanged this cycle, and covered by the
   existing settlement tests.
+
+### S2-061 — a CI failure that was a test asserting the wrong thing
+
+The first run of this PR failed "Database and identity". The failing assertion was not mine and
+not new; it had been passing by luck:
+
+```js
+assert.deepEqual((await role("sms_service","select * from public.claim_sms_outbox(1)")).rows,[]);
+```
+
+`claim_sms_outbox` claims **any** queued SMS in the database — correct for a global worker — so
+this asserted *"nobody else has mail in flight right now"*, not a role contract. It failed when
+another suite had a message queued at that instant (`section1-acceptance` requeues one and rolls
+back only at the end of its file, so it was visible to a concurrently running file), and passed
+in isolation. My cycle-19 changes did not cause it; they changed timing enough to expose it.
+
+Measured, by planting exactly one queued SMS and running the old assertion:
+
+```
+OLD assertion: FAILS -> Expected values to be strictly deep-equal: | rows: 1
+                        body: 'Queued by another suite'
+NEW assertion: passes with the row present and with it absent
+```
+
+**Fix:** the assertion now tests the contract instead of the world — a claim returns a
+provider-shaped row when there is one, and the queue is reachable **only** through the claim:
+`authenticated` and `maintenance_service` are denied `select id from public.message_outbox`,
+which is the property that actually matters. Also added the `params` argument the helper lacked.
+
+Two earlier drafts of this fix were wrong and were measured wrong, not guessed: the first used
+`is_school_member` (no execute privilege for `sms_service`), the second inverted the
+"worker is not a school member" check into the same function. Both failed loudly, which is why
+the final version only uses functions the worker may call.
