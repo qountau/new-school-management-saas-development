@@ -34,6 +34,38 @@ export async function runLocalMigrations(databaseUrl,root=process.cwd(),log=cons
   const client=new pg.Client({connectionString:databaseUrl,application_name:"shuledesk-migrations"});
   await client.connect();
   let locked=false;
+  let catalogLocked=false;
+  // CLUSTER-WIDE serialisation for migrations that write SHARED catalog rows.
+  //
+  // `alter role`, `grant ... to <role>` and friends write the cluster-wide pg_authid /
+  // pg_shdepend catalogs, not a per-database object. Two migration runs against DIFFERENT
+  // databases of one cluster therefore race on the same catalog row, and one dies with
+  // "tuple concurrently updated". Measured: 20261203000045 (an applied migration) does it,
+  // reproduced between two freshly created databases on one cluster.
+  //
+  // The per-database advisory lock below cannot serialise those runs: an advisory lock
+  // belongs to a database's lock space, so two sessions in different databases can hold
+  // the same key simultaneously. Taking the lock in the MAINTENANCE database instead puts
+  // every run, whatever database it targets, into one shared lock space.
+  //
+  // This is a property of concurrent runs rather than of any single migration, so it is
+  // fixed here instead of by editing already-applied migrations.
+  let catalogClient=null;
+  const maintenanceUrl=new URL(databaseUrl);
+  if (maintenanceUrl.pathname.replace(/^\//,"") !== "postgres") {
+    maintenanceUrl.pathname="/postgres";
+    catalogClient=new pg.Client({connectionString:maintenanceUrl.toString(),application_name:"shuledesk-migrations-catalog-lock"});
+    try {
+      await catalogClient.connect();
+      await catalogClient.query("select pg_advisory_lock(727002)");
+      catalogLocked=true;
+    } catch {
+      // No maintenance database reachable (or not permitted): fall back to the
+      // per-database path, which still serialises runs within one database.
+      await catalogClient.end().catch(()=>undefined);
+      catalogClient=null; catalogLocked=false;
+    }
+  }
   try {
     const preflight=(await client.query("select current_user, current_setting('transaction_read_only') as read_only")).rows[0];
     if (preflight.read_only!=="off") throw new Error("Migration connection is read-only");
@@ -66,6 +98,10 @@ export async function runLocalMigrations(databaseUrl,root=process.cwd(),log=cons
     }
     return count;
   }finally{
+    if(catalogClient){
+      if(catalogLocked) await catalogClient.query("select pg_advisory_unlock(727002)").catch(()=>undefined);
+      await catalogClient.end().catch(()=>undefined);
+    }
     if(locked) await client.query("select pg_advisory_unlock(727001)").catch(()=>undefined);
     await client.end();
   }

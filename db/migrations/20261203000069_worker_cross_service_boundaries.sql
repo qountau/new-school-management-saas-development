@@ -137,9 +137,19 @@ begin
   end if;
 end $do$;
 
-alter role maintenance_service noinherit;
-alter role sms_service noinherit;
-alter role settlement_service noinherit;
+-- The role attributes themselves are deliberately NOT re-altered here.
+--
+-- This migration initially re-issued `alter role … noinherit` for all three workers. That
+-- failed in CI with `Migration 20261203000069 failed: tuple concurrently updated`, because
+-- `alter role` writes the CLUSTER-WIDE pg_authid row, while tests/db/sms-dispatch-revocation-app
+-- migrates its own freshly created database concurrently in the same cluster. Two read-then-
+-- write operations on the same shared catalog row is a genuine race, and it is not confined to
+-- tests: any two `npm run migrate` invocations on different databases of one cluster collide.
+--
+-- Those statements were no-ops as well (all three roles are already NOINHERIT, set and verified
+-- by 20261203000045 and re-asserted by 20261203000063), so re-issuing them bought nothing. What
+-- actually matters is the invariant, and that is asserted below — by reading pg_roles, which
+-- takes no lock and cannot race.
 
 -- 2. The invariant that actually matters. ----------------------------------------------
 create or replace function public.assert_worker_service_boundaries() returns void
