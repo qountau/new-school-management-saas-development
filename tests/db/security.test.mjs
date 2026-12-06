@@ -221,10 +221,16 @@ describe("suspended schools", () => {
   });
   test("a suspended membership loses access", async () => {
     const m = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [A, U.teacherA])).rows[0].id;
+    // This used to be probed by counting students. Since Section 4 a teacher only sees the
+    // pupils in classes they are assigned to (owner decision, S4-06), and this teacher has no
+    // assignments — so a student count would be 0 either way and would prove nothing about
+    // suspension. Assert the membership itself, which is what the test is about.
+    assert.equal((await as(U.teacherA, "select public.is_school_member($1) v", [A])).rows[0].v, true, "positive control");
     await as(U.ownerA, "select public.set_membership_status($1,'suspended')", [m]);
+    assert.equal((await as(U.teacherA, "select public.is_school_member($1) v", [A])).rows[0].v, false);
     assert.equal((await as(U.teacherA, "select 1 from public.students")).rowCount, 0);
     await as(U.ownerA, "select public.set_membership_status($1,'active')", [m]);
-    assert.equal((await as(U.teacherA, "select 1 from public.students")).rowCount, 2);
+    assert.equal((await as(U.teacherA, "select public.is_school_member($1) v", [A])).rows[0].v, true);
   });
 });
 

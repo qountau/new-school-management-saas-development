@@ -48,15 +48,16 @@ before(async () => {
   await root.connect();
   tenant = new pg.Client({ connectionString: DB });
   await tenant.connect();
-  for (const name of ["platform", "owner", "teacher", "parentA", "parentB", "outsider"]) {
+  for (const name of ["platform", "owner", "teacher", "parentA", "parentB", "outsider", "bursar", "admin", "academic"]) {
     U[name] = randomUUID();
     await q("insert into auth.users(id,email) values($1,$2)", [U[name], `s4k-${name}.${tag}@s4.test.local`]);
   }
   await q("insert into public.platform_admins(user_id) values($1)", [U.platform]);
   A = (await as(U.platform, "select public.platform_create_school($1,$2,$3,$4) s", [U.owner, `S4K ${tag}`, `s4k-${tag}`, "primary"])).rows[0].s;
   const role = async (key) => (await q("select id from public.roles where school_id=$1 and key=$2", [A, key])).rows[0].id;
-  for (const [who, key] of [[U.teacher, "teacher"], [U.parentA, "parent"], [U.parentB, "parent"]]) {
-    await as(U.owner, "select public.add_school_member($1,$2,$3)", [A, `s4k-${who === U.teacher ? "teacher" : who === U.parentA ? "parentA" : "parentB"}.${tag}@s4.test.local`, await role(key)]);
+  const nameOf = new Map([[U.teacher, "teacher"], [U.parentA, "parentA"], [U.parentB, "parentB"], [U.bursar, "bursar"], [U.admin, "admin"], [U.academic, "academic"]]);
+  for (const [who, key] of [[U.teacher, "teacher"], [U.parentA, "parent"], [U.parentB, "parent"], [U.bursar, "accountant"], [U.admin, "school_admin"], [U.academic, "academic_officer"]]) {
+    await as(U.owner, "select public.add_school_member($1,$2,$3)", [A, `s4k-${nameOf.get(who)}.${tag}@s4.test.local`, await role(key)]);
   }
 });
 
@@ -76,21 +77,25 @@ test("K1 a support ticket is visible to the person who raised it and to staff, n
 
   assert.equal(await ticketVisible(U.parentA, ticket), 1, "the creator cannot see their own ticket");
   assert.equal(await ticketVisible(U.parentB, ticket), 0, "another parent can read a family's support ticket");
-  assert.equal(await ticketVisible(U.teacher, ticket), 1, "school staff cannot see a support ticket");
+  // Owner decision (strict routing): a teacher is no longer staff-who-sees-every-ticket. The
+  // headmaster and school admin answer for the queue; the category role answers its own.
+  assert.equal(await ticketVisible(U.teacher, ticket), 0, "a teacher can read a family's support ticket");
+  assert.equal(await ticketVisible(U.owner, ticket), 1, "the headmaster cannot see a support ticket");
   assert.equal(await ticketVisible(U.outsider, ticket), 0, "an outsider can read a ticket");
   assert.equal(await ticketVisible(U.platform, ticket), 1, "a platform admin cannot see a ticket");
 });
 
 test("K2 replies follow the ticket, not the school", async () => {
-  const ticket = (await as(U.parentA, `insert into public.support_tickets (school_id,subject,body,status,created_by)
-      values ($1,'Billing question','please explain this invoice','open',$2) returning id`, [A, U.parentA])).rows[0].id;
-  const reply = (await as(U.teacher, `insert into public.ticket_replies (school_id,ticket_id,author_user_id,body)
-      values ($1,$2,$3,'Looking into it') returning id`, [A, ticket, U.teacher])).rows[0].id;
+  const ticket = (await as(U.parentA, `insert into public.support_tickets (school_id,subject,body,category,status,created_by)
+      values ($1,'Billing question','please explain this invoice','billing','open',$2) returning id`, [A, U.parentA])).rows[0].id;
+  const reply = (await as(U.bursar, `insert into public.ticket_replies (school_id,ticket_id,author_user_id,body)
+      values ($1,$2,$3,'Looking into it') returning id`, [A, ticket, U.bursar])).rows[0].id;
 
   const visible = async (user) =>
     (await as(user, "select count(*)::int n from public.ticket_replies where id=$1", [reply])).rows[0].n;
   assert.equal(await visible(U.parentA), 1, "the ticket creator cannot read the reply");
-  assert.equal(await visible(U.teacher), 1, "staff cannot read their own reply");
+  assert.equal(await visible(U.bursar), 1, "the bursar cannot read their own reply");
+  assert.equal(await visible(U.teacher), 0, "a teacher can read a reply on a billing ticket");
   assert.equal(await visible(U.parentB), 0, "another parent can read a reply on someone else's ticket");
 });
 
@@ -130,4 +135,66 @@ test("K5 an unpublished announcement is visible only to someone who manages anno
     [A, U.owner])).rows[0].id;
   assert.equal(await announcementVisible(U.teacher, draft), 0, "a teacher can read an unpublished draft");
   assert.equal(await announcementVisible(U.owner, draft), 1, "the author cannot read their own draft");
+});
+
+// ---------------------------------------------------------------------------
+// Owner decision on S4-07: strict category routing.
+//   billing -> accountant (bursar) · technical/data -> school_admin
+//   training -> academic_officer  · other -> headmaster
+// A headmaster and a school admin see every ticket; nobody else sees a ticket they
+// did not write.
+// ---------------------------------------------------------------------------
+
+const ticketIn = async (author, category) => (await as(author,
+  `insert into public.support_tickets (school_id,subject,body,category,status,created_by)
+   values ($1,'Category check','a body long enough to pass the check','${category}','open',$2) returning id`,
+  [A, author])).rows[0].id;
+
+test("K6 a billing ticket reaches the bursar and not a teacher", async () => {
+  const t = await ticketIn(U.parentA, "billing");
+  assert.equal(await ticketVisible(U.bursar, t), 1, "the bursar cannot see a billing ticket");
+  assert.equal(await ticketVisible(U.teacher, t), 0, "a teacher can read a family's billing dispute");
+  assert.equal(await ticketVisible(U.parentB, t), 0, "another parent can read a billing dispute");
+  assert.equal(await ticketVisible(U.academic, t), 0, "the academic officer can read a billing ticket");
+  assert.equal(await ticketVisible(U.owner, t), 1, "the headmaster cannot see a billing ticket");
+  assert.equal(await ticketVisible(U.admin, t), 1, "the school admin cannot see a billing ticket");
+});
+
+test("K7 a training ticket reaches the academic officer, not the bursar", async () => {
+  const t = await ticketIn(U.parentA, "training");
+  assert.equal(await ticketVisible(U.academic, t), 1, "the academic officer cannot see a training ticket");
+  assert.equal(await ticketVisible(U.bursar, t), 0, "the bursar can read a training ticket");
+  assert.equal(await ticketVisible(U.teacher, t), 0, "a teacher can read a training ticket");
+});
+
+test("K8 technical and data tickets reach the school admin", async () => {
+  for (const category of ["technical", "data"]) {
+    const t = await ticketIn(U.parentA, category);
+    assert.equal(await ticketVisible(U.admin, t), 1, `the school admin cannot see a ${category} ticket`);
+    assert.equal(await ticketVisible(U.bursar, t), 0, `the bursar can read a ${category} ticket`);
+  }
+});
+
+test("K9 an 'other' ticket reaches the headmaster", async () => {
+  const t = await ticketIn(U.parentB, "other");
+  assert.equal(await ticketVisible(U.owner, t), 1, "the headmaster cannot see an 'other' ticket");
+  assert.equal(await ticketVisible(U.bursar, t), 0, "the bursar can read an 'other' ticket");
+  assert.equal(await ticketVisible(U.admin, t), 1, "the school admin lost the whole queue");
+});
+
+test("K10 the author always sees their own ticket whatever the category", async () => {
+  for (const category of ["billing", "technical", "training", "other"]) {
+    const t = await ticketIn(U.parentA, category);
+    assert.equal(await ticketVisible(U.parentA, t), 1, `a parent cannot see their own ${category} ticket`);
+  }
+});
+
+test("K11 replies follow the ticket's routing, not the replier's presence", async () => {
+  const t = await ticketIn(U.parentA, "billing");
+  const reply = (await as(U.bursar,
+    "insert into public.ticket_replies (school_id,ticket_id,author_user_id,body) values ($1,$2,$3,'Checked the ledger') returning id",
+    [A, t, U.bursar])).rows[0].id;
+  const seen = async (u) => (await as(u, "select count(*)::int n from public.ticket_replies where id=$1", [reply])).rows[0].n;
+  assert.equal(await seen(U.parentA), 1, "the author cannot read the reply to their ticket");
+  assert.equal(await seen(U.teacher), 0, "a teacher can read a bursar's reply on a billing ticket");
 });

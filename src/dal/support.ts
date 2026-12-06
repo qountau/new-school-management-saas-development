@@ -35,11 +35,18 @@ export async function ticketsOverview(ctx: SchoolCtx, f: { status?: string; page
 export async function ticketDetail(ctx: SchoolCtx, id: string) {
   if (!isUuid(id)) return null;
   return withUser(ctx.userId, async (db) => {
+    // Ask the same question the policy asks. RLS already refuses the row, but a query that
+    // returns `null` because the database filtered it is indistinguishable from "no such
+    // ticket", and an application that relies on that alone will silently 404 a person who is
+    // entitled to the ticket the day a policy changes. The explicit predicate keeps the two in
+    // step: `may_view_support_ticket_id` is the single definition (author, headmaster/school
+    // admin, or the role the category routes to).
     const ticket = await one<Ticket & { body: string }>(db,
       `select t.id, t.ticket_number, t.subject, t.body, t.category, t.priority, t.status, t.created_at, t.updated_at,
               p.full_name as author
        from public.support_tickets t left join public.profiles p on p.id = t.created_by
-       where t.school_id = $1 and t.id = $2`, [ctx.schoolId, id]);
+       where t.school_id = $1 and t.id = $2
+         and public.may_view_support_ticket_id(t.school_id, t.id)`, [ctx.schoolId, id]);
     if (!ticket) return null;
     const replies = await rows<{ id: string; body: string; created_at: Date; author: string | null; from_platform: boolean }>(db,
       `select r.id, r.body, r.created_at, p.full_name as author, r.from_platform
