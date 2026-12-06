@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pool } from "@/db";
 import { bearerMatches } from "@/lib/payments/bearer";
+import { getPlatformOrderByReference } from "@/lib/payments/platform-order-view";
 import { platformProviderConfig, reconcilePlatformOrder, type PlatformOrderRef } from "@/lib/payments/platform-settlement";
 
 export const dynamic = "force-dynamic";
@@ -41,10 +41,11 @@ export async function POST(req: NextRequest) {
   if (!platformProviderConfig()) return NextResponse.json({ result: "FAIL", message: "Payment provider not configured" }, { status: 503 });
 
   try {
-    const order = (await pool.query<PlatformOrderRef & { status: string }>(
-      `select order_id, school_id, invoice_id, amount::text, currency::text, mno_provider, gateway_transid, status
-         from public.platform_checkout_orders where order_id = $1`, [orderId],
-    )).rows[0];
+    // Section 3 F1: no raw-pool table read. The lookup goes through a
+    // SECURITY DEFINER function granted to the runtime login only, so the webhook
+    // works on a correctly provisioned database without the login holding a
+    // grant on another school's orders.
+    const order = (await getPlatformOrderByReference(orderId)) as (PlatformOrderRef & { status: string }) | null;
     if (!order) return NextResponse.json({ result: "FAIL", message: "Order not found" }, { status: 404 });
     if (order.status === "paid") return NextResponse.json({ result: "OK", already_settled: true });
 

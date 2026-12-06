@@ -182,9 +182,12 @@ try {
 
   // 5. Re-assert the function grants the payment path needs by name.
   //
-  // The public payment page calls public_gateway_order() and gateway_order_config()
-  // as the *session user*, because the pool connects as this NOINHERIT login and
-  // the call happens before any `set local role`. Those grants were previously
+  // The public payment page calls public_gateway_order() and
+  // public_platform_order() as the *session user*, because the pool connects as
+  // this NOINHERIT login and the call happens before any `set local role`.
+  // (Section 3 F1 removed the gateway_order_config() grant: it returns provider
+  // credentials, and the only pre-role caller now reads payment_gateways inside
+  // withUser instead.) Those grants were previously
   // applied only by migration 20261203000049, which discovers the login at
   // migration time -- so on a brand-new cluster (CI) the login is created after
   // the migrations have run and the grants were never applied at all. Doing it

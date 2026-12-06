@@ -45,7 +45,12 @@ export async function listStudents(ctx: SchoolCtx, f: { q?: string; status?: str
     params.push(f.classId);
     where.push(`e.class_id = $${params.length}`);
   }
-  const order = `${SORTS[f.sort ?? "name"] ?? SORTS.name}${f.dir === "desc" ? " desc" : ""}`;
+  // Section 3 F4: SORTS[req.sort] resolved through Object.prototype, so `?sort=toString`
+  // interpolated `function toString() { [native code] }` into ORDER BY (Postgres 42601,
+  // a 500 for a staff member's own list view). Only an own key may be ordered on, and
+  // the map is frozen so a later edit cannot reintroduce a mutable lookup.
+  const sortKey = Object.hasOwn(SORTS, f.sort ?? "") ? (f.sort as string) : "name";
+  const order = `${SORTS[sortKey]}${f.dir === "desc" ? " desc" : ""}`;
   return withUser(ctx.userId, async (db) => {
     const total = (await one<{ n: number }>(db, `select count(*)::int as n ${BASE_FROM} where ${where.join(" and ")}`, params))?.n ?? 0;
     const list = await rows<StudentRow>(db,

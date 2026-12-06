@@ -70,7 +70,7 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     const buyerEmail = p.data.buyer_email || null;
 
     // Check gateway is configured BEFORE creating the order
-    const secrets = await getGatewaySecrets(ctx.schoolId);
+    const secrets = await getGatewaySecrets(ctx.userId, ctx.schoolId);
     if (!secrets?.is_active) {
       return { ok: false, messageKey: "err.gatewayNotConfigured", ts: Date.now() };
     }
@@ -157,7 +157,7 @@ export async function sendUssdPromptAction(_p: ActionState, fd: FormData): Promi
     if (!order) return failed("err.forbidden");
     if (order.status !== "pending" && order.status !== "processing") return failed("err.generic");
 
-    const secrets = await getGatewaySecrets(ctx.schoolId);
+    const secrets = await getGatewaySecrets(ctx.userId, ctx.schoolId);
     if (!secrets?.is_active) return failed("err.gatewayNotConfigured");
 
     // Determine the provider from the stored gateway_reference

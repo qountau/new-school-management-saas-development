@@ -12,7 +12,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ kind: s
   const ctx = await getCtx();
   if (!ctx) return new NextResponse("Unauthorized", { status: 401 });
   if (!ctx.school || !ctx.settings) return new NextResponse("Forbidden", { status: 403 });
-  if (!(kind in EXPORTS)) return new NextResponse("Not found", { status: 404 });
+  // Section 3 F3: `kind in EXPORTS` walks the prototype chain, so `toString`,
+  // `constructor`, `__proto__`, `hasOwnProperty` and `valueOf` all passed this
+  // guard and then threw on the dereference below (500 instead of 404). Only an
+  // own property of the export table is a real export kind.
+  if (!Object.hasOwn(EXPORTS, kind)) return new NextResponse("Not found", { status: 404 });
   const def = EXPORTS[kind as ExportKind];
   if (!can(ctx, "reports.export") || !can(ctx, def.perm)) return new NextResponse("Forbidden", { status: 403 });
 

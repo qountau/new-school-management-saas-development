@@ -59,8 +59,11 @@ describe("S2-012 public payment surface reachability", () => {
   });
 
   test("gateway verification config is executable by the trusted paths only", async () => {
-    // the login itself (what the webhook read needed) and the worker role
-    assert.equal(await code(rt.query("select public.gateway_order_config($1)", ["pay000000-test"])), "OK");
+    // Section 3 F1: the login's own grant is GONE. It existed only for a pre-role read
+    // of payment_gateways that getGatewaySecrets() used to make on the pool; that read
+    // now runs inside withUser(), so nothing needs provider credentials before SET ROLE.
+    // The worker role that actually settles money still reads it.
+    assert.equal(await code(rt.query("select public.gateway_order_config($1)", ["pay000000-test"])), "42501");
     assert.equal(await code(asRole(rt, "settlement_service", "select public.gateway_order_config($1)", ["pay000000-test"])), "OK");
     // but never an application role: the result carries api_key/api_secret
     assert.equal(await code(asRole(rt, "authenticated", "select public.gateway_order_config($1)", ["pay000000-test"])), "42501");

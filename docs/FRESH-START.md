@@ -29,7 +29,7 @@ Migration `20261202000006_auth_role_isolation_and_totp_replay.sql` creates the p
 
 ## 3. Configure runtime services
 
-Copy `.env.example` and set server-only values. Generate `BETTER_AUTH_SECRET` with `openssl rand -base64 48`. Configure SMTP before provisioning users; activation and recovery links are delivered only by email and are never displayed to administrators. Configure private R2 using `docs/R2-SETUP.md`.
+Copy `.env.example` and set server-only values. Generate `BETTER_AUTH_SECRET` and `UPLOAD_INTENT_SECRET` with `openssl rand -base64 48` — two independent keys, because one secret must not authorise two trust boundaries. Without `UPLOAD_INTENT_SECRET`, document uploads are refused and `/api/health` reports `runtime_configuration` as an error. Configure SMTP before provisioning users; activation and recovery links are delivered only by email and are never displayed to administrators. Configure private R2 using `docs/R2-SETUP.md`.
 
 ## 4. Create the platform owner and first school
 
