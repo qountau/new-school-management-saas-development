@@ -40,8 +40,13 @@ async function handle(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // A dry run is the default. Purging is irreversible, so a caller must ask for it.
-  const dryRun = req.nextUrl.searchParams.get("dry_run") !== "false";
+  // A dry run is the default. Purging is irreversible, so a caller must ask for it — and a
+  // live purge must be a POST. MEASURED: with `?dry_run=false` accepted on GET, a cron retry
+  // (Vercel re-invokes the same URL after a timeout) would run a second irreversible purge.
+  // A GET can only ever report.
+  const wantsLive = req.nextUrl.searchParams.get("dry_run") === "false";
+  const isPost = req.method === "POST";
+  const dryRun = !(wantsLive && isPost);
 
   const client = await pool.connect();
   try {
@@ -76,6 +81,7 @@ async function handle(req: NextRequest) {
         [dryRun ? "rows_would_affect" : "rows_affected"]: result.total,
         steps: result.perStep,
         runs: result.runs,
+        ...(wantsLive && !isPost ? { ignored: "dry_run=false is only honoured on POST" } : {}),
       },
       { status: failed.length ? 207 : 200 },
     );
@@ -88,6 +94,7 @@ async function handle(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  // Reporting only: a GET never deletes, whatever the query string says.
   return handle(req);
 }
 export async function POST(req: NextRequest) {
