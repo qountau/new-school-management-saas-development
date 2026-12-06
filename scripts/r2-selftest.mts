@@ -27,17 +27,21 @@ try {
   const h = await headObject(client, cfg, key);
   line(h?.size === png.length && h?.contentType === "image/png", "object has the approved size and type", JSON.stringify(h));
 
-  // Section 3 H2 makes a missing digest a HARD failure: confirmUpload removes the object and
-  // refuses to record it. So the bucket MUST return the checksum on HEAD with
-  // ChecksumMode=ENABLED (headObject sets it). If this line fails, every document upload stops
-  // working by design -- fix the bucket (or the code) before enabling uploads.
+  // Cloudflare R2 does not return ChecksumSHA256 on HeadObject (owner-measured 2026-12-03),
+  // so an absent digest is INFORMATIONAL, not a failure: confirmUpload accepts it and logs a
+  // warning (src/dal/files.ts). A mismatch, on the other hand, is never acceptable.
+  //
+  // The line that actually protects a document is further down:
+  // "upload whose bytes differ from the approved SHA-256 is refused" — that is the binding,
+  // enforced by R2 at PUT, and it must pass.
   const expected = createHash("sha256").update(png).digest("base64");
-  line(h?.checksumSha256 === expected,
-    "HEAD returns x-amz-checksum-sha256 matching the approved digest (required by confirmUpload)",
-    h?.checksumSha256 === null || h?.checksumSha256 === undefined
-      ? "the bucket returned NO checksum: with Section 3 H2 every upload will fail verification. " +
-        "Confirm R2 supports checksums on HeadObject with x-amz-checksum-mode: ENABLED before release."
-      : `got ${h.checksumSha256}, approved ${expected}`);
+  if (h?.checksumSha256 === undefined || h?.checksumSha256 === null) {
+    console.log("INFO  HEAD returned no x-amz-checksum-sha256 (expected on R2; confirmUpload accepts it and logs a warning)");
+  } else {
+    line(h.checksumSha256 === expected,
+      "HEAD returns x-amz-checksum-sha256 matching the approved digest",
+      `got ${h.checksumSha256}, approved ${expected}`);
+  }
 
   const dl = await presignDownload(client, cfg, { key, fileName: "test.png", mime: "image/png", inline: false });
   r = await fetch(dl);

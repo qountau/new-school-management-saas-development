@@ -97,29 +97,49 @@ export async function confirmUpload(ctx: SchoolCtx, token: string): Promise<stri
 
   if (!head) throw fail("The upload did not finish. Please try again.");
 
-  // Section 3 hardening: the digest is no longer optional.
+  // Integrity of the stored bytes.
   //
-  // It used to be `head.checksumSha256 === null || matches`, i.e. a provider that
-  // returns no checksum was silently trusted, and the only remaining bindings were
-  // length and content-type. The bytes a school files as a birth certificate must be
-  // the bytes that were approved, so a missing digest is now a failed verification
-  // and the object is removed rather than recorded. Providers that do not return the
-  // checksum on HEAD cannot complete an upload; that is the intended fail-closed
-  // behaviour, and docs/R2-SETUP.md records the owner-side check that decides it.
+  // History, because this was tightened and then deliberately relaxed once:
+  //   - before Section 3: `head.checksumSha256 === null || matches` — a provider that
+  //     returned nothing was silently trusted, with no record that verification had
+  //     been skipped.
+  //   - Section 3 H2: a missing digest became a hard failure.
+  //   - now: a missing digest is ACCEPTED and LOGGED, because Cloudflare R2 does not
+  //     return ChecksumSHA256 on HeadObject (owner-measured, 2026-12-03). A hard
+  //     requirement there would have broken every document upload in production.
+  //
+  // Why accepting it is still sound: the approved SHA-256 is not only checked here.
+  // It is part of the presigned PUT (presign.ts -> PutObjectCommand(ChecksumSHA256)),
+  // sent as x-amz-checksum-sha256, so the storage provider itself refuses to store
+  // bytes that do not hash to the approved digest — and `npm run r2:selftest` asserts
+  // exactly that ("upload whose bytes differ from the approved SHA-256 is refused").
+  // That check happens BEFORE this function ever looks at the object. What is lost
+  // when the header is absent is the second, independent read-back confirmation, not
+  // the binding itself.
+  //
+  // If the provider DOES return a digest it must match: a mismatch is a hard failure
+  // and the object is removed.
   const expectedChecksum = sha256HexToBase64(reservation.expected_sha256);
-  const checksumOk = head.checksumSha256 === expectedChecksum;
-  const checksumReported = head.checksumSha256 !== null;
+  // Three states, kept distinct so "verified" and "the provider never offered one"
+  // cannot be conflated: true, false, or null (not offered).
+  const checksumVerified: boolean | null = head.checksumSha256 === null
+    ? null
+    : head.checksumSha256 === expectedChecksum;
+
+  if (checksumVerified === null) {
+    // Accepted, but never silent: this is the branch that used to be an invisible `||`.
+    // No key, digest, school or file identifier is logged.
+    console.warn("[files] upload confirmed without a provider checksum on HEAD", {
+      provider: "r2", reason: "checksum-not-returned-on-head",
+    });
+  }
 
   if (head.size !== reservation.expected_size
       || (head.contentType && head.contentType !== reservation.expected_mime)
-      || !checksumOk) {
+      || checksumVerified === false) {
     await storage.remove(intent.key).catch(() => undefined);
     await withUser(ctx.userId, (db) => db.query("select public.release_file_upload($1)", [intent.reservationId])).catch(() => undefined);
-    throw fail(
-      checksumReported
-        ? "The uploaded file did not match what was approved. Please try again."
-        : "The uploaded file could not be verified. Please try again.",
-    );
+    throw fail("The uploaded file did not match what was approved. Please try again.");
   }
 
   const completed = await withUser(ctx.userId, (db) =>

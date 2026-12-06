@@ -122,25 +122,41 @@ describe("private file storage", () => {
     assert.equal(await deleteFile(ctxOf(ownerB, B, ALL), fileId), false);
   });
 
-  test("hardening: a provider that returns no checksum cannot complete an upload", async () => {
+  test("hardening: a provider that returns no checksum still completes, and the gap is logged", async () => {
+    // Cloudflare R2 does not return ChecksumSHA256 on HeadObject (owner-measured
+    // 2026-12-03). A hard requirement there would break every real upload, so an
+    // absent digest is accepted — but it must never be accepted SILENTLY, which was
+    // the original Section 3 defect. Both halves are asserted here.
     const ctx = ctxOf(ownerA, A, ALL);
     const p = await prepareUpload(ctx, input({ name: "NoDigest.pdf" }));
-    // Upload to the fixture that omits x-amz-checksum-sha256, then confirm against it.
-    const body2 = Buffer.from("%PDF-1.4 certificate of Amina");
     const target = p.url.replace("127.0.0.1:4569", "127.0.0.1:4570");
-    assert.equal((await fetch(target, { method: "PUT", headers: p.headers, body: body2 })).status, 200);
+    assert.equal((await fetch(target, { method: "PUT", headers: p.headers, body })).status, 200);
+
     const saved = process.env.R2_ENDPOINT;
     process.env.R2_ENDPOINT = "http://127.0.0.1:4570";
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => { warnings.push(args); };
+    let fileId;
     try {
-      // Without the hard check this confirmed, because only length and content-type were bound.
-      await rejected(confirmUpload(ctx, p.token), /could not be verified/);
-      // and the unverifiable object is not left behind
-      await rejected(confirmUpload(ctx, p.token), /did not finish/);
+      fileId = await confirmUpload(ctx, p.token);          // must SUCCEED
     } finally {
+      console.warn = originalWarn;
       process.env.R2_ENDPOINT = saved;
     }
-    const rows = (await c.query("select count(*)::int n from public.uploaded_files where school_id=$1 and storage_path=$2", [A, intentKey(p.token)])).rows[0];
-    assert.equal(rows.n, 0, "no file record may exist for an unverified upload");
+    assert.match(fileId, /^[0-9a-f-]{36}$/, "the upload is recorded");
+    const logged = warnings.filter(([msg]) => String(msg).includes("without a provider checksum"));
+    assert.equal(logged.length, 1, "the skipped read-back verification is logged exactly once");
+    const detail = logged[0][1] ?? {};
+    assert.equal(detail.reason, "checksum-not-returned-on-head");
+    // the log must not become a new way to leak storage identifiers
+    const line = JSON.stringify(warnings);
+    assert.equal(line.includes(intentKey(p.token)), false, "the object key must not be logged");
+    assert.equal(line.includes(sha(body)), false, "the digest must not be logged");
+    assert.equal(line.includes(A), false, "the school id must not be logged");
+    // and the record really exists
+    const rows = (await c.query("select count(*)::int n from public.uploaded_files where id=$1", [fileId])).rows[0];
+    assert.equal(rows.n, 1);
   });
 
   test("hardening: a stored object whose digest differs from the approved one is removed", async () => {

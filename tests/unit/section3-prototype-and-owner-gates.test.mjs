@@ -162,18 +162,23 @@ test("hardening: an intent signed with one key does not verify under another", (
 // --------------------------------------------------------------------------
 // Hardening — the R2 checksum probe is a release gate and must stay in the tool
 // --------------------------------------------------------------------------
-test("hardening: r2:selftest actually measures the checksum-on-HEAD property", () => {
+test("hardening: r2:selftest reports a missing R2 checksum as INFO and a wrong one as FAIL", () => {
   const selftest = readFileSync("scripts/r2-selftest.mts", "utf8");
-  // It must compare against the approved digest, not merely check the object exists.
-  assert.match(selftest, /checksumSha256 === expected/,
-    "the probe must assert the digest equals the approved one");
-  assert.match(selftest, /createHash\("sha256"\)[^\n]*digest\("base64"\)/,
-    "the expected value must be computed as base64 SHA-256, the form S3 returns");
-  // And the failure text must name the consequence, so an operator running it knows what breaks.
-  assert.match(selftest, /confirmUpload/);
-  assert.match(selftest, /every upload will fail/i);
-  // It must run through headObject, which is the only path that sets ChecksumMode=ENABLED.
   const presign = readFileSync("src/lib/storage/presign.ts", "utf8");
-  assert.match(presign, /ChecksumMode:\s*ChecksumMode\.ENABLED/,
-    "HEAD must request checksum mode or the header never comes back");
+  // R2 does not return ChecksumSHA256 on HeadObject (owner-measured 2026-12-03), so an
+  // absent digest must be INFO — a hard failure there would block a correct release.
+  const headBlock = selftest.slice(
+    selftest.indexOf("const expected = createHash"), selftest.indexOf("const dl = await presignDownload"),
+  );
+  assert.match(headBlock, /INFO {2}HEAD returned no x-amz-checksum-sha256/,
+    "an absent digest is informational on R2");
+  assert.match(headBlock, /checksumSha256 === expected/,
+    "but a digest that IS returned must still be compared");
+  assert.doesNotMatch(headBlock, /^\s*line\(h\?\.checksumSha256 === expected/m,
+    "the comparison must sit in the else branch, not run when the digest is absent");
+  // The binding that actually protects a document must be asserted by the probe.
+  assert.match(selftest, /upload whose bytes differ from the approved SHA-256 is refused/);
+  // and it must ride on the signed PUT, not only on a read-back.
+  assert.match(presign, /ChecksumSHA256: b64/);
+  assert.match(presign, /ChecksumMode:\s*ChecksumMode\.ENABLED/);
 });
