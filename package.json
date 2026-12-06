@@ -40,6 +40,7 @@
     "@fontsource-variable/dm-sans": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@neondatabase/api-client": "^2.7.3",
+    "@smithy/node-http-handler": "4.14.2",
     "better-auth": "1.7.29",
     "clsx": "^2.1.1",
     "dotenv": "17.3.1",

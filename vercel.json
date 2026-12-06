@@ -25,12 +25,8 @@
       "schedule": "30 3 * * *"
     },
     {
-      "path": "/api/cron/r2-cleanup",
+      "path": "/api/cron/dispatch",
       "schedule": "0 4 * * *"
-    },
-    {
-      "path": "/api/cron/retention",
-      "schedule": "30 4 * * *"
     }
   ]
 }

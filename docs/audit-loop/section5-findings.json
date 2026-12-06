@@ -1,0 +1,62 @@
+[
+ {
+  "id": "S5-01",
+  "severity": "High",
+  "title": "Two of the eight scheduled jobs could never do their work, and nothing said so",
+  "status": "fixed",
+  "evidence_before": "vercel.json scheduled /api/cron/retention and /api/cron/r2-cleanup in the legacy `crons` array. VERIFIED against Vercel's own documentation (vercel.com/docs/schedules/migrate-from-cron-jobs, fetched 2026-12-03): \"Path schedules send a POST request by default, but Cron Jobs send GET.\" Cron Jobs always invoke GET. Section 4 cycles 5 and 12 made both irreversible jobs opt-in on POST + dry_run=false (correctly \u2014 a cron retry must not repeat a purge), so the scheduled GET could only ever produce a dry run. MEASURED on a production build (`next start`, :3515): GET /api/cron/retention returns dry_run:true; POST with dry_run=false returns dry_run:false and writes retention_runs rows with dry_run=false. The schedule sends GET, so the live branch never ran.",
+  "impact": "Retention limits and orphaned-document cleanup silently never happened. Both jobs answered 200 every night, so no alert, no amber dashboard and no failed invocation existed \u2014 a silent non-execution was indistinguishable from \"nothing to do\". This is the failure mode the whole Operations section exists to prevent, and it was found by reading the schedule, not by monitoring.",
+  "fix": "New POST-only /api/cron/dispatch with a STATIC allowlist (retention, r2-cleanup), one constant-time auth check, and per-job outcome reporting that answers 502 when any job failed. It forwards POST ?dry_run=false so the live branch is actually taken. Both jobs keep their own CRON_SECRET check and their own default-dry-run: the dispatcher adds a caller and removes no guard. vercel.json now schedules dispatch at 04:00 and no longer schedules the two POST-only jobs.",
+  "test": "tests/unit/section5-cycle1-cron-dispatch.test.mjs C15-1..C15-7 (7/7); tests/unit/section5-cycle1-dispatch-behaviour.test.mjs C15-8..C15-15 (8/8) drives the REAL exported POST against a local HTTP origin. Sabotage: restoring the GET-only schedule reddens C15-1; removing the allowlist check reddens C15-10; reporting every job ok reddens C15-13; forwarding dry_run=true reddens C15-11 and C15-12."
+ },
+ {
+  "id": "S5-02",
+  "severity": "Medium",
+  "title": "The R2 client had no request timeout and waits forever on a stalled socket",
+  "status": "fixed",
+  "evidence_before": "src/lib/storage/presign.ts built its S3Client from region/endpoint/credentials/checksums only. MEASURED against a TCP server that accepts the connection and never answers (a stalled Cloudflare edge, not a DNS failure): deleteObject() was still pending after 120 s and was killed by the harness \u2014 not resolved, not rejected.",
+  "impact": "A stalled object store was bounded by nothing but the platform killing the function: 60 s for the cleanup cron, less for a request-path upload. In the cleanup case the run loses its lease mid-sweep; in the upload case the request reports nothing at all. The failure was invisible because nothing ever returned to report it.",
+  "fix": "An explicit NodeHttpHandler with connectionTimeout 4 s, requestTimeout 8 s and throwOnRequestTimeout:true, plus maxAttempts 3. @smithy/node-http-handler pinned as a direct dependency (4.14.2) so a lockfile reshuffle cannot silently remove the timeout.",
+  "test": "tests/unit/section5-cycle1-r2-timeout.test.mjs C15-16..C15-19 (4/4). C15-19 re-measures the hang behaviourally. Sabotage: dropping throwOnRequestTimeout reddens C15-17 AND C15-19 (the SDK only logs a warning and keeps waiting); removing the handler reddens C15-16, C15-17 and C15-19."
+ },
+ {
+  "id": "S5-03",
+  "severity": "Medium",
+  "title": "npm run migrate applied DDL to whatever database it was pointed at",
+  "status": "fixed",
+  "evidence_before": "scripts/migrate.mjs required DATABASE_URL_UNPOOLED and refused the wrong ROLE (MIGRATION_DENIED, Section 1/13 hardening), but never asked which TARGET. databaseTarget()/DATABASE_TARGET_FINGERPRINT already gated verify:neon-runtime, auth:preflight and /api/health; the migration runner used neither. npm run ci documents that it may execute migrations \u2014 safe only if a wrong database cannot be hit.",
+  "impact": "A stray .env, a preview deployment's environment, or a copy-pasted Production connection string into a test shell would apply the whole migration set (every one of them DDL) to the wrong database without a prompt. The most destructive routine action in the repository had the weakest guard.",
+  "fix": "The runner derives the target fingerprint before any DDL and refuses unless (a) DATABASE_TARGET_FINGERPRINT matches, or (b) MIGRATION_ALLOW_UNVERIFIED_TARGET=1 acknowledges a disposable target. No branch prints the connection string. CI and the two runbooks that invoke migrations were updated with the acknowledgement / fingerprint.",
+  "test": "tests/unit/section5-cycle1-migration-target.test.mjs C15-20..C15-24 (5/5), plus four measured branches: wrong fingerprint, malformed fingerprint, correct fingerprint, and no-acknowledgement all behave as specified with zero occurrences of the URL password in output. Sabotage: deleting the guard reddens C15-21 and C15-22; interpolating ${url} into the refusal reddens C15-23 (this last one only after the assertion was fixed \u2014 the first version scanned single lines of a multi-line call and passed)."
+ },
+ {
+  "id": "S5-04",
+  "severity": "Medium",
+  "title": "A scheduled job that stops running was invisible; nothing could ask \"when did this last run?\"",
+  "status": "fixed",
+  "evidence_before": "retention_runs, storage_cleanup_runs and auto_invoice_runs already record every run, but MEASURED: no application role can read them (maintenance_service gets 42501 \"permission denied for table retention_runs\"; only postgres is granted). No endpoint reported last-run information, so the only way to discover the S5-01 outage was to read vercel.json. A job that exits 0 having done nothing is also indistinguishable from success from the outside.",
+  "impact": "The liveness question for background work had no answer inside the system. A scheduler that stops \u2014 including GitHub disabling a scheduled workflow after 60 days of inactivity, which applies to .github/workflows/reconcile-payments.yml \u2014 produces no failure at all.",
+  "fix": "db/migrations/20261204000001_ops_job_heartbeat.sql adds ops_job_heartbeat(), a STABLE SECURITY DEFINER function returning exactly (job, last_run_at, last_status) for the three jobs, granted to service_role alone. GET /api/cron/heartbeat reports those facts unauthenticated (a monitor must not hold CRON_SECRET to ask when the purge last ran), with per-job expected interval, grace and a `stale` boolean, Cache-Control: no-store. A job with no evidence reads null and stale, never fresh. docs/operations/SCHEDULED-JOBS.md records the schedule, both schedulers, the GitHub 60-day disablement and the missing monitor as NEEDS-OWNER.",
+  "test": "tests/unit/section5-cycle1-job-heartbeat.test.mjs C15-25..C15-30 (6/6); tests/db/section5-cycle1-heartbeat.test.mjs C15-31..C15-35 (5/5); MEASURED on a production build: GET /api/cron/heartbeat \u2192 200, no-store, invoices reported last_run_at:null stale:true while retention/r2-cleanup reported real timestamps. Sabotage: isStale treating \"never ran\" as fresh reddens C15-32; granting the reader to authenticated reddens C15-33; widening the reader's return type reddens C15-31 and C15-33."
+ },
+ {
+  "id": "S5-05",
+  "severity": "Low",
+  "title": "The schedule's own credential was optional in the documented environment contract and absent from health",
+  "status": "fixed",
+  "evidence_before": "Every /api/cron/* route fails closed with 503 when CRON_SECRET is unset (correct), but .env.example listed it as a bare empty assignment with no indication anything depended on it, and /api/health's runtime_configuration check covers DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET, UPLOAD_INTENT_SECRET and APP_URL only \u2014 MEASURED by reading both. A deployment without CRON_SECRET therefore reports a healthy runtime while running no scheduled work whatsoever.",
+  "impact": "This is S5-04's failure mode reached by misconfiguration rather than by a scheduler outage: the application is green and every job is a 503. It also compounds S5-01, because the dispatcher needs the secret to reach the two destructive jobs.",
+  "fix": ".env.example now states CRON_SECRET is required for scheduled work and names the routes that depend on it. /api/health reports checks.cron_configuration as a warning (cron_secret_missing), deliberately NOT part of requiredFailed: a preview that schedules nothing is not an outage.",
+  "test": "tests/unit/section5-cycle1-cron-secret-contract.test.mjs C15-36..C15-38 (3/3). Sabotage: removing the health entry reddens C15-37 and C15-38."
+ },
+ {
+  "id": "S5-06",
+  "severity": "Low",
+  "title": "A read helper committed its caller's open transaction (found in my own fix, before it shipped)",
+  "status": "fixed",
+  "evidence_before": "The first version of src/lib/ops/latest-runs.ts wrapped its read in `begin read only \u2026 commit`. MEASURED the hard way: a test that had deleted run rows inside its own transaction had that delete committed by the helper, because PostgreSQL treats `begin` inside a transaction as a warning and `commit` ends the OUTER transaction. Result: fixture rows in the gate database were destroyed by a read-only-looking function.",
+  "impact": "A helper named \"latest runs\" that can commit its caller's uncommitted work is a data-integrity hazard wherever it is reused. In this cycle it corrupted the audit fixture database; in a worker it could commit a partial purge.",
+  "fix": "No transaction control at all: a single SELECT against a STABLE SECURITY DEFINER function. A single statement is atomic on its own, and the function cannot write, so the read-only guarantee survives without the ability to end someone else's transaction.",
+  "test": "tests/db/section5-cycle1-heartbeat.test.mjs C15-35 (the reader never commits a transaction its caller opened) and C15-32 (self-contained: it seeds its own evidence instead of depending on rows destroyed earlier). MEASURED directly: a caller's delete is visible to the reader inside the transaction and is still rolled back afterwards."
+ }
+]

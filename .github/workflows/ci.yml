@@ -53,7 +53,7 @@ jobs:
       - name: Fresh migration and isolated auth login
         shell: bash
         run: |
-          npm run migrate
+          MIGRATION_ALLOW_UNVERIFIED_TARGET=1 npm run migrate
           PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
           alter role better_auth_runtime login password 'ci-auth-only';
           SQL
@@ -133,7 +133,7 @@ jobs:
       - name: Prepare disposable database
         shell: bash
         run: |
-          npm run migrate
+          MIGRATION_ALLOW_UNVERIFIED_TARGET=1 npm run migrate
           PGPASSWORD=postgres psql -h localhost -U postgres -d shuledesk_test -v ON_ERROR_STOP=1 <<'SQL'
           alter role better_auth_runtime login password 'ci-auth-only';
           SQL
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 (Node 24)
         with: {node-version: 22, cache: npm}
       - run: npm ci
-      - run: npm run migrate
+      - run: MIGRATION_ALLOW_UNVERIFIED_TARGET=1 npm run migrate
       - run: npm run check:rls
       - run: npm run audit:rls
       - name: Full-history secret scan
@@ -202,6 +202,8 @@ jobs:
       BETTER_AUTH_SECRET: build-only-better-auth-secret-build-only
       UPLOAD_INTENT_SECRET: build-only-upload-intent-secret-build-only
       APP_URL: https://example.invalid
+      # C15-05: every /api/cron/* route fails closed without this, and the build imports them.
+      CRON_SECRET: build-only-cron-secret-build-only-cron-secret
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
