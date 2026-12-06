@@ -40,7 +40,9 @@ export const EXPORTS: Record<ExportKind, { perm: string[]; headers: string[]; sq
           from public.students s left join public.academic_years y on y.school_id = s.school_id and y.is_current
           left join public.student_enrollments e on e.school_id = s.school_id and e.student_id = s.id and e.status = 'enrolled' and e.academic_year_id = y.id
           left join public.classes c on c.school_id = e.school_id and c.id = e.class_id left join public.streams st on st.school_id = e.school_id and st.id = e.stream_id
-          where s.school_id = $1 order by s.admission_number`,
+          where s.school_id = $1
+            and s.id in (select public.export_visible_student_ids($1))
+          order by s.admission_number`,
   },
   invoices: {
     perm: ["finance.view"],

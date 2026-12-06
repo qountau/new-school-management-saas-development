@@ -16,7 +16,10 @@ Use verified TLS (`sslmode=verify-full`) where the Neon client/CA configuration 
 
 ```bash
 npm ci
-DATABASE_URL_UNPOOLED='postgresql://…direct…?sslmode=verify-full' npm run migrate
+# C15-03: migrations refuse to run unless the target is identified. Either pass the approved
+# fingerprint (the same value auth:preflight uses) or acknowledge an unverified target.
+DATABASE_URL_UNPOOLED='postgresql://…direct…?sslmode=verify-full' \
+DATABASE_TARGET_FINGERPRINT='<approved non-secret hash>' npm run migrate
 DATABASE_URL='postgresql://…app…' \
 AUTH_DATABASE_URL='postgresql://…auth…' \
 AUTH_DB_ROLE=better_auth_runtime \

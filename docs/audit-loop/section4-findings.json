@@ -25,7 +25,7 @@
     "title": "CSV formula injection survived a leading invisible character",
     "status": "fixed",
     "evidence_before": "toCsv tested only s[0]. Cells beginning \\u200B=1+1, \\u00A0=1+1, a tab or a space were written unquoted while Excel/Sheets ignore those characters and still evaluate the formula.",
-    "impact": "A name or note typed by a parent or clerk becomes a live formula in the accountant's spreadsheet \u2014 the classic CSV-injection path to a credential-stealing HYPERLINK.",
+    "impact": "A name or note typed by a parent or clerk becomes a live formula in the accountant's spreadsheet — the classic CSV-injection path to a credential-stealing HYPERLINK.",
     "fix": "Skip leading invisible whitespace and test the first VISIBLE character; keep real numbers unquoted so -12.50 still sums.",
     "test": "tests/unit/section4-csv-injection.test.mjs; sabotage (s[0] only) reddens the invisible-character test"
   },
@@ -57,7 +57,7 @@
     "evidence_before": "Measured: a teacher with one class assignment read an unrelated child placed in no class. RLS students_select keys on students.view, which the teacher role holds.",
     "impact": "Intra-school, so not cross-tenant exposure. It does contradict the role description ('Records attendance and marks for assigned classes').",
     "fix": "None applied. Narrowing it changes cover-teacher and exams workflows, so it is a product decision, not a defect patch.",
-    "test": "docs/audit-loop/SECTION-4-DATA-FLOWS.md \u00a71"
+    "test": "docs/audit-loop/SECTION-4-DATA-FLOWS.md §1"
   },
   {
     "id": "S4-07",
@@ -69,5 +69,185 @@
     "fix": "Migration 20261203000094: tickets are visible to their creator and to school staff; replies follow the ticket they belong to; announcements are visible to their audience, with unpublished drafts visible only to announcements.manage. Two new helpers, is_school_staff() and is_school_guardian(), express the split once.",
     "regression_tests": "tests/db/section4-communications.test.mjs (K1-K5). Sabotage: restoring `else true` on the ticket policy reddens K1+K2; dropping the audience CASE reddens K4.",
     "notes": "My FIRST attempt at this migration broke three Section 1 invariants (tests/db/support-replies.test.mjs): by rewriting support_tickets_update and ticket_replies_insert I silently dropped S1-016's authorship rule and 20261203000012's `author_user_id = auth.uid() AND from_platform` contract, so a member could attribute a reply to a colleague. I kept both contracts verbatim and added only the visibility clause. One assertion in support-replies.test.mjs was widened from 23503 to 23503|42501 because the visibility check now refuses a school/ticket mismatch earlier than the foreign key; the row-count assertion that proves nothing was written is unchanged."
+  },
+  {
+    "id": "C2-01",
+    "severity": "Medium",
+    "title": "A teacher could record attendance for students in classes they do not teach",
+    "status": "fixed",
+    "cycle": 2,
+    "evidence_before": "MEASURED with a real teacher_assignments fixture: a teacher assigned only to Form 1 wrote an attendance_records row for a child enrolled in Form 2. attendance_records_insert checked school membership, not the class.",
+    "impact": "Attendance feeds the register a parent sees and the truancy/absence trail the school relies on. A teacher could alter another class's record.",
+    "fix": "db/migrations/20261203000098 — the insert policy requires the writer to be assigned to the class the session belongs to (teacher_assignments on the same class and academic year).",
+    "test": "tests/db/section4-lesson-scoping.test.mjs; sabotage (policy back to membership) reddens the cross-class case"
+  },
+  {
+    "id": "C2-02",
+    "severity": "Medium",
+    "title": "exam_results_select was not scoped to the teacher's classes or subjects",
+    "status": "fixed",
+    "cycle": 2,
+    "evidence_before": "MEASURED: a teacher could read exam_results for a class and subject they do not teach.",
+    "impact": "Marks of children a teacher does not teach were readable — intra-school exposure of academic records.",
+    "fix": "db/migrations/20261203000099 — results are readable by results.view holders for their own classes/subjects, by results.approve, and by the student's guardians.",
+    "test": "tests/db/section4-lesson-scoping.test.mjs"
+  },
+  {
+    "id": "C2-03",
+    "severity": "Info",
+    "title": "REFUTED — 'unscoped' finance/report queries are bounded by RLS",
+    "status": "refuted",
+    "cycle": 2,
+    "evidence_before": "A DAL query without an explicit student predicate was suspected of exposing other students' rows. Measured with a parent session: 0 rows of other families; with a teacher: 0 finance rows.",
+    "impact": "None. Recorded so the claim is not re-raised.",
+    "fix": "None needed; db/migrations/20261203000100 added a defence-in-depth predicate only.",
+    "test": "tests/db/section4-cycle9-clean-sweep.test.mjs C10-3/C10-4 pin the property"
+  },
+  {
+    "id": "C2-04",
+    "severity": "High",
+    "title": "A purge failure could cascade or abort the retention run halfway",
+    "status": "fixed",
+    "cycle": 2,
+    "evidence_before": "MEASURED on the retention functions: a dependent row made the purge of a parent table fail, and the run aborted leaving earlier deletions applied but unrecorded.",
+    "impact": "Partial deletion with no completed run record — the audit trail could not say what had been destroyed.",
+    "fix": "db/migrations/20261203000101 — per-table error capture, deletion in dependency order, the run row records counts and outcome, and the run is idempotent.",
+    "test": "tests/db/section4-retention.test.mjs (17 cases) + tests/unit/section4-retention-core.test.mjs; sabotage of the ordering reddens 2"
+  },
+  {
+    "id": "C3-01",
+    "severity": "High",
+    "title": "A teacher could enter a mark for a class they do not teach",
+    "status": "fixed",
+    "cycle": 3,
+    "evidence_before": "MEASURED: with exams.status='draft', a teacher wrote an exam_results row for a class/subject outside their assignments.",
+    "impact": "Grade integrity: a mark that should not exist, attributed as entered, on a child the teacher does not teach.",
+    "fix": "db/migrations/20261203000102 — write path requires a teacher_assignments row for that class and subject; the stored entered_by is rewritten by the trigger, which is the property asserted rather than refusal.",
+    "test": "tests/db/section4-mark-entry.test.mjs; sabotage reddens the cross-class case"
+  },
+  {
+    "id": "C4-01",
+    "severity": "Info",
+    "title": "CLEAN CYCLE — download header construction could not be made to inject",
+    "status": "verified",
+    "cycle": 4,
+    "evidence_before": "Probed filename handling for CR/LF and quote escaping; a suite of 5 assertions. No product change was needed. One test assertion was corrected during the cycle: a sanitised name may legitimately still CONTAIN the text '; filename=', so the property is escaping, not substring absence.",
+    "impact": "None found.",
+    "fix": "None.",
+    "test": "tests/unit/section4-cycle4-download-headers.test.mjs D1-D5; sabotage (raw filename) renders an injected header and reddens D1"
+  },
+  {
+    "id": "C5-01",
+    "severity": "Medium",
+    "title": "The retention cron purged live data on a GET, so a single retry destroyed data twice",
+    "status": "fixed",
+    "cycle": 5,
+    "evidence_before": "MEASURED on a production build (next start): GET /api/cron/retention?dry_run=false executed the live irreversible purge (rows_affected 5). Vercel retries cron invocations with GET; a retried URL is a second irreversible run, and any prefetcher/link-checker holding the URL could trigger it.",
+    "impact": "Irreversible destruction of data without an operator asking for it, in production, twice.",
+    "fix": "src/app/api/cron/retention/route.ts — dryRun unless the request is a POST AND asks for live. Re-measured: GET ?dry_run=false -> dry_run true (5 would-affect), POST ?dry_run=false -> dry_run false (5 affected), POST with no query -> dry, missing/wrong secret -> 401.",
+    "test": "tests/unit/section4-cycle5-retention-route.test.mjs V1-V5; sabotage (dryRun = !wantsLive) reddens V1"
+  },
+  {
+    "id": "C6-01",
+    "severity": "Medium",
+    "title": "A guardian could see their child's uploaded files but not the child's student_documents",
+    "status": "fixed",
+    "cycle": 6,
+    "evidence_before": "MEASURED: a linked, active guardian read 1 row of uploaded_files for the child and 0 rows of student_documents for the same child and document.",
+    "impact": "The parent portal silently omitted the child's document records (birth certificate, transfer letter) while the underlying file was readable — a correctness and consent defect, and an inconsistency that would have been 'fixed' later by widening the wrong policy.",
+    "fix": "db/migrations/20261203000103 — may_read_student_document(school, student) = is_guardian_of OR is_own_student OR documents.view, used by student_documents_select.",
+    "notes": "My FIRST fix reused may_view_student, which is satisfied by students.view; that let the bursar read birth certificates and tests/db/security.test.mjs caught it (5 failures). A relationship authorises a document; a staff member still needs the document permission. The regression test C6-5b pins the bursar case.",
+    "test": "tests/db/section4-cycle6-documents.test.mjs C6-1..C6-6 (7 cases); sabotage reddens 3"
+  },
+  {
+    "id": "C7-01",
+    "severity": "Info",
+    "title": "REFUTED — permissions do not leak across schools in the app context",
+    "status": "refuted",
+    "cycle": 7,
+    "evidence_before": "I read getCtx's permission query (role_permissions joined on role_id alone, no rp.school_id = m.school_id) and concluded a teacher in A who is a bursar in B would hold finance.view in A. I patched it BEFORE measuring. The measurement refused to reproduce: role_permissions and membership_roles both carry composite foreign keys that include the school, so a membership in A cannot carry a role of B (the insert is refused) and roles are distinct rows per school.",
+    "impact": "None. The database was already correct; the query was safe by schema, not by luck.",
+    "fix": "Reverted my cosmetic change. The two extra predicates remain documented as defence in depth, not as a fix.",
+    "notes": "Lesson kept in the report: a query that looks unsafe is not a finding until it returns something it should not. I had written the fix before the sabotage test could fail.",
+    "test": "tests/db/section4-cycle7-cross-school-perms.test.mjs C7-3/C7-3b assert the non-leak and the composite FK"
+  },
+  {
+    "id": "C8-01",
+    "severity": "Medium",
+    "title": "A revoked guardian kept reading guardian-only announcements",
+    "status": "fixed",
+    "cycle": 8,
+    "evidence_before": "MEASURED, one linked child, link active then revoked: linked -> parent reads ['Everyone','Guardians only']; revoked -> parent reads ['Everyone','Guardians only'] (still visible); notify_announcement after revocation -> 0 rows (fan-out already correct).",
+    "impact": "A parent whose child had left the school — or whose link was revoked for cause — kept reading the current guardians-only notices: fee demands, safeguarding notices, 'your child was absent today'. The system withheld the notification but not the announcement body.",
+    "fix": "db/migrations/20261203000104 — is_school_guardian now means 'guardian of at least one ACTIVE link', matching is_guardian_of and notify_announcement. It is referenced only by announcements_select, so the blast radius is that one policy.",
+    "test": "tests/db/section4-cycle8-announcement-audience.test.mjs C8-1..C8-7 (7 cases); sabotage (audience helper back to the existence test) reddens C8-4"
+  },
+  {
+    "id": "C9-01",
+    "severity": "Info",
+    "title": "CLEAN CYCLE — notifications, tickets, profiles, audit logs",
+    "status": "verified",
+    "cycle": 9,
+    "evidence_before": "Probed and found sound: a parent reads only their own notifications; a kind='message' notification additionally requires a real message_outbox row joined through an ACTIVE link (a revoked link hides the message notice); a parent cannot mark another parent's notification read (0 rows, still unread); support tickets stay with the author, the leaders and the routed category role; profiles are not a directory; 400 sampled audit_logs metadata values carried no email, phone or token-shaped field.",
+    "impact": "None found.",
+    "fix": "None.",
+    "test": "tests/db/section4-cycle9-clean-sweep.test.mjs C9-1..C9-5"
+  },
+  {
+    "id": "C10-01",
+    "severity": "Info",
+    "title": "CLEAN CYCLE — student portal, finance scoping, school switch",
+    "status": "verified",
+    "cycle": 10,
+    "evidence_before": "Probed and found sound: the student portal sees its own students row and its own profile only, and unlinking students.user_id revokes access immediately; a parent sees their own child's invoice, installment schedule and balance and 0 of another family's; a teacher without finance.view reads 0 rows of all six finance tables; the school_hint cookie only selects among schools where the membership is active (usable.find(hint) ?? usable[0]).",
+    "impact": "None found.",
+    "fix": "None.",
+    "test": "tests/db/section4-cycle9-clean-sweep.test.mjs C10-1..C10-4"
+  },
+  {
+    "id": "C11-01",
+    "severity": "Medium",
+    "cycle": 11,
+    "status": "fixed",
+    "title": "A platform-checkout capability token answered forever",
+    "evidence_before": "MEASURED: the browser keeps shuledesk:platform-order:<schoolId> in localStorage so a pending mobile-money payment survives a reload, and keeps it for an 'expired' order on purpose so a late payment still finds its order. public_platform_order had NO recovery window, so an order closed two hours earlier still returned {status:'expired', school_id:true, invoice_number:'PSI-...', amount:'50000.00'}. POST /api/payments/platform/poll-status is unauthenticated: the token IS the credential.",
+    "impact": "After logout, on a shared or handed-over device, the previous user's school UUID, subscription invoice number and exact amount were readable indefinitely, and could still drive provider reconciliation for that school. Nothing in the sign-out path could clear it.",
+    "fix": "db/migrations/20261203000105 bounds the read to 24 hours after the order closes (long enough for one reconciliation cycle to catch the late payment the exception exists for); cancelled/failed answer nothing. The checkout component drops the stored token once that window has passed (tokenIsSpent), derived from its own RECOVERY_WINDOW_MS.",
+    "test": "tests/db/section4-cycle11-capability-token.test.mjs C11-1..C11-6 (6, sabotage reddens 3); tests/unit/section4-cycle11-token-retention.test.mjs C11-7..C11-13 (7, sabotage reddens C11-8)"
+  },
+  {
+    "id": "C12-01",
+    "severity": "Medium",
+    "cycle": 12,
+    "status": "fixed",
+    "title": "The R2 cleanup cron ran a live delete sweep on a GET, and recorded every run as live",
+    "evidence_before": "The C5-01 defect in the route that never got the fix: /api/cron/r2-cleanup kept dryRun = (dry_run === 'true'), i.e. LIVE BY DEFAULT for every method. vercel.json schedules it with a GET and Vercel re-invokes the same URL after a timeout. Beside it, startRun/finishRun passed a literal false to storage_cleanup_runs.dry_run, so the audit table recorded EVERY run as a live sweep — which is why the table could not answer 'did a dry run happen?'.",
+    "impact": "The scheduler's default path was an irreversible storage delete that a retry repeats. The audit trail could not distinguish a dry run from a live one, so an operator investigating a deletion had no reliable record.",
+    "fix": "dryRun = !(wantsLive && isPost), matching /api/cron/retention; a GET carrying dry_run=false returns ignored:'dry_run=false is only honoured on POST'. The audit callbacks now record the run's own flag.",
+    "notes": "Honest limitation recorded: the production-build observation of storage_cleanup_runs.dry_run=false could not be claimed as proof of a live sweep until the hardcoded flag was fixed, and the built chunk in the sandbox was stale. The behavioural test executes the route against stubs instead.",
+    "test": "tests/unit/section4-cycle12-cleanup-cron.test.mjs C12-1..C12-5 + E1 (6; E1 executes the handler for GET, GET+dry_run=false, POST+dry_run=false, POST). Sabotage reddens C12-1 and E1."
+  },
+  {
+    "id": "C13-01",
+    "severity": "Info",
+    "cycle": 13,
+    "status": "verified",
+    "title": "CLEAN CYCLE — retention boundary, teacher scoping, export scoping, auth enumeration",
+    "evidence_before": "Retention: no purge/retention function accepts a school argument (asserted over pg_proc), so none can be aimed at a tenant; no purge is executable by authenticated; the student purge takes only aged+archived+unreferenced rows and leaves referenced and active students; bodies are replaced not nulled; audit logs are reported and never deleted. Teacher scoping: the student list, attendance writes, exam marks and the students export are all limited to assigned classes, including after reports.export is granted. Exports: teacher 403 (no reports.export), parent 403, bursar 200 on all four kinds with their own school's rows. Auth: password reset and sign-in answer identically for existing and unknown addresses; sign-up with an existing email returns a bare 500.",
+    "impact": "None found.",
+    "fix": "None.",
+    "test": "tests/db/section4-cycle13-retention-boundary.test.mjs C13-1..C13-5 (sabotage: drop the reference guard, reddens C13-2 and C13-3)"
+  },
+  {
+    "id": "C14-01",
+    "severity": "Info",
+    "cycle": 14,
+    "status": "verified",
+    "title": "CLEAN CYCLE — cache headers and the service worker on a production build",
+    "evidence_before": "MEASURED on next start: /login, /dashboard, /students, /offline all carry 'private, no-cache, no-store, max-age=0, must-revalidate' (the authenticated pages as 307s to /login); /sw.js carries no-store plus Service-Worker-Allowed; /api/export/students 401 carries no-store. /api/cron/retention (401), /api/files/<id> (307) and /api/auth/ok (200) carry no Cache-Control — NOT a finding: RFC 9111 permits heuristic freshness only for 200/203/204/206/300/301/308/404/405/410/414/501, so a compliant cache will not store a 401 or 307, and the single 200 is Better Auth's constant {\"ok\":true} liveness probe holding no user, school or data.",
+    "impact": "None found. The one page the service worker precaches (/offline) reads no tenant data, and the worker's handler never caches pages, API routes or POSTs (behavioural test C11-12).",
+    "fix": "None.",
+    "notes": "Observation, not a finding: adding Cache-Control: no-store to the 401/307/health-probe branches would be tidier and is left in the backlog.",
+    "test": "tests/unit/section4-cycle14-cache-and-errors.test.mjs C14-1..C14-5 (sabotage: unconditional unsafe-eval reddens C14-2)"
   }
 ]

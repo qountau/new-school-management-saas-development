@@ -28,6 +28,14 @@ export async function GET(){
   // be filed at all (Section 3 hardening removed the BETTER_AUTH_SECRET fallback).
   const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","UPLOAD_INTENT_SECRET","APP_URL"]);
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
+  // C15-05: every /api/cron/* route answers 503 without CRON_SECRET, and `dispatch` needs it to
+  // reach the two destructive jobs. A deployment missing it looks perfectly healthy from the
+  // outside while running no scheduled work at all. Reported as a warning, not an outage: a
+  // preview or a local build schedules nothing and is not unhealthy.
+  checks.cron_configuration = process.env.CRON_SECRET?.trim()
+    ? { status: "ok" }
+    : { status: "warning", code: "cron_secret_missing" };
+
   const mail=mailConfigurationReadiness();
   checks.mail=mail.ok?{status:"ok"}:{status:"error",code:mail.code};
   const schoolPaymentsEnabled=process.env.ONLINE_PAYMENTS_ENABLED?.trim()==="on";

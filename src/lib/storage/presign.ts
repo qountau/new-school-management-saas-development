@@ -1,13 +1,40 @@
 // S3-compatible (Cloudflare R2) signing. Config is passed in so this can be tested without environment variables.
+import { NodeHttpHandler } from "@smithy/node-http-handler";
 import { ChecksumMode, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { sha256HexToBase64 } from "./keys";
 
 export type R2Config = { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string };
 
+/**
+ * R2 is reached over the public internet, and the SDK's default handler waits forever: both
+ * `connectionTimeout` and `requestTimeout` default to 0. MEASURED against a server that accepts
+ * the connection and never answers (a stalled Cloudflare edge, not a DNS failure), the shipped
+ * client left `deleteObject` pending past 120 s — bounded only by the platform killing the
+ * function. A cleanup run then loses its lease mid-sweep and an upload reports nothing.
+ *
+ * `requestTimeout` on its own is NOT enough: @smithy/node-http-handler only logs a warning and
+ * keeps waiting unless `throwOnRequestTimeout` is set (MEASURED: still pending at 30 s).
+ *
+ * The per-attempt bound is not the whole story, because the SDK retries a timeout: MEASURED at
+ * requestTimeout 15 s with the default 3 attempts, one stalled delete took 45.1 s to reject —
+ * most of the cleanup cron's 60 s `maxDuration` spent on a single object. So the attempt count
+ * is pinned as well, and the three numbers are chosen together: a stalled object store costs at
+ * most ~24 s, leaving the rest of the budget for the objects that do respond.
+ */
+const CONNECTION_TIMEOUT_MS = 4_000;
+const REQUEST_TIMEOUT_MS = 8_000;
+const MAX_ATTEMPTS = 3;
+
 export function makeClient(c: R2Config): S3Client {
   return new S3Client({
     region: "auto",
+    requestHandler: new NodeHttpHandler({
+      connectionTimeout: CONNECTION_TIMEOUT_MS,
+      requestTimeout: REQUEST_TIMEOUT_MS,
+      throwOnRequestTimeout: true,
+    }),
+    maxAttempts: MAX_ATTEMPTS,
     endpoint: c.endpoint,
     forcePathStyle: true, // https://<account>.r2.cloudflarestorage.com/<bucket>/<key>: one predictable host for CORS and CSP
     credentials: { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey },

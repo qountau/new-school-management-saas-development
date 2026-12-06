@@ -25,6 +25,32 @@ const MAX_POLLS = 30;              // ~5 min of live updates; the server keeps g
 const STORAGE = (schoolId: string) => `shuledesk:platform-order:${schoolId}`;
 const TERMINAL = ["paid", "failed", "cancelled", "expired"];
 
+/**
+ * C11-01: how long a stored capability token may outlive its checkout.
+ *
+ * The token is kept for PENDING-PAYMENT RECOVERY — a parent who closes the tab while the
+ * mobile-money prompt is open must find their order again, and a late payment must land on the
+ * order it belongs to instead of being refunded as unmatched. That is why an `expired` order
+ * deliberately KEEPS the token.
+ *
+ * The server refuses the token once the order has been closed for 24 hours
+ * (`public_platform_order`), so keeping it longer only leaves the previous user's school id,
+ * invoice number and amount sitting on a shared device with no way to clear them by signing
+ * out. Past that window we drop it.
+ */
+const RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** True when a stored token can no longer answer, so it should not stay on this device. */
+export function tokenIsSpent(order: { status: string; window_ends_at: string | null }): boolean {
+  if (!TERMINAL.includes(order.status)) return false;
+  // `paid` is cleared by the caller (the receipt stays available on the subscription page).
+  if (order.status !== "expired") return true;
+  if (!order.window_ends_at) return false; // no window recorded: let the server decide
+  const ended = Date.parse(order.window_ends_at);
+  if (Number.isNaN(ended)) return false;
+  return Date.now() - ended > RECOVERY_WINDOW_MS;
+}
+
 export function PlatformPaymentCheckout({ invoices, schoolId }: { invoices: Invoice[]; schoolId: string }) {
   const [selectedInvoice, setSelectedInvoice] = useState(invoices[0]?.id ?? "");
   const [provider, setProvider] = useState(PROVIDERS[0]);
@@ -65,7 +91,11 @@ export function PlatformPaymentCheckout({ invoices, schoolId }: { invoices: Invo
       const data = await fetchOnce(token, "poll");
       if (data && TERMINAL.includes(data.status)) {
         setPolling(false);
-        if (data.status !== "expired" || data.late_payment_review) localStorage.removeItem(STORAGE(schoolId));
+        // `expired` keeps the token so a late payment can be matched — but only for the
+        // recovery window; after it the token answers 404 and must not linger (C11-01).
+        if (data.status !== "expired" || data.late_payment_review || tokenIsSpent(data)) {
+          localStorage.removeItem(STORAGE(schoolId));
+        }
         return;
       }
       timer.current = setTimeout(tick, POLL_MS);
@@ -82,7 +112,9 @@ export function PlatformPaymentCheckout({ invoices, schoolId }: { invoices: Invo
       void fetchOnce(token, "read").then((d) => {
         if (!d) { localStorage.removeItem(STORAGE(schoolId)); return; }
         if (d.status === "pending" || d.status === "processing") pollStatus(token);
-        else if (TERMINAL.includes(d.status) && d.status !== "expired") localStorage.removeItem(STORAGE(schoolId));
+        else if (TERMINAL.includes(d.status) && (d.status !== "expired" || tokenIsSpent(d))) {
+          localStorage.removeItem(STORAGE(schoolId));
+        }
       });
     }
     return () => { alive.current = false; stop(); };

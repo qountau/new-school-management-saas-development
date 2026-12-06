@@ -22,7 +22,9 @@ Use `sslmode=verify-full` when supported by the Neon connection and trusted CA c
 
 1. Take and verify a backup.
 2. Restore it to a Neon Preview branch.
-3. Run `DATABASE_URL_UNPOOLED=… npm run migrate`.
+3. Run `DATABASE_URL_UNPOOLED=… DATABASE_TARGET_FINGERPRINT=<approved hash> npm run migrate`.
+   Since C15-03 the runner refuses to apply DDL when it cannot prove which database it is
+   pointed at; get the hash from `npm run auth:target-fingerprint`.
 4. Run migration upgrade, DB, RLS and production-build gates.
 5. Compare identity counts between `auth.users` and `better_auth."user"`.
 6. Rehearse recovery for representative owner, staff, guardian and platform-admin accounts.

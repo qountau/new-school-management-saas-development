@@ -31,7 +31,12 @@ where grantee = 'authenticated' and table_name in ('payments','receipts','invoic
 
 ## Storage (unverified here)
 
-Bucket `school-documents` private, 10 MB limit, PDF/JPEG/PNG only; path `<school_id>/<student_id>/…`; policies compare the first path segment with `has_permission(..., 'documents.view' | 'documents.manage')`. **Before use**: create two schools, upload as School A, try to read School B's path, expect rejection; serve only via short-lived signed URLs generated server-side.
+Bucket `school-documents` private, 10 MB limit, PDF/JPEG/PNG only; object keys are
+`uploads/<school_uuid>/<single safe segment>`, enforced structurally (not by prefix) in both
+`src/lib/storage/keys.ts` and the database; access is by short-lived server-generated signed URL
+only. Section 4 closed the gap between the bucket's prefix rule and the application: the prefix
+is no longer the boundary, cross-school traversal and `%2e%2e` aliases are refused, and the
+download route applies the same relationship rule as the policy.
 
 ## Items that need a qualified Tanzanian professional (not certified here)
 
@@ -41,13 +46,26 @@ Bucket `school-documents` private, 10 MB limit, PDF/JPEG/PNG only; path `<school
 
 ## Known gaps
 
-Teacher scoping to assigned classes, retention/deletion workflow, MFA, rate limiting beyond login, backup and recovery plan, error monitoring.
+MFA, rate limiting beyond login, backup and recovery plan, error monitoring.
 
-**Updated by Section 4 (see `docs/audit-loop/SECTION-4-DATA-EXPOSURE.md`):** CSP is
-configured and measured on a production build, so it is no longer an open gap; the remaining
-items above are unchanged, and `retention/deletion workflow` is confirmed still absent — there
-is no purge job for students, guardians, messages, SMS bodies or audit logs. Teacher scoping
-is recorded as S4-06 (needs owner). Backups remain NOT VERIFIED.
+**Updated by Section 4 (see `docs/audit-loop/SECTION-4-DATA-EXPOSURE.md`):**
+
+- **CSP and security headers** are configured and measured on a production build (no longer a gap).
+- **Retention/purge is implemented.** `/api/cron/retention` (POST-only for a live run) purges
+  messages/SMS bodies older than 1 year and soft-deleted records older than 90 days, records
+  each run in `retention_runs`, and is dry-run by default. Three documented deviations: there
+  is no `deleted_at` column, so the 90-day rule covers only tables that carry a deletion
+  marker; bodies are replaced rather than nulled; audit logs are reported and never deleted.
+  A GET that could purge for real was found and fixed (C5-01).
+- **Teacher scoping** is enforced for attendance, exam results and mark entry (assigned
+  classes/subjects only). The one remaining question is whether a teacher may *list* every
+  student in the school (S4-06, needs owner) — intra-school, not cross-tenant.
+- **File and document access** now follows one rule in policy and route: `documents.view`, or
+  an active relationship to the exact student. A guardian whose link is revoked loses the file
+  *and* the document record (`C6-01`), and loses guardians-only announcements (`C8-01`).
+- **Backups remain NOT VERIFIED** — no restore has been exercised, so a "we delete it" claim
+  cannot yet be reconciled with a backup that may still hold it. That reconciliation, and
+  whether the windows match PDPA 2022, is **NEEDS-OWNER**.
 
 ## Cost note
 
