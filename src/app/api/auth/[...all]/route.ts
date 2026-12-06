@@ -1,6 +1,6 @@
 import { toNextJsHandler } from "better-auth/next-js";
 import { auth } from "@/lib/better-auth";
-import { throttledSignIn } from "@/lib/login-throttle";
+import { throttledPasswordReset, throttledSignIn } from "@/lib/login-throttle";
 import { passwordSchema } from "@/lib/password-policy";
 
 export const runtime = "nodejs";
@@ -46,6 +46,9 @@ export async function POST(request: Request) {
     return handler.POST(request);
   }
   if (/\/sign-in\/email$/.test(pathname)) return throttledSignIn(request, handler.POST);
+  if (/\/request-password-reset$/.test(pathname)) {
+    return throttledPasswordReset(request, handler.POST);
+  }
   if (PASSWORD_PATHS.some((re) => re.test(pathname))) {
     const rejected = await enforcePasswordPolicy(request);
     if (rejected) return rejected;

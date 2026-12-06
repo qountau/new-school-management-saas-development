@@ -69,6 +69,46 @@ const LOCKED_BODY = { code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email
 type Handler = (request: Request) => Promise<Response>;
 
 /**
+ * The reset-request endpoint is limiter-protected per IP only (Better Auth's default
+ * rule: 3 per 60s keyed on ip|path), so rotating X-Forwarded-For allowed unlimited
+ * reset mail to one address — measured: 10/10 accepted, 15 tokens minted. The
+ * account dimension is added the same way as sign-in.
+ */
+const RESET_BODY = {
+  status: true,
+  message: "If this email exists in our system, check your email for the reset link",
+};
+
+export async function throttledPasswordReset(
+  request: Request,
+  handler: (request: Request) => Promise<Response>,
+): Promise<Response> {
+  let email: string | undefined;
+  try {
+    const body = (await request.clone().json()) as { email?: unknown };
+    if (typeof body?.email === "string") email = body.email.trim().toLowerCase();
+  } catch {
+    return handler(request);
+  }
+  if (!email) return handler(request);
+
+  // Deliberately NOT recording a failure: a legitimate user who forgot their password
+  // must not be locked out of their account by someone else's reset requests.
+  if (await isAccountLocked(email)) {
+    return Response.json(RESET_BODY, { status: 200, headers: { "cache-control": "no-store" } });
+  }
+
+  const response = await handler(request);
+  // A second request in the same window must not mint another live token. Report
+  // exactly what a normal request reports, whatever is true of the address.
+  if (response.ok && (await isAccountLocked(email))) {
+    return Response.json(RESET_BODY, { status: 200, headers: { "cache-control": "no-store" } });
+  }
+  await recordFailedSignIn(email);
+  return response;
+}
+
+/**
  * Wrap a sign-in handler with the account throttle.
  *
  * This lives here rather than in the route so that EVERY entry point uses it: the

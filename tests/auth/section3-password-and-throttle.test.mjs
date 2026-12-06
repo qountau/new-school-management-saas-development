@@ -20,6 +20,7 @@ const tag = randomUUID().slice(0, 8);
 
 const { throttledSignIn } = await import("@/lib/login-throttle");
 const { passwordSchema } = await import("@/lib/password-policy");
+const { throttledPasswordReset } = await import("@/lib/login-throttle");
 
 /**
  * Every call goes through the SAME wrapper the Next route uses, so a test cannot
@@ -38,6 +39,7 @@ const call = (path, body, cookie, forwardedFor) => {
   });
   if (/\/sign-in\/email$/.test(path)) return throttledSignIn(request, (r) => auth.handler(r));
   // Mirror the route's password-policy gate for the paths that set a password.
+  if (/\/request-password-reset$/.test(path)) return throttledPasswordReset(request, (r) => auth.handler(r));
   if (/\/(sign-up\/email|reset-password)$/.test(path)) {
     const pw = typeof body?.newPassword === "string" ? body.newPassword : body?.password;
     if (typeof pw === "string" && !passwordSchema.safeParse(pw).success) {
@@ -231,5 +233,32 @@ describe("S3-09 § registration and recovery cannot be manipulated", () => {
     await admin.query('delete from better_auth."rateLimit"');
     const b = await call("/request-password-reset", { email: `nobody.${tag}@s3.test.local`, redirectTo: "/reset" });
     assert.equal(a.status, b.status, "the reset endpoint distinguishes known from unknown addresses");
+  });
+
+  test("R5 reset requests are capped per account, so rotating the address mints no flood", async () => {
+    const victim = await makeAccount("resetflood", "Flood-Password-77!");
+    await admin.query('delete from better_auth."rateLimit"');
+    let reached = 0;
+    const statuses = [];
+    for (let i = 0; i < 10; i += 1) {
+      // A fresh source address every time: the per-IP rule cannot be what stops this.
+      const r = await throttledPasswordReset(
+        new Request(`https://example.invalid/api/auth/request-password-reset`, {
+          method: "POST",
+          headers: {
+            origin: "https://example.invalid",
+            "content-type": "application/json",
+            "x-forwarded-for": `198.51.100.${i + 1}`,
+          },
+          body: JSON.stringify({ email: victim.email, redirectTo: "/reset" }),
+        }),
+        (inner) => { reached += 1; return auth.handler(inner); },
+      );
+      statuses.push(r.status);
+      await r.text();
+    }
+    assert.ok(reached <= 5, `rotating the source address sent ${reached} reset mails to one account`);
+    // Every response must still look the same, or the cap itself confirms the address exists.
+    assert.equal(new Set(statuses).size, 1, `the cap leaked through the status codes: ${statuses.join(",")}`);
   });
 });
