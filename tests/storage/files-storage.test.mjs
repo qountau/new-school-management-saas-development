@@ -83,6 +83,57 @@ describe("private file storage", () => {
     assert.equal((await filesOverview(ctxOf(ownerB, B, ALL), {})).list.length, 0);
   });
 
+  test("a guardian reaches the linked child's file, and loses it the moment the link is revoked", async () => {
+    // Section 4 (S4-02). Before this fix the database AUTHORISED a guardian to read the
+    // child's document (uploaded_files_select -> is_guardian_of) while the route demanded
+    // documents.view, which the parent role does not hold. The permitted file was therefore
+    // undeliverable, and granting that permission would have exposed EVERY student's file.
+    const parent = (await c.query("insert into auth.users (id,email) values (gen_random_uuid(),$1) returning id", [`parent.${tag}@t.local`])).rows[0].id;
+    const otherParent = (await c.query("insert into auth.users (id,email) values (gen_random_uuid(),$1) returning id", [`parent2.${tag}@t.local`])).rows[0].id;
+
+    await c.query("begin");
+    await c.query("select set_config('request.jwt.claim.sub',$1,true)", [ownerA]);
+    const student = (await c.query("insert into public.students (school_id,first_name,last_name,admission_number,gender,date_of_birth) values ($1,'Amina','Juma',$2,'female','2015-03-02') returning id", [A, `ADM-${tag}`])).rows[0].id;
+    const guardian = (await c.query("insert into public.guardians (school_id,full_name,email,phone,user_id) values ($1,'Mama Amina',$2,'+255700000001',$3) returning id", [A, `parent.${tag}@t.local`, parent])).rows[0].id;
+    await c.query("insert into public.student_guardians (school_id,student_id,guardian_id,relationship,active) values ($1,$2,$3,'mother',true)", [A, student, guardian]);
+    // A guardian reaches the portal through a membership carrying the parent role. The role
+    // deliberately grants no permissions; the relationship is what authorises the file.
+    const parentRole = (await c.query("select id from public.roles where school_id=$1 and key='parent'", [A])).rows[0].id;
+    await c.query("select public.add_school_member($1,$2,$3)", [A, `parent.${tag}@t.local`, parentRole]);
+    await c.query("select public.add_school_member($1,$2,$3)", [A, `parent2.${tag}@t.local`, parentRole]);
+    const studentFile = (await c.query(`insert into public.uploaded_files
+        (school_id,student_id,doc_type,file_name,mime_type,size_bytes,sha256,storage_path,uploaded_by)
+        values ($1,$2,'medical','Amina-medical.pdf','application/pdf',10,$3,$4,$5) returning id`,
+      [A, student, "b".repeat(64), `uploads/${A}/${randomUUID()}-amina.pdf`, ownerA])).rows[0].id;
+    const unrelatedFile = (await c.query(`insert into public.uploaded_files
+        (school_id,student_id,doc_type,file_name,mime_type,size_bytes,sha256,storage_path,uploaded_by)
+        values ($1,$2,'medical','Other-child.pdf','application/pdf',10,$3,$4,$5) returning id`,
+      [A, null, "c".repeat(64), `uploads/${A}/${randomUUID()}-other.pdf`, ownerA])).rows[0].id;
+    await c.query("commit");
+
+    // The parent has NO documents.view — this is the portal's actual configuration.
+    const parentCtx = ctxOf(parent, A, []);
+    assert.ok(await downloadUrl(parentCtx, studentFile, false), "a guardian cannot open their own child's document");
+    // RLS hides this row from the guardian, so the refusal is already two layers deep. The
+    // explicit relationship check in canReadFile is the layer that survives someone granting
+    // the parent role documents.view, which is exactly the configuration that would expose
+    // every student's file. Assert THAT path, not just the RLS one.
+    assert.equal(await downloadUrl(parentCtx, unrelatedFile, false), null, "a guardian reached a file not linked to their child");
+    // documents.view IS school-wide by design (permission OR relationship), so a holder of
+    // it reaching any file in the school is correct, not a leak. Asserted so that nobody
+    // "fixes" the route into refusing staff, which would break the office workflow.
+    assert.ok(await downloadUrl(ctxOf(ownerA, A, ALL), unrelatedFile, false), "a staff holder of documents.view cannot open a school document");
+    assert.equal(await downloadUrl(ctxOf(otherParent, A, []), studentFile, false), null, "an unrelated account reached the child's file");
+
+    // Revocation is immediate — no cached URL, no stale relationship.
+    await c.query("update public.student_guardians set active=false where school_id=$1 and student_id=$2", [A, student]);
+    assert.equal(await downloadUrl(parentCtx, studentFile, false), null, "the document is still reachable after the guardian link was revoked");
+
+
+    // A staff member with the permission still works, so the fix did not narrow the staff path.
+    assert.ok(await downloadUrl(ctxOf(ownerA, A, ALL), studentFile, false), "staff lost access to a student document");
+  });
+
   test("a receipt is bound to the user who prepared it, and cannot be altered", async () => {
     const p = await prepareUpload(ctxOf(ownerA, A, ALL), input({ name: "Second.pdf" }));
     await put(p, body);
@@ -108,7 +159,10 @@ describe("private file storage", () => {
     await rejected(prepareUpload(ctx, input({ size: 11 * 1024 * 1024 })), /File must be/);
     await rejected(prepareUpload(ctx, input({ studentId: randomUUID() })), /Student not found/);
     await rejected(prepareUpload(ctxOf(staffA, A, ["documents.view"]), input()));     // view-only users cannot upload (redirect)
-    await rejected(downloadUrl(ctxOf(staffA, A, []), fileId, false));                 // no permission at all
+    // Section 4 (S4-02): a caller with no permission and no relationship is refused by
+    // returning null (404) rather than by redirecting — the route turns that into 404 so a
+    // probe cannot tell "no such file" from "not yours".
+    assert.equal(await downloadUrl(ctxOf(staffA, A, []), fileId, false), null);
   });
 
   test("failed deletion is durably queued and a retry completes without duplicate effects",async()=>{const ctx=ctxOf(ownerA,A,ALL);const p=await prepareUpload(ctx,input({name:"Retry.pdf"}));assert.equal((await put(p,body)).status,200);const id=await confirmUpload(ctx,p.token);server.failNextDelete(10);assert.equal(await deleteFile(ctx,id),false);server.resetDeleteFailures();const failed=(await c.query("select deletion_status,deletion_attempts from public.uploaded_files where id=$1",[id])).rows[0];assert.deepEqual(failed,{deletion_status:"failed",deletion_attempts:1});assert.equal(await deleteFile(ctx,id),true);const done=(await c.query("select deletion_status,deletion_attempts from public.uploaded_files where id=$1",[id])).rows[0];assert.deepEqual(done,{deletion_status:"deleted",deletion_attempts:2});assert.equal(await deleteFile(ctx,id),false);});

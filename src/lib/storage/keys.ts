@@ -77,3 +77,27 @@ export function verifyIntent(token: string, secret: string, nowSeconds = Math.fl
     return null;
   }
 }
+
+/**
+ * The file-read decision, isolated so its matrix can be tested directly.
+ *
+ * Kept separate from the query on purpose: RLS hides most unauthorised rows before the
+ * application ever sees them, so an end-to-end test cannot tell whether THIS rule or the
+ * policy refused the request. Measured during Section 4: removing the rule left every
+ * storage test green, which means those tests never covered it.
+ *
+ * The rule mirrors the policy exactly — permission OR an active relationship.
+ */
+export type FileReadFacts = {
+  hasPermission: boolean; // what the caller's school context says
+  rowPermission: boolean; // what the database says for the same user
+  related: boolean; // active guardian link, or the student themselves
+  keyForSchool: boolean; // object key belongs to the school that owns the row
+};
+
+export function mayReadFile(f: FileReadFacts): boolean {
+  // Context and database must agree; a disagreement means stale or forged state.
+  if (f.hasPermission !== f.rowPermission) return false;
+  if (!f.keyForSchool) return false;
+  return f.rowPermission || f.related;
+}

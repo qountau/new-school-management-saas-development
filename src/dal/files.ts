@@ -2,9 +2,9 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SchoolCtx } from "@/lib/context";
 import { one, rows, withUser } from "@/lib/db";
-import { ALLOWED_MIME, MAX_FILE_BYTES, buildObjectKey, isKeyForSchool, safeFileName, sha256HexToBase64, signIntent, validateUpload, verifyIntent } from "@/lib/storage/keys";
+import { ALLOWED_MIME, MAX_FILE_BYTES, buildObjectKey, isKeyForSchool, mayReadFile, safeFileName, sha256HexToBase64, signIntent, validateUpload, verifyIntent } from "@/lib/storage/keys";
 import { storage, storageConfigured } from "@/lib/storage/r2";
-import { need } from "./guard";
+import { need, can } from "./guard";
 import { isUuid } from "./guard";
 
 export const DOC_TYPES = ["birth_certificate", "admission_form", "previous_report", "medical", "photo", "certificate", "other"] as const;
@@ -150,12 +150,62 @@ export async function confirmUpload(ctx: SchoolCtx, token: string): Promise<stri
   return completed.id;
 }
 
-export async function downloadUrl(ctx: SchoolCtx, id: string, inline: boolean): Promise<string | null> {
-  need(ctx, "documents.view");
+/**
+ * Can this caller see THIS file?
+ *
+ * Section 4 (S4-02). The rule was `need(ctx,"documents.view")` alone, which is a
+ * permission check, not an ownership check. Two failures measured on a real database:
+ *
+ *   - the database authorises a guardian to read their linked child's document
+ *     (uploaded_files_select allows is_guardian_of), but the parent role deliberately
+ *     holds NO documents.view (20260101000003: "Portal access to linked children only,
+ *     via guardian link, not permissions"). So a permitted file was undeliverable —
+ *     a product gap, not an exposure.
+ *   - if `documents.view` were ever granted to the parent role, the same route would
+ *     hand that parent EVERY student's documents in the school, because nothing tied
+ *     the file to the child. That is the exposure, one permission edit away.
+ *
+ * The relationship is therefore checked explicitly, in the same shape as the RLS policy:
+ * permission OR an active guardian/own-student relationship to the exact student this
+ * file belongs to.
+ */
+export async function canReadFile(ctx: SchoolCtx, id: string): Promise<{ storage_path: string; file_name: string; mime_type: string } | null> {
   if (!isUuid(id)) return null;
-  const f = await withUser(ctx.userId, (db) => one<{ storage_path: string; file_name: string; mime_type: string }>(db,
-    "select storage_path, file_name, mime_type from public.uploaded_files where school_id = $1 and id = $2 and deletion_status = 'active'", [ctx.schoolId, id]));
-  if (!f || !isKeyForSchool(f.storage_path, ctx.schoolId)) return null;
+  const hasPerm = can(ctx, "documents.view");
+  const f = await withUser(ctx.userId, (db) => one<{
+    storage_path: string; file_name: string; mime_type: string;
+    permitted: boolean; related: boolean;
+  }>(db,
+    `select f.storage_path, f.file_name, f.mime_type,
+            public.has_permission(f.school_id,'documents.view') as permitted,
+            (f.student_id is not null and (
+               public.is_guardian_of(f.school_id, f.student_id) or
+               public.is_own_student(f.school_id, f.student_id))) as related
+       from public.uploaded_files f
+      where f.school_id = $1 and f.id = $2 and f.deletion_status = 'active'`,
+    [ctx.schoolId, id]));
+  if (!f) return null;
+  // `hasPerm` is what the caller's SCHOOL CONTEXT says (ctx.perms); `permitted` is what the
+  // database says for the same user. They must agree — if they disagree, something upstream
+  // is stale or forged and the answer is no.
+  // The rule is the SAME as the RLS policy, deliberately:
+  //   permission covers every document in the school (an office may open any file), OR
+  //   an active relationship to the exact student on the file.
+  // Holding the permission is therefore not a bypass — it is the staff path, and it is
+  // what "documents.view" means. What was missing was the second half.
+  const facts = {
+    hasPermission: hasPerm,
+    rowPermission: f.permitted,
+    related: f.related,
+    keyForSchool: isKeyForSchool(f.storage_path, ctx.schoolId),
+  };
+  if (!mayReadFile(facts)) return null;
+  return { storage_path: f.storage_path, file_name: f.file_name, mime_type: f.mime_type };
+}
+
+export async function downloadUrl(ctx: SchoolCtx, id: string, inline: boolean): Promise<string | null> {
+  const f = await canReadFile(ctx, id);
+  if (!f) return null;
   return storage.presignDownload({ key: f.storage_path, fileName: f.file_name, mime: f.mime_type, inline });
 }
 
