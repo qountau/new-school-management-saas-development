@@ -316,9 +316,17 @@ describe("permission enforcement", () => {
 describe("attendance", () => {
   let rec;
   test("a teacher records attendance but cannot edit or correct it", async () => {
+    // Since Section 4 a teacher only touches the classes they are assigned to (owner decision,
+    // S4-06), so this teacher needs the assignment a real form teacher would have. The
+    // assertion that a teacher with NO assignment cannot open a register is below.
+    const membership = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [A, U.teacherA])).rows[0].id;
+    await root("insert into public.teacher_assignments (school_id,academic_year_id,membership_id,class_id,stream_id,is_class_teacher) values ($1,$2,$3,$4,$5,true) on conflict do nothing", [A, year, membership, cls, stream]);
     const sess = (await as(U.teacherA, "insert into public.attendance_sessions (school_id,class_id,stream_id,attendance_date) values ($1,$2,$3,'2026-02-02') returning id", [A, cls, stream])).rows[0].id;
     rec = (await as(U.teacherA, "insert into public.attendance_records (school_id,session_id,student_id,status) values ($1,$2,$3,'absent') returning id", [A, sess, s1])).rows[0].id;
     await denied(as(U.teacherA, "insert into public.attendance_sessions (school_id,class_id,stream_id,attendance_date) values ($1,$2,$3,'2026-02-02')", [A, cls, stream]), /duplicate|unique/i);
+    // A teacher may not open a register for a class they do not teach.
+    const classC = (await as(U.ownerA, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Form 9','primary',1) returning id", [A])).rows[0].id;
+    await denied(as(U.teacherA, "insert into public.attendance_sessions (school_id,class_id,attendance_date) values ($1,$2,'2026-02-03')", [A, classC]), /row-level security/);
     await denied(as(U.teacherA, "update public.attendance_records set status='present' where id=$1", [rec]), /permission denied/);
     await denied(as(U.teacherA, "select public.correct_attendance($1,$2,'present','was present')", [A, rec]), /Permission denied/);
   });

@@ -60,6 +60,9 @@ after(async () => {
   await root.end().catch(() => undefined);
 });
 
+// MEASURED: a fixture that leaves a row in `queued` is invisible to this suite but very
+// visible to the SMS dispatch suite, whose `claim_sms_outbox()` is global across schools — it
+// saw 2 rows where it expected 1. Every fixture here is written as already delivered.
 const message = async (body, ageDays) => {
   const id = randomUUID();
   await root.query(`insert into public.message_outbox (id,school_id,student_id,subject,body,channel,status,created_by,created_at)
