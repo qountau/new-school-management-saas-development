@@ -199,13 +199,19 @@ and the reservation released. `tests/storage/s3-test-server.mjs` gained
 support, and a second fixture with `reportChecksum: false` proves the fail-closed path. The
 positive branch of the test server now echoes `x-amz-checksum-sha256` from the PUT.
 
-> **NOT VERIFIED — this is the one item that can break a deployment.** Whether Cloudflare R2
-> returns `x-amz-checksum-sha256` on `HEAD` with `ChecksumMode=ENABLED` was **not** measured here:
-> no bucket, credential or network path to R2 is available in this environment. If R2 does not
-> return it, every document upload will fail by design. `docs/R2-SETUP.md` now carries the
-> acceptance step (PUT one object with the header, HEAD it back with checksum mode enabled) and
-> says not to deploy this build if the header is absent. This behaviour must be confirmed against
-> the real bucket before release.
+> **Update 2026-12-03 — H2 was relaxed after the owner measured R2.** A `HEAD` on a real R2 object
+> returned `ChecksumSHA256` absent: R2 supports checksums for multipart/composite uploads only, not
+> full-object SHA-256 on `HeadObject`. A hard requirement would therefore have broken every document
+> upload in production, so `confirmUpload` now **accepts a missing digest and logs a warning**
+> (`[files] upload confirmed without a provider checksum on HEAD`); a digest that *is* returned must
+> still match, and a mismatch still removes the object.
+>
+> The integrity binding was never the read-back: the approved SHA-256 is signed into the presigned
+> PUT (`ChecksumSHA256` → `x-amz-checksum-sha256`) and R2 refuses bytes that do not hash to it —
+> asserted by `npm run r2:selftest`. What H2 originally added was a second confirmation; what the
+> relaxation removes is that second confirmation, not the binding. The relaxation is covered by two
+> storage tests (absent → recorded + warned; present-but-wrong → removed), both sabotage-proven.
+> The R2 limitation is documented in `docs/R2-SETUP.md` §Integrity.
 
 ---
 
