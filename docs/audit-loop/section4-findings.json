@@ -1,0 +1,62 @@
+[
+ {
+  "id": "S4-01",
+  "severity": "Medium",
+  "title": "Object keys were authorised by a string prefix, not by structure",
+  "status": "fixed",
+  "evidence_before": "reserve_file_upload accepted uploads/<A>/../<B>/x.pdf (cross-school traversal), uploads/<A>/%2e%2e/<B>/x.pdf, uploads/<A>//x.pdf and uploads/<A>/x.pdf\\n; complete_file_upload stored the string in uploaded_files.storage_path, whose only constraint was the same prefix test. verifyIntent accepted all of them and isKeyForSchool authorised FOUR of seven probed aliases.",
+  "impact": "Two names for one object could both be authorised, and the boundary check was a prefix rather than a path. The application refused the traversal variant, so this was defence-in-depth rather than a live cross-tenant read; the database accepted it.",
+  "fix": "uploads/<uuid>/<single safe segment> enforced in src/lib/storage/keys.ts and in the database (is_well_formed_object_key + CHECK + reserve_file_upload).",
+  "test": "tests/db/section4-object-keys.test.mjs A1-A4; sabotage (predicate reduced to a null check) reddens A1"
+ },
+ {
+  "id": "S4-02",
+  "severity": "Medium",
+  "title": "A guardian's authorised document was undeliverable, and no relationship check existed in the route",
+  "status": "fixed",
+  "evidence_before": "Measured on a real database: the parent can SELECT the linked child's uploaded_files row (RLS allows is_guardian_of), the parent does NOT hold documents.view (by design: the parent role is 'portal access via guardian link, not permissions'), and /api/files demanded documents.view. Nothing in the application tied a file to a student at all.",
+  "impact": "A file the policy authorises a guardian to read could not be served, and the only ownership logic lived in RLS, unable to answer the route's question.",
+  "fix": "canReadFile() applies the same rule as the policy: permission OR an active relationship to the exact student, with a context/database disagreement refusing. Extracted as the pure function mayReadFile() so the matrix is testable.",
+  "test": "tests/storage/files-storage.test.mjs (guardian reaches the child's file, loses it on revocation, staff path intact) + tests/storage/file-read-decision.test.mjs; sabotage of the relationship branch reddens 2 of 3"
+ },
+ {
+  "id": "S4-03",
+  "severity": "Medium",
+  "title": "CSV formula injection survived a leading invisible character",
+  "status": "fixed",
+  "evidence_before": "toCsv tested only s[0]. Cells beginning \\u200B=1+1, \\u00A0=1+1, a tab or a space were written unquoted while Excel/Sheets ignore those characters and still evaluate the formula.",
+  "impact": "A name or note typed by a parent or clerk becomes a live formula in the accountant's spreadsheet \u2014 the classic CSV-injection path to a credential-stealing HYPERLINK.",
+  "fix": "Skip leading invisible whitespace and test the first VISIBLE character; keep real numbers unquoted so -12.50 still sums.",
+  "test": "tests/unit/section4-csv-injection.test.mjs; sabotage (s[0] only) reddens the invisible-character test"
+ },
+ {
+  "id": "S4-04",
+  "severity": "Low",
+  "title": "Export audit trail accepted kinds that do not exist and was authorised on an unrelated permission",
+  "status": "fixed",
+  "evidence_before": "log_export(school,'made_up_kind') succeeded. Authorisation was 'reports.export OR finance.view', independent of the kind.",
+  "impact": "The audit trail could record exports that never happened, which makes the trail untrustworthy; the OR allowed a finance-only caller to record a students export. Latent, not live: no system role has that mismatch (measured).",
+  "fix": "export_kind_permission() resolves the kind to the permission the route itself requires; every required permission must be held.",
+  "test": "tests/db/section4-export-audit.test.mjs D1-D4; restoring the old function reddens D2/D3"
+ },
+ {
+  "id": "S4-05",
+  "severity": "Low",
+  "title": "Data-refusal responses carried no Cache-Control, and the CSP had no sandbox",
+  "status": "fixed",
+  "evidence_before": "On a production build: GET /api/export/students answered 401 with no Cache-Control header; the 403/404/500 branches likewise. The CSP listed no sandbox directive while documents are fetched from the R2 origin.",
+  "impact": "A shared proxy was free to cache a URL whose response was meant to be per-request, and anything rendered from our origin via a document had no opaque-origin containment.",
+  "fix": "One respond() wrapper sets no-store and nosniff on every export branch; CSP gains 'sandbox allow-scripts allow-same-origin allow-forms' (no allow-top-navigation).",
+  "test": "tests/unit/section4-security-headers.test.mjs; both sabotages redden it"
+ },
+ {
+  "id": "S4-06",
+  "severity": "Info",
+  "title": "A teacher with students.view can read every student in the school, not only their classes",
+  "status": "needs-owner",
+  "evidence_before": "Measured: a teacher with one class assignment read an unrelated child placed in no class. RLS students_select keys on students.view, which the teacher role holds.",
+  "impact": "Intra-school, so not cross-tenant exposure. It does contradict the role description ('Records attendance and marks for assigned classes').",
+  "fix": "None applied. Narrowing it changes cover-teacher and exams workflows, so it is a product decision, not a defect patch.",
+  "test": "docs/audit-loop/SECTION-4-DATA-FLOWS.md \u00a71"
+ }
+]

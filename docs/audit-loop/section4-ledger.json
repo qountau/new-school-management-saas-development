@@ -1,0 +1,44 @@
+[
+ {
+  "surface": "File authorization and tenant ownership",
+  "status": "covered",
+  "method": "runtime+adversarial DB",
+  "evidence": "canReadFile applies permission OR active relationship; object keys are structural in both layers; a pending-deletion file is unreadable; another school's owner sees 0 rows. S4-01, S4-02; tests/db/section4-object-keys.test.mjs, tests/storage/files-storage.test.mjs"
+ },
+ {
+  "surface": "Upload validation and quota abuse",
+  "status": "covered",
+  "method": "adversarial DB+unit",
+  "evidence": "HTML/SVG/XHTML refused; size/name/checksum validated server-side; safeFileName strips traversal, separators, NUL and RTL override; expired and tampered intents fail to verify; another user cannot complete or release; confirm replay returns the same id; release is idempotent. tests/db/section4-upload-abuse.test.mjs"
+ },
+ {
+  "surface": "R2 deletion and cleanup safety",
+  "status": "covered",
+  "method": "in-memory worker, no bucket",
+  "evidence": "referenced objects, young objects and foreign prefixes are never deleted; grace_hours validated; continuation tokens followed; dry run changes nothing; no lease means skipped; a failing delete is counted and the sweep continues; an exception marks the run failed and releases the lease. tests/storage/section4-cleanup-safety.test.mjs"
+ },
+ {
+  "surface": "Exports and data minimisation",
+  "status": "covered",
+  "method": "runtime+unit+adversarial DB",
+  "evidence": "per-kind permission enforced and audited; formula injection neutralised including invisible prefixes; numbers stay numeric; round trip preserves quotes/commas/newlines; every response non-cacheable. S4-03, S4-04"
+ },
+ {
+  "surface": "Browser, cache and offline exposure",
+  "status": "covered",
+  "method": "production build + source",
+  "evidence": "authenticated pages and data responses no-store (curl on a production build); file redirect no-referrer; service worker never caches HTML/API/non-GET and only stores /_next/static and /icons; no student or finance data persisted client-side. S4-05"
+ },
+ {
+  "surface": "Security headers and logs",
+  "status": "covered",
+  "method": "production build + source",
+  "evidence": "HSTS, nosniff, DENY framing, COOP, referrer and permissions policy all present; CSP object-src/frame-ancestors 'none','self' base-uri+form-action, no bare wildcard connect-src, unsafe-eval dev-only, sandbox added; every console call logs a category/code, never a value"
+ },
+ {
+  "surface": "Privacy and retention",
+  "status": "partially_covered",
+  "method": "documented",
+  "evidence": "docs/audit-loop/SECTION-4-DATA-FLOWS.md maps student/guardian, finance and document flows and states what is measured. Retention periods are NOT implemented and backups are NOT VERIFIED; PDPA 2022 questions are raised as NEEDS-OWNER with no legal conclusion."
+ }
+]
