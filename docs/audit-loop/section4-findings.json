@@ -203,5 +203,51 @@
     "impact": "None found.",
     "fix": "None.",
     "test": "tests/db/section4-cycle9-clean-sweep.test.mjs C10-1..C10-4"
+  },
+  {
+    "id": "C11-01",
+    "severity": "Medium",
+    "cycle": 11,
+    "status": "fixed",
+    "title": "A platform-checkout capability token answered forever",
+    "evidence_before": "MEASURED: the browser keeps shuledesk:platform-order:<schoolId> in localStorage so a pending mobile-money payment survives a reload, and keeps it for an 'expired' order on purpose so a late payment still finds its order. public_platform_order had NO recovery window, so an order closed two hours earlier still returned {status:'expired', school_id:true, invoice_number:'PSI-...', amount:'50000.00'}. POST /api/payments/platform/poll-status is unauthenticated: the token IS the credential.",
+    "impact": "After logout, on a shared or handed-over device, the previous user's school UUID, subscription invoice number and exact amount were readable indefinitely, and could still drive provider reconciliation for that school. Nothing in the sign-out path could clear it.",
+    "fix": "db/migrations/20261203000105 bounds the read to 24 hours after the order closes (long enough for one reconciliation cycle to catch the late payment the exception exists for); cancelled/failed answer nothing. The checkout component drops the stored token once that window has passed (tokenIsSpent), derived from its own RECOVERY_WINDOW_MS.",
+    "test": "tests/db/section4-cycle11-capability-token.test.mjs C11-1..C11-6 (6, sabotage reddens 3); tests/unit/section4-cycle11-token-retention.test.mjs C11-7..C11-13 (7, sabotage reddens C11-8)"
+  },
+  {
+    "id": "C12-01",
+    "severity": "Medium",
+    "cycle": 12,
+    "status": "fixed",
+    "title": "The R2 cleanup cron ran a live delete sweep on a GET, and recorded every run as live",
+    "evidence_before": "The C5-01 defect in the route that never got the fix: /api/cron/r2-cleanup kept dryRun = (dry_run === 'true'), i.e. LIVE BY DEFAULT for every method. vercel.json schedules it with a GET and Vercel re-invokes the same URL after a timeout. Beside it, startRun/finishRun passed a literal false to storage_cleanup_runs.dry_run, so the audit table recorded EVERY run as a live sweep — which is why the table could not answer 'did a dry run happen?'.",
+    "impact": "The scheduler's default path was an irreversible storage delete that a retry repeats. The audit trail could not distinguish a dry run from a live one, so an operator investigating a deletion had no reliable record.",
+    "fix": "dryRun = !(wantsLive && isPost), matching /api/cron/retention; a GET carrying dry_run=false returns ignored:'dry_run=false is only honoured on POST'. The audit callbacks now record the run's own flag.",
+    "notes": "Honest limitation recorded: the production-build observation of storage_cleanup_runs.dry_run=false could not be claimed as proof of a live sweep until the hardcoded flag was fixed, and the built chunk in the sandbox was stale. The behavioural test executes the route against stubs instead.",
+    "test": "tests/unit/section4-cycle12-cleanup-cron.test.mjs C12-1..C12-5 + E1 (6; E1 executes the handler for GET, GET+dry_run=false, POST+dry_run=false, POST). Sabotage reddens C12-1 and E1."
+  },
+  {
+    "id": "C13-01",
+    "severity": "Info",
+    "cycle": 13,
+    "status": "verified",
+    "title": "CLEAN CYCLE — retention boundary, teacher scoping, export scoping, auth enumeration",
+    "evidence_before": "Retention: no purge/retention function accepts a school argument (asserted over pg_proc), so none can be aimed at a tenant; no purge is executable by authenticated; the student purge takes only aged+archived+unreferenced rows and leaves referenced and active students; bodies are replaced not nulled; audit logs are reported and never deleted. Teacher scoping: the student list, attendance writes, exam marks and the students export are all limited to assigned classes, including after reports.export is granted. Exports: teacher 403 (no reports.export), parent 403, bursar 200 on all four kinds with their own school's rows. Auth: password reset and sign-in answer identically for existing and unknown addresses; sign-up with an existing email returns a bare 500.",
+    "impact": "None found.",
+    "fix": "None.",
+    "test": "tests/db/section4-cycle13-retention-boundary.test.mjs C13-1..C13-5 (sabotage: drop the reference guard, reddens C13-2 and C13-3)"
+  },
+  {
+    "id": "C14-01",
+    "severity": "Info",
+    "cycle": 14,
+    "status": "verified",
+    "title": "CLEAN CYCLE — cache headers and the service worker on a production build",
+    "evidence_before": "MEASURED on next start: /login, /dashboard, /students, /offline all carry 'private, no-cache, no-store, max-age=0, must-revalidate' (the authenticated pages as 307s to /login); /sw.js carries no-store plus Service-Worker-Allowed; /api/export/students 401 carries no-store. /api/cron/retention (401), /api/files/<id> (307) and /api/auth/ok (200) carry no Cache-Control — NOT a finding: RFC 9111 permits heuristic freshness only for 200/203/204/206/300/301/308/404/405/410/414/501, so a compliant cache will not store a 401 or 307, and the single 200 is Better Auth's constant {\"ok\":true} liveness probe holding no user, school or data.",
+    "impact": "None found. The one page the service worker precaches (/offline) reads no tenant data, and the worker's handler never caches pages, API routes or POSTs (behavioural test C11-12).",
+    "fix": "None.",
+    "notes": "Observation, not a finding: adding Cache-Control: no-store to the 401/307/health-probe branches would be tidier and is left in the backlog.",
+    "test": "tests/unit/section4-cycle14-cache-and-errors.test.mjs C14-1..C14-5 (sabotage: unconditional unsafe-eval reddens C14-2)"
   }
 ]

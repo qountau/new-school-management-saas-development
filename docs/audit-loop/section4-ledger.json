@@ -69,6 +69,18 @@
     "surface": "Retention and cron invocation safety",
     "status": "covered",
     "method": "production build + unit",
-    "evidence": "C5-01: a GET could purge live; now live only on POST with the secret. Referenced/young/foreign objects are never deleted; pagination followed; dry-run changes nothing; production never deletes real objects during this audit."
+    "evidence": "C5-01 and C12-01: BOTH destructive crons (retention and R2 cleanup) were live on a GET; vercel.json schedules them with GET and Vercel retries the same URL, so the default path was an irreversible delete that a retry repeats. Both now require POST+secret for a live run, and the cleanup audit records the run's own dry_run flag. C13-1: no purge/retention function accepts a school argument, so none can be aimed at another tenant. Referenced/young/foreign objects are never deleted; dry-run changes nothing; no real object was deleted during this audit."
+  },
+  {
+    "surface": "Invitations and identity edge cases",
+    "status": "covered",
+    "method": "runtime+adversarial DB",
+    "evidence": "Guardian invitation claim is single-use, expiry-authorised, refuses to revive a suspended staff membership and refuses a guardian row already linked to another account; guardian_invitations has no write grant or policy for tenants. Backlog: sign-up with an existing email returns a bare 500 and leaves an orphan better_auth identity (no data, no session)."
+  },
+  {
+    "surface": "Payments capability tokens",
+    "status": "covered",
+    "method": "runtime+DB+unit",
+    "evidence": "C11-01: a platform-checkout token held in localStorage answered forever, disclosing the previous user's school id, subscription invoice number and amount after logout; now bounded to 24 hours after the order closes on the server and dropped client-side at the same point. The school-fee public order view was already minimised and is not authenticated data."
   }
 ]

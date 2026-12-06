@@ -69,6 +69,29 @@ MEASURED: every hop above has a test, including each key-alias family (`S4-01`),
 reservation replay and release idempotency, and the cleanup worker's refusal to delete a
 referenced or a young object.
 
+### 3a. Capability tokens kept on the device (C11-01)
+
+The platform subscription checkout stores `shuledesk:platform-order:<schoolId>` in
+`localStorage` so a mobile-money payment survives a reload, and deliberately keeps it for an
+**expired** order so a late payment is matched to its own order instead of being refunded as
+unmatched. That token is the credential for an unauthenticated endpoint, so it is a data flow in
+its own right:
+
+| property | before C11-01 | now |
+|---|---|---|
+| what the token answers | forever | while live, or 24 h after the order closes |
+| what it discloses | school UUID, invoice id/number, amount, window, provider, receipt | same, but only inside that window |
+| cleared on sign-out | no | not needed any more — the token is worthless after the window, and the client drops it |
+| can it drive reconciliation | yes, forever | only inside the window |
+
+MEASURED: an order closed two hours earlier still returned
+`{"status":"expired","school_id":true,"invoice_number":"PSI-…","amount":"50000.00"}`; after the
+fix the same request returns nothing once 24 hours have passed, and a 2-hour-old order still
+answers (otherwise the late-payment recovery this exists for would break).
+
+The school-fee public order view is a different, already-minimised flow: token-only, first name
+plus last initial, no buyer phone or email, and `{status, payment_url}` on the poll.
+
 ## 4. Logs
 
 MEASURED by reading every `console.*` call site: logs carry a **category**, a stage, an
@@ -134,4 +157,8 @@ Raised as questions, with no legal conclusion drawn:
   rule remains sound because the digest is signed into the PUT, but the read-back confirmation
   is absent for R2.
 - Production backup/restore, and Neon's retention window.
-- Any CDN cache behaviour in front of the deployment.
+- Any CDN cache behaviour in front of the deployment (the headers are measured on the app
+  server; what a CDN in front of it does with them is not).
+- A full logout-in-a-browser run: no browser binary can be installed in this environment (the
+  Playwright download fails), so the service worker is exercised by executing its own fetch
+  handler against a stubbed Cache API rather than in a real browser.
