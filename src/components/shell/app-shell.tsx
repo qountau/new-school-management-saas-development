@@ -5,8 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   BookOpen, Bell, CalendarCheck, ChevronDown, ChevronsLeft, ChevronsRight, CreditCard, ClipboardList, FileText, Files, FolderOpen, GraduationCap, Landmark,
-  LayoutDashboard, Languages, LifeBuoy, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings, ShieldCheck, Tag, UserCog, Users, Wallet, X, BarChart3, School, Check, User
-} from "lucide-react";
+  LayoutDashboard, Languages, LifeBuoy, LogOut, Megaphone, Menu, MessageSquare, Receipt, ScrollText, Search, Settings, ShieldCheck, Tag, UserCog, Users, Wallet, X, BarChart3, School, Check, User, KeyRound } from "lucide-react";
 import type { IconName } from "@/lib/nav";
 import { hasKey, LANG_LABEL, LANGS, type Key, type Lang } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/client";
@@ -286,6 +285,11 @@ export function AppShell(props: Props) {
                 {isParentView ? "Switch to Staff View" : "Switch to Parent View"}
               </button>
             )}
+
+            {/* Every signed-in account can change its own password (Section 3). */}
+            <Link href="/account/password" role="menuitem" className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13.5px] hover:bg-sage">
+              <KeyRound className="size-4" aria-hidden />{t("auth.changePassword")}
+            </Link>
 
             <form action={props.actions.logout} className="pt-1 border-t border-line mt-1">
               <button type="submit" role="menuitem" className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13.5px] hover:bg-sage"><LogOut className="size-4" aria-hidden />{t("auth.signOut")}</button>

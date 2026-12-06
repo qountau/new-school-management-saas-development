@@ -376,20 +376,22 @@ describe("S3-D § invitations", () => {
   });
 
   test("D3b the expiry reaper is scoped to schools the caller can administer", async () => {
-    // A caller with no membership must not expire (or otherwise write) another school's rows.
-    const victim = (await q("select id, school_id from public.guardian_invitations where status='pending' and expires_at>now() limit 1")).rows[0];
-    assert.ok(victim, "fixture: a pending invitation exists");
-    await q("update public.guardian_invitations set expires_at=now()-interval '1 hour' where id=$1", [victim.id]);
+    // Deterministic fixture: this school's own invitation, not "whatever is pending".
+    const raw = randomUUID();
+    const inv = (await auth(U.ownerA, "select public.create_guardian_invitation($1,$2,$3,1) i",
+      [guardian, student, tokenHash(raw)])).rows[0].i;
+    await q("update public.guardian_invitations set expires_at=now()-interval '1 hour' where id=$1", [inv]);
+
+    // A caller with no membership must not expire it.
     const stranger = await newUser("reaper");
     const n = (await auth(stranger, "select public.expire_lapsed_guardian_invitations() n")).rows[0].n;
     assert.equal(n, 0, "a caller with no membership expired someone else's invitation");
-    assert.equal((await q("select status from public.guardian_invitations where id=$1", [victim.id])).rows[0].status, "pending");
-    // the same sweep by an administrator of that school does move it
-    const admin = (await q("select m.user_id from public.school_memberships m join public.membership_roles mr on mr.membership_id=m.id join public.roles r on r.id=mr.role_id where m.school_id=$1 and r.key='school_owner' limit 1", [victim.school_id])).rows[0]?.user_id;
-    if (admin) {
-      await auth(admin, "select public.expire_lapsed_guardian_invitations()");
-      assert.equal((await q("select status from public.guardian_invitations where id=$1", [victim.id])).rows[0].status, "expired");
-    }
+    assert.equal((await q("select status from public.guardian_invitations where id=$1", [inv])).rows[0].status, "pending");
+
+    // An administrator of THAT school does move it.
+    const swept = (await auth(U.ownerA, "select public.expire_lapsed_guardian_invitations() n")).rows[0].n;
+    assert.ok(swept >= 1, "the owner's sweep expired nothing");
+    assert.equal((await q("select status from public.guardian_invitations where id=$1", [inv])).rows[0].status, "expired");
   });
 
   test("D4 a revoked invitation is refused, and a re-issued one yields exactly one live token", async () => {

@@ -35,6 +35,10 @@ export const sw: Record<keyof typeof en, string> = {
   "auth.registerIntro": "Anza na akaunti yako binafsi. Utasajili shule yako hatua inayofuata.", "auth.signIn": "Ingia", "auth.signInIntro": "Ingia kwenye akaunti ya shule yako.",
   "auth.signOut": "Toka", "auth.tagline": "Usimamizi wa shule unaoaminika na wazazi, walimu na wahasibu.", "auth.welcomeBack": "Karibu tena",
   "auth.forgotPassword": "Umesahau nenosiri lako?", "auth.resetTitle": "Weka upya nenosiri lako", "auth.resetIntro": "Weka barua pepe ya akaunti yako na tutatengeneza kiungo cha kuweka upya.", "auth.resetSend": "Tengeneza kiungo", "auth.resetSent": "Kama barua pepe hiyo ina akaunti, kiungo cha kuweka upya kimetengenezwa.", "auth.resetPreviewTitle": "Kiungo cha kuweka upya (jaribio)", "auth.resetPreviewHint": "Katika utumiaji halisi kiungo hiki kinatumwa kwa barua pepe. Katika mazingira haya ya majaribio kinaonekana hapa mara moja, kwa dakika 10.", "auth.resetOpenLink": "Fungua kiungo", "auth.backToSignIn": "Rudi kuingia", "auth.resetNewTitle": "Chagua nenosiri jipya", "auth.resetNewIntro": "Nenosiri lako jipya litatumika kila mahali na litasaini nje vifaa vingine.", "auth.newPassword": "Nenosiri jipya", "auth.resetConfirm": "Weka nenosiri jipya", "auth.resetDone": "Nenosiri limebadilishwa. Ingia kwa nenosiri lako jipya.", "auth.resetInvalid": "Kiungo hiki si sahihi au muda wake umeisha. Omba kipya.",
+  "auth.changePassword": "Badilisha nenosiri", "auth.currentPassword": "Nenosiri la sasa", "auth.confirmPassword": "Thibitisha nenosiri jipya",
+  "auth.passwordChanged": "Nenosiri limebadilishwa. Vifaa vingine vimetolewa.",
+  "v.currentPasswordWrong": "Hilo si nenosiri lako la sasa.", "v.passwordMismatch": "Manenosiri mawili mapya hayafanani.",
+  "v.passwordSame": "Chagua nenosiri tofauti na la sasa.", "err.sessionExpired": "Kipindi chako kimeisha. Ingia tena.",
 
   // onboarding
   "onb.title": "Sajili shule yako", "onb.intro": "Taarifa hizi zinaunda akaunti ya shule, kampasi kuu, majukumu ya kawaida na wewe kama Mmiliki wa Shule — yote kwa hatua moja.",
