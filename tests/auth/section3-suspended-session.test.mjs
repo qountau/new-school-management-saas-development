@@ -20,7 +20,7 @@ const email = `s3-suspended-${tag}@s3.test.local`;
 const password = "Suspended-Session-77!";
 
 const root = new pg.Client({ connectionString: DB });
-let server, cookie, userId, schoolId, membershipId;
+let server, cookie, userId, schoolId, membershipId, ownerUserId, teacherRole;
 
 const post = (path, body, ck) => fetch(`${BASE}${path}`, {
   method: "POST", redirect: "manual",
@@ -41,6 +41,7 @@ before(async () => {
     cwd: process.cwd(),
     env: { ...process.env, NODE_ENV: "production", APP_URL: "https://example.invalid", PORT: String(PORT) },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: true, // own process group, so teardown can kill the whole tree
   });
   let log = "";
   server.stdout.on("data", (d) => { log += d; });
@@ -70,7 +71,7 @@ before(async () => {
   schoolId = (await root.query("select public.platform_create_school($1,$2,$3,'primary') s", [owner, `S3 Suspend ${tag}`, `s3-sus-${tag}`])).rows[0].s;
   await root.query("commit");
   assert.ok(schoolId, "school was created");
-  const teacherRole = (await root.query("select id from public.roles where school_id=$1 and key='teacher'", [schoolId])).rows[0].id;
+  teacherRole = (await root.query("select id from public.roles where school_id=$1 and key='teacher'", [schoolId])).rows[0].id;
   await root.query("begin");
   await root.query("set local role authenticated");
   await root.query("select set_config('request.jwt.claim.sub',$1,true)", [owner]);
@@ -78,14 +79,21 @@ before(async () => {
   await root.query("commit");
   membershipId = (await root.query("select id from public.school_memberships where school_id=$1 and user_id=$2", [schoolId, userId])).rows[0].id;
   assert.ok(membershipId, "teacher membership exists");
+  ownerUserId = (await root.query("select user_id from public.school_memberships where school_id=$1 and user_id<>$2 order by created_at limit 1", [schoolId, userId])).rows[0].user_id;
 });
 
 after(async () => {
-  if (server) { server.kill("SIGKILL"); }
+  // `next start` spawns children; killing only the parent leaves them holding the port
+  // and the event loop, which made the test process hang after passing.
+  if (server?.pid) {
+    try { process.kill(-server.pid, "SIGKILL"); } catch { server.kill("SIGKILL"); }
+  }
+  server?.stdout?.destroy();
+  server?.stderr?.destroy();
   await root.end().catch(() => undefined);
 });
 
-test("S3-04: the same cookie is accepted while active and refused once the membership is suspended", { skip: HAS_BUILD ? false : "no production build (.next) — run `npm run build` first" }, async () => {
+test("S3-05: the same cookie is accepted while active and refused once the member is REMOVED", { skip: HAS_BUILD ? false : "no production build (.next) — run `npm run build` first" }, async () => {
   await root.query('delete from better_auth."rateLimit"');
   const signIn = await post("/api/auth/sign-in/email", { email, password });
   const raw = signIn.headers.getSetCookie?.() ?? [];
@@ -95,19 +103,47 @@ test("S3-04: the same cookie is accepted while active and refused once the membe
   const active = await get("/dashboard", cookie);
   assert.equal(active.status, 200, `an active teacher must reach the dashboard (got ${active.status})`);
 
-  const ownerUserId = (await root.query("select user_id from public.school_memberships where school_id=$1 and user_id<>$2 order by created_at limit 1", [schoolId, userId])).rows[0].user_id;
   await root.query("begin");
   await root.query("set local role authenticated");
   await root.query("select set_config('request.jwt.claim.sub',$1,true)", [ownerUserId]);
-  await root.query("select public.set_membership_status($1,'suspended')", [membershipId]);
+  await root.query("select public.remove_member($1)", [membershipId]);
   await root.query("commit");
 
-  const afterSuspend = await get("/dashboard", cookie);
-  assert.notEqual(afterSuspend.status, 200, "a suspended member still reached the dashboard with an old cookie");
-  const location = afterSuspend.headers.get("location") ?? "";
-  assert.ok(afterSuspend.status === 307 || afterSuspend.status === 302 || afterSuspend.status === 303,
-    `expected a redirect, got ${afterSuspend.status}`);
-  assert.match(location, /suspended|login/, `redirected to ${location} instead of the suspension notice`);
-  const html = await afterSuspend.text();
-  assert.ok(!/students|attendance/i.test(html) || !html.includes("data-school"), "the refusal leaked tenant content");
+  const afterRemove = await get("/dashboard", cookie);
+  assert.notEqual(afterRemove.status, 200, "a removed member still reached the dashboard with an old cookie");
+  const location = afterRemove.headers.get("location") ?? "";
+  assert.ok(afterRemove.status === 307 || afterRemove.status === 302 || afterRemove.status === 303,
+    `expected a redirect, got ${afterRemove.status}`);
+  assert.match(location, /join|login|suspended/, `redirected to ${location}`);
+  const html = await afterRemove.text();
+  assert.ok(!html.includes("S3 Suspend"), "the refusal leaked the school name");
+});
+
+test("S3-04: the same cookie is accepted while active and refused once the membership is SUSPENDED", { skip: HAS_BUILD ? false : "no production build (.next) — run `npm run build` first" }, async () => {
+  // The removal test consumed the first membership, so re-add the same person.
+  await root.query("begin");
+  await root.query("set local role authenticated");
+  await root.query("select set_config('request.jwt.claim.sub',$1,true)", [ownerUserId]);
+  await root.query("select public.add_school_member($1,$2,$3)", [schoolId, email, teacherRole]);
+  await root.query("commit");
+  const m = (await root.query("select id from public.school_memberships where school_id=$1 and user_id=$2 and status='active' order by created_at desc limit 1", [schoolId, userId])).rows[0].id;
+  assert.ok(m, "fixture: the re-added membership");
+
+  await root.query('delete from better_auth."rateLimit"');
+  const signIn = await post("/api/auth/sign-in/email", { email, password });
+  const ck = (signIn.headers.getSetCookie?.() ?? []).map((v) => v.split(";", 1)[0]).join("; ");
+  assert.ok(ck, "signed in");
+  assert.equal((await get("/dashboard", ck)).status, 200, "active member reaches the dashboard");
+
+  await root.query("begin");
+  await root.query("set local role authenticated");
+  await root.query("select set_config('request.jwt.claim.sub',$1,true)", [ownerUserId]);
+  await root.query("select public.set_membership_status($1,'suspended')", [m]);
+  await root.query("commit");
+
+  const after = await get("/dashboard", ck);
+  assert.notEqual(after.status, 200, "a suspended member still reached the dashboard with an old cookie");
+  assert.equal(after.status, 307, `expected a redirect, got ${after.status}`);
+  assert.match(after.headers.get("location") ?? "", /suspended/, "a suspended member was not sent to the suspension notice");
+  assert.ok(!(await after.text()).includes("S3 Suspend"), "the refusal leaked the school name");
 });
