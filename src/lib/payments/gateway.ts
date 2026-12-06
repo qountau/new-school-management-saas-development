@@ -3,7 +3,7 @@
 
 import "server-only";
 import { headers } from "next/headers";
-import { pool } from "@/db";
+import { one, withUser } from "@/lib/db";
 import { decryptSecret } from "./secret-box";
 import { type AzamPayConfig } from "./azampay/config";
 import {schoolAzamPayEnvironment} from "./azampay/environment";
@@ -62,7 +62,7 @@ export async function appOrigin(): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
-// Service-role access to gateway secrets.
+// Tenant-scoped access to gateway secrets.
 // ---------------------------------------------------------------------------
 
 export type GatewaySecrets = {
@@ -76,13 +76,28 @@ export type GatewaySecrets = {
   is_active: boolean;
 };
 
-/** Owner-connection read. Never call without an authenticated school check first. */
-export async function getGatewaySecrets(schoolId: string): Promise<GatewaySecrets | null> {
-  const r = await pool.query<Record<string, string | boolean | null>>(
-    "select school_id, provider, base_url, vendor_id, api_key, api_secret, webhook_secret, is_active from public.payment_gateways where school_id = $1",
-    [schoolId],
+/**
+ * Tenant-scoped read of a school's gateway credentials.
+ *
+ * Section 3 F1: this used to run on the raw pool ("owner-connection read"), which
+ * meant the runtime login had to hold a direct SELECT on payment_gateways - a
+ * second read it should never have had. It now runs under withUser(), so the
+ * caller must be a signed-in session and the RLS policy on payment_gateways
+ * (`has_permission(school_id, 'settings.manage')`) decides which school's row is
+ * visible. There is no path where a caller supplies both the school and the
+ * connection.
+ *
+ * Callers must already have established school authority (requireSchool) - the
+ * action that uses this one requires finance.record_payment and is school-bound.
+ */
+export async function getGatewaySecrets(userId: string, schoolId: string): Promise<GatewaySecrets | null> {
+  const row = await withUser(userId, (db) =>
+    one<Record<string, string | boolean | null>>(
+      db,
+      "select school_id, provider, base_url, vendor_id, api_key, api_secret, webhook_secret, is_active from public.payment_gateways where school_id = $1",
+      [schoolId],
+    ),
   );
-  const row = r.rows[0];
   if (!row) return null;
   return {
     school_id: String(row.school_id),

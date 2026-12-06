@@ -1,6 +1,6 @@
 // End-to-end test of the file module (permissions, signed upload receipt, school isolation, delete) against a real
 // database and a minimal local S3-compatible HTTP fixture. It exercises the same AWS signing code used for Cloudflare R2.
-// Run: npm run test:storage (needs DATABASE_URL, a migrated database and BETTER_AUTH_SECRET).
+// Run: npm run test:storage (needs DATABASE_URL, a migrated database, BETTER_AUTH_SECRET and UPLOAD_INTENT_SECRET).
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
@@ -13,20 +13,29 @@ process.env.R2_BUCKET = "test-bucket";
 process.env.R2_ACCESS_KEY_ID = "S3RVER";
 process.env.R2_SECRET_ACCESS_KEY = "S3RVER";
 process.env.BETTER_AUTH_SECRET ||= "t".repeat(40);
+// Section 3: uploads are signed with their own key, never the session key.
+process.env.UPLOAD_INTENT_SECRET ||= "u".repeat(40);
 
 const { prepareUpload, confirmUpload, downloadUrl, deleteFile, filesOverview } = await import("../../src/dal/files.ts");
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const server = createS3TestServer({ port: 4569, bucket: "test-bucket" });
+// Section 3 hardening: a second fixture that models a provider which does NOT return
+// x-amz-checksum-sha256 on HEAD. Its only job is to prove that such a provider can no
+// longer complete an upload silently.
+const checksumless = createS3TestServer({ port: 4570, bucket: "test-bucket", reportChecksum: false });
 const tag = randomUUID().slice(0, 8);
 let A, B, ownerA, ownerB, staffA;
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const ctxOf = (userId, schoolId, perms) => ({ userId, schoolId, perms: new Set(perms), school: {}, settings: {} });
 const ALL = ["documents.manage", "documents.view"];
 const put = (p, body) => fetch(p.url, { method: "PUT", headers: p.headers, body });
+// Read the reserved object key out of a signed intent (used only to assert cleanup).
+const intentKey = (token) => JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8")).key;
 const rejected = (p, re = /./) => assert.rejects(p, (e) => re.test(e.message) || re.test(String(e.digest ?? "")) || re.test(String(e)));
 
 before(async () => {
   await server.run();
+  await checksumless.run();
   await c.connect();
   await c.query("update public.system_settings set value = 'on' where key = 'self_service_school_registration'");
   const mk = async (n) => (await c.query("insert into auth.users (id,email) values (gen_random_uuid(),$1) returning id", [`${n}.${tag}@t.local`])).rows[0].id;
@@ -42,7 +51,7 @@ before(async () => {
 });
 after(async () => {
   await c.query("update public.system_settings set value = 'off' where key = 'self_service_school_registration'").catch(() => undefined);
-  await c.end(); await server.close();
+  await c.end(); await server.close(); await checksumless.close();
 });
 
 describe("private file storage", () => {
@@ -111,6 +120,55 @@ describe("private file storage", () => {
     assert.equal(await downloadUrl(ctx, fileId, false), null);
     assert.notEqual((await fetch(url)).status, 200);                                  // object itself is gone
     assert.equal(await deleteFile(ctxOf(ownerB, B, ALL), fileId), false);
+  });
+
+  test("hardening: a provider that returns no checksum cannot complete an upload", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const p = await prepareUpload(ctx, input({ name: "NoDigest.pdf" }));
+    // Upload to the fixture that omits x-amz-checksum-sha256, then confirm against it.
+    const body2 = Buffer.from("%PDF-1.4 certificate of Amina");
+    const target = p.url.replace("127.0.0.1:4569", "127.0.0.1:4570");
+    assert.equal((await fetch(target, { method: "PUT", headers: p.headers, body: body2 })).status, 200);
+    const saved = process.env.R2_ENDPOINT;
+    process.env.R2_ENDPOINT = "http://127.0.0.1:4570";
+    try {
+      // Without the hard check this confirmed, because only length and content-type were bound.
+      await rejected(confirmUpload(ctx, p.token), /could not be verified/);
+      // and the unverifiable object is not left behind
+      await rejected(confirmUpload(ctx, p.token), /did not finish/);
+    } finally {
+      process.env.R2_ENDPOINT = saved;
+    }
+    const rows = (await c.query("select count(*)::int n from public.uploaded_files where school_id=$1 and storage_path=$2", [A, intentKey(p.token)])).rows[0];
+    assert.equal(rows.n, 0, "no file record may exist for an unverified upload");
+  });
+
+  test("hardening: a stored object whose digest differs from the approved one is removed", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const p = await prepareUpload(ctx, input({ name: "Swapped.pdf" }));
+    // Same length, different bytes, with a digest header that does not match the approval.
+    const swapped = Buffer.from("%PDF-1.4 certificate of Zayna");
+    assert.equal(swapped.length, body.length, "the only difference the old code could not see is the digest");
+    const res = await fetch(p.url, {
+      method: "PUT",
+      headers: { ...p.headers, "x-amz-checksum-sha256": Buffer.from(sha(swapped), "hex").toString("base64") },
+      body: swapped,
+    });
+    assert.equal(res.status, 200);
+    await rejected(confirmUpload(ctx, p.token), /did not match/);
+    await rejected(confirmUpload(ctx, p.token), /did not finish/);          // removed, reservation released
+  });
+
+  test("hardening: without UPLOAD_INTENT_SECRET uploads are refused, not signed with the session key", async () => {
+    const ctx = ctxOf(ownerA, A, ALL);
+    const saved = process.env.UPLOAD_INTENT_SECRET;
+    delete process.env.UPLOAD_INTENT_SECRET;
+    try {
+      await rejected(prepareUpload(ctx, input({ name: "NoKey.pdf" })), /not configured/);
+    } finally {
+      process.env.UPLOAD_INTENT_SECRET = saved;
+    }
+    assert.ok(saved && saved.length >= 32);
   });
 
   test("when storage is not configured, uploads are refused (nothing is silently lost)", async () => {

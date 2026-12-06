@@ -17,8 +17,20 @@ export type FileRow = {
 };
 
 const fail = (message: string, code = "22023") => Object.assign(new Error(message), { code });
+
+/**
+ * The upload-intent MAC key.
+ *
+ * Section 3 hardening: the intent used to be signed with BETTER_AUTH_SECRET, so the
+ * session-signing key and the upload-intent key were one value. That made every
+ * rotation a cross-boundary event (rotating sessions silently invalidated in-flight
+ * uploads) and meant a leak of either key forged the other boundary's artifacts.
+ * A dedicated secret keeps the two independent. There is deliberately NO fallback:
+ * a deployment that has not set it cannot sign uploads, and the caller gets an
+ * explicit "not configured" 55000 rather than a silently shared key.
+ */
 const secret = () => {
-  const s = process.env.BETTER_AUTH_SECRET;
+  const s = process.env.UPLOAD_INTENT_SECRET;
   if (!s || s.length < 32) throw fail("Server is not configured", "55000");
   return s;
 };
@@ -85,12 +97,29 @@ export async function confirmUpload(ctx: SchoolCtx, token: string): Promise<stri
 
   if (!head) throw fail("The upload did not finish. Please try again.");
 
-  const checksumOk = head.checksumSha256 === null || head.checksumSha256 === sha256HexToBase64(reservation.expected_sha256);
+  // Section 3 hardening: the digest is no longer optional.
+  //
+  // It used to be `head.checksumSha256 === null || matches`, i.e. a provider that
+  // returns no checksum was silently trusted, and the only remaining bindings were
+  // length and content-type. The bytes a school files as a birth certificate must be
+  // the bytes that were approved, so a missing digest is now a failed verification
+  // and the object is removed rather than recorded. Providers that do not return the
+  // checksum on HEAD cannot complete an upload; that is the intended fail-closed
+  // behaviour, and docs/R2-SETUP.md records the owner-side check that decides it.
+  const expectedChecksum = sha256HexToBase64(reservation.expected_sha256);
+  const checksumOk = head.checksumSha256 === expectedChecksum;
+  const checksumReported = head.checksumSha256 !== null;
 
-  if (head.size !== reservation.expected_size || (head.contentType && head.contentType !== reservation.expected_mime) || !checksumOk) {
+  if (head.size !== reservation.expected_size
+      || (head.contentType && head.contentType !== reservation.expected_mime)
+      || !checksumOk) {
     await storage.remove(intent.key).catch(() => undefined);
     await withUser(ctx.userId, (db) => db.query("select public.release_file_upload($1)", [intent.reservationId])).catch(() => undefined);
-    throw fail("The uploaded file did not match what was approved. Please try again.");
+    throw fail(
+      checksumReported
+        ? "The uploaded file did not match what was approved. Please try again."
+        : "The uploaded file could not be verified. Please try again.",
+    );
   }
 
   const completed = await withUser(ctx.userId, (db) =>

@@ -15,7 +15,11 @@ Record non-secret evidence: environment name and deployment commit, bucket name,
 
 ## Upload and quota lifecycle
 
-Before signing an upload, PostgreSQL atomically reserves the declared byte count for the school. Concurrent requests therefore cannot bypass quota. The reservation binds school, actor, object key, MIME type, size and SHA-256 and expires if unused. Confirmation verifies R2 metadata/checksum where available and atomically creates the file record; retries are idempotent. A rejected or expired upload releases its reservation. Objects remain under `uploads/<school-id>/`.
+Before signing an upload, PostgreSQL atomically reserves the declared byte count for the school. Concurrent requests therefore cannot bypass quota. The reservation binds school, actor, object key, MIME type, size and SHA-256 and expires if unused. Objects remain under `uploads/<school-id>/`; retries are idempotent and a rejected or expired upload releases its reservation.
+
+Confirmation requires a **checksum match**. Since Section 3 the digest is not optional: `confirmUpload` compares the object's `x-amz-checksum-sha256` against the approved SHA-256, and a provider that returns *no* checksum on `HEAD` fails verification and the object is removed. This is deliberate — otherwise the only bindings left are length and content-type, and a byte-different file would be recorded as a school document. **Acceptance step:** on the approved non-production bucket, `PUT` one object with `x-amz-checksum-sha256` and `HEAD` it with `ChecksumMode=ENABLED`; if R2 does not return the header, do not deploy this build until the provider behaviour is resolved.
+
+The upload intent (the token carried between prepare and confirm) is signed with its own server-only key, `UPLOAD_INTENT_SECRET` — never `BETTER_AUTH_SECRET`. If it is unset or shorter than 32 characters, uploads are refused with `Server is not configured` and `/api/health` reports `runtime_configuration` as an error.
 
 ## Deletion lifecycle
 

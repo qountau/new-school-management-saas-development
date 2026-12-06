@@ -21,7 +21,7 @@ DATABASE_URL_UNPOOLED='postgresql://…direct…' npm run migrate
 npm run dev
 ```
 
-Generate `BETTER_AUTH_SECRET` with `openssl rand -base64 48`. Configure all SMTP variables: verification, recovery and owner setup links are delivered by real email and are never displayed or logged. Configure R2 using `docs/R2-SETUP.md`.
+Generate `BETTER_AUTH_SECRET` and `UPLOAD_INTENT_SECRET` with `openssl rand -base64 48` (two independent keys: one signs sessions, the other signs upload intents). Configure all SMTP variables: verification, recovery and owner setup links are delivered by real email and are never displayed or logged. Configure R2 using `docs/R2-SETUP.md`.
 
 ## Database deployment
 

@@ -23,26 +23,48 @@ export type PlatformOrderView = {
 
 export const TOKEN_FORMAT = /^[0-9a-f]{32}$/i;
 
-/** Capability lookup by the secret public_token.  Never exposes internal ids beyond what the payer owns. */
+/**
+ * Capability lookup by the secret public_token.
+ *
+ * Section 3 F1: this used to read platform_checkout_orders on the raw pool. The
+ * pool authenticates as the NOINHERIT runtime login, whose provisioned contract
+ * is zero direct table grants, so on a correctly provisioned database every call
+ * failed with 42501 - the public status page, the browser poll and the webhook's
+ * own lookup. The read now goes through a SECURITY DEFINER capability function
+ * (public.public_platform_order), exactly like publicOrder() for school fees. The
+ * token remains the only credential and the projection stays allow-listed.
+ */
 export async function getPlatformOrderView(token: string): Promise<PlatformOrderView | null> {
   if (!TOKEN_FORMAT.test(token)) return null;
-  const r = await pool.query<PlatformOrderView>(
-    `select o.order_id, o.school_id, o.invoice_id, o.status, o.amount::text, o.currency::text,
-            o.mno_provider, o.gateway_transid, i.invoice_number,
-            (select pr.receipt_number from public.platform_subscription_payments psp
-               join public.platform_receipts pr on pr.payment_id = psp.id
-              where psp.order_id = o.order_id limit 1) as receipt_number,
-            (o.next_check_at is not null and (o.status in ('pending','processing')
-               or (o.status = 'expired' and o.closed_at > now() - interval '24 hours'))) as reconciling,
-            o.next_check_at::text, o.check_attempts, o.window_ends_at::text,
-            (select u.status from public.unmatched_payments u
-              where u.domain = 'platform_subscription' and u.order_id = o.order_id) as late_payment_review
-       from public.platform_checkout_orders o
-       left join public.platform_subscription_invoices i on i.id = o.invoice_id
-      where o.public_token = $1`,
+  const r = await pool.query<{ o: PlatformOrderView | null }>(
+    "select public.public_platform_order($1) as o",
     [token],
   );
-  return r.rows[0] ?? null;
+  return r.rows[0]?.o ?? null;
+}
+
+/**
+ * Order reference -> the fields the settlement module needs.
+ *
+ * Section 3 F1: same defect, same fix, for the provider webhook's own lookup. The
+ * webhook is already authenticated by its bearer secret; this function is not
+ * granted to `authenticated`, only to the runtime logins.
+ */
+/**
+ * The webhook needs the owning school, the invoice and the amount so it can hand the
+ * order to reconcilePlatformOrder; that is a subset of the same projection.
+ */
+export type PlatformOrderReference = Pick<
+  PlatformOrderView,
+  "order_id" | "school_id" | "invoice_id" | "amount" | "currency" | "mno_provider" | "gateway_transid"
+> & { status: string };
+
+export async function getPlatformOrderByReference(orderId: string): Promise<PlatformOrderReference | null> {
+  const r = await pool.query<{ o: PlatformOrderReference | null }>(
+    "select public.platform_order_by_reference($1) as o",
+    [orderId],
+  );
+  return r.rows[0]?.o ?? null;
 }
 
 /** Public JSON shape (no school/invoice ids, no provider transaction ids). */

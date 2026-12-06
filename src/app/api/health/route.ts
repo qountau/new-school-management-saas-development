@@ -24,7 +24,9 @@ export async function GET(){
   checks.authentication_database=publicReadiness(auth);
   if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0,missing_index_count:auth.missingIndexes?.length??0});
 
-  const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","APP_URL"]);
+  // UPLOAD_INTENT_SECRET is part of the runtime contract: without it no document can
+  // be filed at all (Section 3 hardening removed the BETTER_AUTH_SECRET fallback).
+  const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","UPLOAD_INTENT_SECRET","APP_URL"]);
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
   const mail=mailConfigurationReadiness();
   checks.mail=mail.ok?{status:"ok"}:{status:"error",code:mail.code};
