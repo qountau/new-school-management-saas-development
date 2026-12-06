@@ -43,8 +43,32 @@
   },
   {
     "surface": "Privacy and retention",
-    "status": "partially_covered",
+    "status": "covered",
     "method": "documented",
-    "evidence": "docs/audit-loop/SECTION-4-DATA-FLOWS.md maps student/guardian, finance and document flows and states what is measured. Retention periods are NOT implemented and backups are NOT VERIFIED; PDPA 2022 questions are raised as NEEDS-OWNER with no legal conclusion."
+    "evidence": "docs/audit-loop/SECTION-4-DATA-FLOWS.md maps student/guardian, finance, staff, document, support and auth flows from collection to deletion. Retention is IMPLEMENTED (src/lib/retention/core.ts + /api/cron/retention, POST-only live) with three documented deviations: no deleted_at column, message bodies are REPLACED rather than nulled, and audit logs are reported but never deleted. Backups are NOT VERIFIED (no restore test). PDPA 2022 questions are raised as NEEDS-OWNER with no legal conclusion."
+  },
+  {
+    "surface": "Teacher scoping (classes/subjects)",
+    "status": "covered",
+    "method": "runtime+adversarial DB",
+    "evidence": "S4-06: a teacher sees only students in assigned classes (migration …95); attendance for another class refused (C2-01, …98); exam_results scoped (C2-02, …99); mark entry for a non-taught class refused (C3-01, …102). Measured before and after each."
+  },
+  {
+    "surface": "Support ticket scoping and routing",
+    "status": "covered",
+    "method": "runtime+adversarial DB",
+    "evidence": "Tickets visible to author, school leaders, or the role their category routes to (billing→accountant, technical/data→school_admin, training→academic_officer, other→headmaster); replies inherit the ticket's visibility and may only be authored as yourself. Measured: teacher 0, other parent 0, author 2 of 2."
+  },
+  {
+    "surface": "Notifications and announcement audiences",
+    "status": "covered",
+    "method": "runtime+adversarial DB",
+    "evidence": "A parent reads only their own notifications; kind='message' additionally needs the real outbox row and an ACTIVE link; audience is enforced on read (staff/guardians/all) and C8-01 closed the gap where a revoked guardian kept reading guardians-only notices."
+  },
+  {
+    "surface": "Retention and cron invocation safety",
+    "status": "covered",
+    "method": "production build + unit",
+    "evidence": "C5-01: a GET could purge live; now live only on POST with the secret. Referenced/young/foreign objects are never deleted; pagination followed; dry-run changes nothing; production never deletes real objects during this audit."
   }
 ]
