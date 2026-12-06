@@ -48,7 +48,11 @@ describe("support ticket replies",()=>{
  });
  test("restricted member cannot attach a reply to another school's ticket",async()=>{
   await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Cross tenant reply',$3)",[schoolB,ticketB,U.ownerA]),error=>error.code==="42501");
-  await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Mismatched tenant reply',$3)",[schoolA,ticketB,U.ownerA]),error=>error.code==="23503");
+  // A school/ticket mismatch used to be caught by the foreign key (23503). Since S4-07 the
+  // insert policy also requires that the ticket is one the author may SEE, which rejects the
+  // same row earlier with 42501. Either layer is a refusal — what must not happen is that a
+  // row is written, which the count below asserts.
+  await assert.rejects(as(U.ownerA,"insert into public.ticket_replies(school_id,ticket_id,body,author_user_id) values($1,$2,'Mismatched tenant reply',$3)",[schoolA,ticketB,U.ownerA]),error=>error.code==="23503"||error.code==="42501");
   assert.equal((await root("select count(*)::int n from public.ticket_replies where body in ('Cross tenant reply','Mismatched tenant reply')")).rows[0].n,0);
  });
 });

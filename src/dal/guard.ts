@@ -1,6 +1,8 @@
 import "server-only";
 import { redirect } from "next/navigation";
-import { can, type SchoolCtx } from "@/lib/context";
+import { can as contextCan, type SchoolCtx } from "@/lib/context";
+
+export const can = contextCan;
 
 /** Application-level permission check. RLS is a second, independent layer behind it. */
 export function need(ctx: SchoolCtx, perm: string | readonly string[]): void {

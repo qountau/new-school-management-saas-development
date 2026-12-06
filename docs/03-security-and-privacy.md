@@ -11,7 +11,7 @@
 5. **No personal data in audit logs.** Triggers record changed column *names*, never values.
 6. **Money.** `NUMERIC(14,2)`; amounts travel as strings in the app; payments are idempotent (`school_id + idempotency_key`, advisory lock); duplicate bank/mobile references are rejected; rows are append-only; corrections are reversals/adjustments with a reason.
 7. **Service worker** caches only static assets and an offline page — never HTML, API, receipts or exports.
-8. **Security headers**: `nosniff`, `X-Frame-Options: DENY`, strict referrer policy, restrictive permissions policy. A nonce-based CSP is not yet configured.
+8. **Security headers**: `nosniff`, `X-Frame-Options: DENY`, strict referrer policy, restrictive permissions policy. A CSP **is** configured in `next.config.ts` (see `docs/audit-loop/SECTION-4-DATA-FLOWS.md` §7 for the measured directives); it is origin-allowlist based rather than nonce-based, and since Section 4 it also carries `sandbox allow-scripts allow-same-origin allow-forms` because documents are fetched from the R2 origin.
 9. **Sessions** (sandbox): signed, httpOnly, SameSite=Lax, Secure in production, 7 days. Passwords: scrypt. Replaced by Supabase Auth.
 
 ## Verification queries (run on each environment)
@@ -41,7 +41,13 @@ Bucket `school-documents` private, 10 MB limit, PDF/JPEG/PNG only; path `<school
 
 ## Known gaps
 
-Teacher scoping to assigned classes, retention/deletion workflow, MFA, CSP, rate limiting beyond login, backup and recovery plan, error monitoring.
+Teacher scoping to assigned classes, retention/deletion workflow, MFA, rate limiting beyond login, backup and recovery plan, error monitoring.
+
+**Updated by Section 4 (see `docs/audit-loop/SECTION-4-DATA-EXPOSURE.md`):** CSP is
+configured and measured on a production build, so it is no longer an open gap; the remaining
+items above are unchanged, and `retention/deletion workflow` is confirmed still absent — there
+is no purge job for students, guardians, messages, SMS bodies or audit logs. Teacher scoping
+is recorded as S4-06 (needs owner). Backups remain NOT VERIFIED.
 
 ## Cost note
 

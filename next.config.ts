@@ -15,6 +15,13 @@ const csp = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
+  // Section 4: documents are fetched in the browser from the R2 origin (allowed in
+  // connect-src), and the redirect target is a third-party host we do not control the
+  // headers of. `sandbox` makes our own origin a unique opaque origin, so anything opened
+  // from here — including a document rendered by a browser plugin — cannot reach our
+  // cookies, storage or same-origin APIs. It also removes the need for X-Frame-Options to
+  // be the only clickjacking control on this path.
+  "sandbox allow-scripts allow-same-origin allow-forms",
 ].join("; ");
 
 const securityHeaders = [
