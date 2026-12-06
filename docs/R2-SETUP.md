@@ -17,7 +17,21 @@ Record non-secret evidence: environment name and deployment commit, bucket name,
 
 Before signing an upload, PostgreSQL atomically reserves the declared byte count for the school. Concurrent requests therefore cannot bypass quota. The reservation binds school, actor, object key, MIME type, size and SHA-256 and expires if unused. Objects remain under `uploads/<school-id>/`; retries are idempotent and a rejected or expired upload releases its reservation.
 
-Confirmation requires a **checksum match**. Since Section 3 the digest is not optional: `confirmUpload` compares the object's `x-amz-checksum-sha256` against the approved SHA-256, and a provider that returns *no* checksum on `HEAD` fails verification and the object is removed. This is deliberate — otherwise the only bindings left are length and content-type, and a byte-different file would be recorded as a school document. **Acceptance step:** on the approved non-production bucket, `PUT` one object with `x-amz-checksum-sha256` and `HEAD` it with `ChecksumMode=ENABLED`; if R2 does not return the header, do not deploy this build until the provider behaviour is resolved.
+Confirmation requires a **checksum match**. Since Section 3 the digest is not optional: `confirmUpload` compares the object's `x-amz-checksum-sha256` against the approved SHA-256, and a provider that returns *no* checksum on `HEAD` fails verification and the object is removed. This is deliberate — otherwise the only bindings left are length and content-type, and a byte-different file would be recorded as a school document.
+
+**Acceptance step (a release gate, not a suggestion).** Run the probe against the real bucket:
+
+```bash
+R2_ACCOUNT_ID=… R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=… R2_BUCKET=… \
+  APP_URL=https://your-app.example npm run r2:selftest
+```
+
+It must print `PASS  HEAD returns x-amz-checksum-sha256 matching the approved digest`. That line is
+the direct measurement of the property `confirmUpload` now depends on; the probe exits non-zero and
+names this exact failure if the bucket omits the digest. **If it fails, do not enable uploads** until
+either the bucket configuration is corrected or the rule is deliberately relaxed in code (with a
+recorded decision) — otherwise every document upload fails by design. Nothing in this repository can
+settle it; only the real bucket can.
 
 The upload intent (the token carried between prepare and confirm) is signed with its own server-only key, `UPLOAD_INTENT_SECRET` — never `BETTER_AUTH_SECRET`. If it is unset or shorter than 32 characters, uploads are refused with `Server is not configured` and `/api/health` reports `runtime_configuration` as an error.
 

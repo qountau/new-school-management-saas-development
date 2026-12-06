@@ -158,3 +158,22 @@ test("hardening: an intent signed with one key does not verify under another", (
   assert.ok(verifyIntent(token, uploadKey), "the intent verifies under its own key");
   assert.equal(verifyIntent(token, sessionKey), null, "and never under the session key");
 });
+
+// --------------------------------------------------------------------------
+// Hardening — the R2 checksum probe is a release gate and must stay in the tool
+// --------------------------------------------------------------------------
+test("hardening: r2:selftest actually measures the checksum-on-HEAD property", () => {
+  const selftest = readFileSync("scripts/r2-selftest.mts", "utf8");
+  // It must compare against the approved digest, not merely check the object exists.
+  assert.match(selftest, /checksumSha256 === expected/,
+    "the probe must assert the digest equals the approved one");
+  assert.match(selftest, /createHash\("sha256"\)[^\n]*digest\("base64"\)/,
+    "the expected value must be computed as base64 SHA-256, the form S3 returns");
+  // And the failure text must name the consequence, so an operator running it knows what breaks.
+  assert.match(selftest, /confirmUpload/);
+  assert.match(selftest, /every upload will fail/i);
+  // It must run through headObject, which is the only path that sets ChecksumMode=ENABLED.
+  const presign = readFileSync("src/lib/storage/presign.ts", "utf8");
+  assert.match(presign, /ChecksumMode:\s*ChecksumMode\.ENABLED/,
+    "HEAD must request checksum mode or the header never comes back");
+});
