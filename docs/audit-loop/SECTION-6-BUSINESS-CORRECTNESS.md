@@ -32,6 +32,7 @@ chart beside it — the system reports success in every case.
 | S6-10 | Medium | Two staff editing one student: the second save erased the first's correction | 6 | fixed |
 | S6-11 | Medium | The dashboard's "Enrolled students" card disagreed with the chart beside it | 7 | fixed |
 | S6-12 | Medium | An attendance mark could be written into a class register the student was not enrolled in | 8 | fixed |
+| S6-13 | High | Report-card places ranked a pupil against other classes, pushed every tie down a place, and counted last year | 9 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -53,6 +54,7 @@ Not by reading the code. Each cycle measured something:
 | 6 | Two form loads and two saves through the sanctioned RPC | A silent lost update |
 | 7 | Built a fixture that separates active / currently-enrolled / ever-enrolled students | A card and a chart counting different populations |
 | 8 | Wrote marks through the real RLS surface as a teacher, into the register of a class the student had left | The database accepted a mark that belonged to another class; the DAL filtered only what it displayed |
+| 9 | Called `report_card()` as a real actor on a two-class school with a genuine tie and a previous-year pupil | Places counted the whole school, every tie lost a place, and last year inflated the cohort |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -67,6 +69,12 @@ Not by reading the code. Each cycle measured something:
   not: the *read* query filtered by class, the *write* did not, and the database checked only the
   permission and the actor. A stale page is enough to write into the wrong class. Display-time
   filtering is not an invariant. (S6-12.)
+- **`studentResults()` looked like the same ranking bug as `report_card()`.** It is not: it ranks per
+  exam and per subject with a correct competition count. Only the report-card RPC was wrong. Two
+  implementations of "position" existed; one was right. (S6-13.)
+- **A cross-year fixture looked like a broken guard.** The accounting-start rule does bind
+  superusers, because a superuser is a member of every role. The fixture had to create the older
+  year first; the guard was behaving exactly as designed. (S6-13 note.)
 - **`saveAttendance` looked like it set `marked_by`.** It does not pass it; the column has
   `default auth.uid()`, which is what satisfies the insert policy. Measured, not assumed — the
   suspicion was wrong. (S6-12, cycle 8.)
@@ -91,12 +99,12 @@ Not by reading the code. Each cycle measured something:
 
 ## Gate
 
-| Target | Result at cycle 8 |
+| Target | Result at cycle 9 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 768 pass, 0 fail |
+| `npm run test:db` | 778 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
-| `npm run test:migrations` | 39 prerequisite/base + 116 upgrade |
+| `npm run test:migrations` | 39 prerequisite/base + 117 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |

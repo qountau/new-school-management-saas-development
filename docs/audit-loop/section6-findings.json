@@ -161,5 +161,25 @@
     "evidence_before": "MEASURED, not read from migrations: (1) a duplicate register for the same class/stream/day is refused by `attendance_sessions_unique`, and the coalesce over `stream_id` matters — a plain unique constraint would allow two whole-class registers because NULLs are distinct; (2) `authenticated` holds SELECT and INSERT on `attendance_records` and no UPDATE, so the only way to change a mark is `correct_attendance`, which locks the row, refuses a no-op and writes old status, new status, reason and actor; (3) `correct_attendance` takes `for update`, so two concurrent correctors cannot both apply — the second waits, sees the new status and is refused as a no-op.",
     "fix": "None needed. Pinned by S6C8-1..S6C8-6 so a future migration cannot quietly relax any of them.",
     "coverage": "tests/db/section6-cycle8-attendance-integrity.test.mjs (9)"
+  },
+  {
+    "id": "S6-13",
+    "severity": "High",
+    "cycle": 9,
+    "title": "Report card positions and rank compared a pupil with pupils in other classes, mishandled ties, and counted last year",
+    "evidence_before": "MEASURED through the real report_card() RPC as an authenticated member holding results.view, on a school with two classes and a published paper. (1) A Form One pupil who scored 40 came back position_in_subject=3, cohort_size=3, when his cohort was two Form One pupils and he was 2nd - the Form Two pupil's 90 was counted. (2) Two pupils on 80 against a classmate on 90 were both reported '3rd of 4' instead of joint 2nd, and the classmate was reported 2nd instead of 1st, so every tie was pushed one place down and nobody could be 1st unless alone at the top. (3) A pupil enrolled in the previous academic year, same class and subject, inflated the current-year cohort by one. (4) A subject sat twice appeared twice in 'subjects' while 'overall' summed both. The overall rank also compared raw sum(marks) between pupils who had sat different numbers of papers, and its cohort condition (e3.student_id = p_student) did not tie the cohort to the report's year.",
+    "fix": "db/migrations/20261203000134_report_card_class_scoped_ranking.sql rewrites report_card(): the report resolves one academic year (the term's, else the current one) and the student's class in that year; position is competition ranking (1 + other pupils strictly better) within that class and year; ties share a place; cohort is the class's sitting pupils; one row per subject (most recent published paper); overall rank compares percentage, not raw totals; percentages rounded to one decimal for display only, positions and cohort sizes are integers. Authorization check and JSON shape unchanged.",
+    "coverage": "tests/db/section6-cycle9-report-card-ranking.test.mjs (10); existing tests/db/section1-tenant-boundaries.test.mjs still green (authorization unchanged)",
+    "sabotage": "Four independent sabotages, each reddening a distinct set: dropping the class filter (4 red), counting the pupil's own mark in the place (4 red), removing the year restriction (S6C9-5 red), and undoing the per-subject de-duplication (S6C9-7 red).",
+    "note": "Two bugs in my own test during the cycle: the multi-subject fixture pupils were first put in the same class as the single-paper pupils, which correctly changed every place and made the ranking assertions fail - the fixture was split into separate classes rather than the assertions weakened. Separately, a probe reported an academic-year insert that violated the accounting-start rule; that guard does apply to superusers (they are members of every role), so a cross-year fixture must create the older year first."
+  },
+  {
+    "id": "S6-13-latent",
+    "severity": "Low",
+    "cycle": 9,
+    "title": "report_card() has no caller in the application",
+    "evidence_before": "grep over src/ finds no reference to report_card and no results-report page that ranks pupils. The student results tab uses src/dal/exams.ts studentResults(), whose rank expression is correct competition ranking (count of strictly-better marks + 1) because it is computed per exam and per subject. So S6-13 was latent: a real defect in a shipped RPC, not reachable from the current UI.",
+    "fix": "S6-13 fixed anyway: the RPC is SECURITY DEFINER, granted to authenticated, and documented as the report-card builder, so the next surface that calls it would have inherited the defect. Recorded as latent so severity is not overstated.",
+    "coverage": "tests/db/section6-cycle9-report-card-ranking.test.mjs"
   }
 ]
