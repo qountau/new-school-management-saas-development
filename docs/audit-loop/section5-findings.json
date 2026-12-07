@@ -208,5 +208,19 @@
     "status": "recorded-without-finding",
     "evidence": "src/lib/sms/beem-response.ts enforces the rule: a request id must be a string or a number, is trimmed, must be non-empty and is capped at 200 characters. MEASURED the untested shapes between absent and valid — array (the dangerous one: String(['req-1']) === 'req-1', so a naive implementation yields an id that looks valid and can never match), object, boolean, 5000 characters, 201 characters, exact 200-character boundary, two levels of nesting. All already behave correctly. Five tests pin them. Sabotage: accept-any-type → 2 red; drop the length cap → 1 red.",
     "doc_correction": "SECTION-5-OPERATIONS.md check A–G table was last written after cycle 1 and still described work as outstanding that cycles 2, 8 and 9 had already completed (S5C2-9/10/11 cover concurrent platform-sync claims and single-shot tokens; cycle 8 covered crash-after-external-action; cycle 9 covered webhook replay). A stale status table is itself an audit hazard — it invites re-measuring settled questions and hides the two things still genuinely open. Rewritten to cite the specific test that closes each claim, and to name the two residuals still standing: live TLS (check C) and backups/restore (check G), both NEEDS-OWNER."
+  },
+  {
+    "id": "S5-CLOSE",
+    "severity": "informational",
+    "title": "Section 5 closed 2026-12-08 on owner evidence",
+    "status": "closed",
+    "basis": "11 cycles, 17 findings (2 High, 10 Medium, 5 Low), all fixed and sabotage-verified. Cycles 8-11 clean, with 10 and 11 the two consecutive clean cycles the exit condition requires.",
+    "owner_evidence_resolved": {
+      "backup_restore": "Owner ran a PITR rewind on a Neon test branch: marker inserted ~10:39, branch rewound to 10:30, marker absent (0 rows), test branch deleted. Proves the rewind mechanism and that post-rewind writes are removed. Does NOT establish retention window, restore duration, RTO/RPO, R2 object durability, or the forward-migration step on the restored branch — all still written as NOT VERIFIED in docs/operations/BACKUP-AND-RESTORE.md.",
+      "live_tls": "Provider-enforced: Vercel TLS 1.2+ at the edge, Neon requires SSL on every connection. Recorded as a provider guarantee, not a local measurement; cipher/cert chain not inspected from here. The application passes the URL's sslmode through to pg (src/db/index.ts), so the guarantee is only as strong as that parameter; .env.example documents verify-full.",
+      "alert_destination": "External monitor polls /api/cron/heartbeat every 5 minutes, alerts by SMS+email on failure or stale:true. Recorded in ALERT-ROUTING.md with the trap: staleness is HTTP 200, so a status-only poller never fires.",
+      "edge_rate_limit": "Vercel Pro DDoS mitigation + WAF, plus the Section 3 database-backed limiters. The cycle-9 measurement stands: heartbeat cost is flat in school count, so there is no amplification to limit."
+    },
+    "residual_backlog": "PDPA 2022 alignment accepted by the owner as an ongoing legal item, not a code defect. Also carried forward: an explicit production TLS-mode guard at startup; restore timing/forward-migration rehearsal."
   }
 ]

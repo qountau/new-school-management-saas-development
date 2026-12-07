@@ -94,6 +94,23 @@ Stored (not logged) outcome vocabulary, in `platform_order_events` and the settl
 `owner_activation_pending`. These are database values an operator queries; they are not log
 categories.
 
+## Alert destination — configured (owner, 2026-12-08)
+
+The heartbeat now has a watcher outside this system. The owner configured an external uptime
+monitor to call `/api/cron/heartbeat` every 5 minutes and to alert by SMS and email when the
+endpoint fails **or** when it answers `stale: true`.
+
+This closes the gap that cycle 1 recorded as NEEDS-OWNER. Two properties make it work, and both are
+deliberate:
+
+- the endpoint is **unauthenticated**, so the monitor does not have to hold `CRON_SECRET` — the
+  credential that starts an irreversible purge — to ask whether the purge has run;
+- a stale run answers **200 with `stale: true`**, not an error status, so the monitor must inspect
+  the body. A poller that only checks the HTTP status will not fire. That is recorded here because
+  it is the one configuration a new owner is likely to get wrong.
+
+What remains unowned: the monitor's own availability, and who reads the alert when it fires.
+
 SQLSTATE only from an allowlist.
 
 Never logged: connection strings, SQL text, tokens, session cookies, child or guardian names, phone

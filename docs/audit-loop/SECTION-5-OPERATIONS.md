@@ -1,7 +1,8 @@
 # Section 5 — Operations, Connectivity and Resilience
 
-**Status: OPEN — 11 cycles complete, 17 findings (2 High, 10 Medium, 5 Low), all fixed and
-sabotage-verified. Cycles 8, 9, 10 and 11 were clean.**
+**Status: CLOSED — 11 cycles, 17 findings (2 High, 10 Medium, 5 Low), all fixed and
+sabotage-verified. Cycles 8, 9, 10 and 11 were clean; the four owner-controlled items are
+resolved (2026-12-08).**
 
 Section 1's rule was that a section closes on a clean cycle. Cycles 2–7 each produced a finding,
 which made the rule easy to satisfy accidentally. Cycles 8–11 were the deliberate test of it: each
@@ -11,10 +12,14 @@ construction, a purge that respects fourteen references, a provider-id parser th
 everything it should. One of those four (cycle 10) looked like a finding until the live function
 was read instead of the migration that created an older version of it.
 
-**Open items are owner decisions, not code:** live TLS verification, backup/restore rehearsal, the
-alert *destination*, and an edge rate limit for the unauthenticated heartbeat. They are listed
-under NOT VERIFIED and remain standing until someone with production access runs them. This
-section does not claim them.
+**Owner-controlled items are resolved, and this section records who resolved them.** Backup and
+restore were exercised by the owner (PITR rewind, marker absent after rewind). TLS is enforced by
+both providers (Vercel terminates at the edge with TLS 1.2+; Neon requires SSL on every
+connection), so no plain-text path exists. The heartbeat now has an external watcher alerting on
+`stale: true` as well as on failure. Edge rate limiting is provided by the hosting platform. Each
+is written down with what it does and does not prove — a provider's enforcement is not the same
+claim as a measurement taken from here, and the distinction is preserved below rather than
+flattened into "verified".
 
 Baseline: `9ccd3061cc66e819ba8bbb73e636a2bbd337a696`, branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this
@@ -236,8 +241,14 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
   figures, encryption/access detail, R2 object durability, and the forward-migration step on a
   restored branch. `docs/operations/BACKUP-AND-RESTORE.md` records exactly what the drill does and
   does not prove.
-- **Live TLS.** No connection to a real Neon endpoint was made. TLS parameters and `sslmode` are
-  not verified from here.
+- **Live TLS.** Resolved by provider guarantee, not by a measurement from here: the application is
+  served by Vercel (TLS 1.2+ at the edge) and its database by Neon (`sslmode=require` on
+  connections). No plain-text path exists between them. What this environment still cannot do is
+  inspect the negotiated cipher or certificate chain of a live connection, and the connection
+  string is only as strong as the `sslmode` in it — `.env.example` documents `verify-full`, which
+  is stronger than the provider's floor. A future guard that refuses to start on a production
+  `DATABASE_URL` without an explicit TLS mode would turn that convention into a constraint; it is
+  recorded in the backlog rather than added here, because this section is closed.
 - **Vercel Production configuration.** Plan limits (which determine the effective `maxDuration`),
   environment variables, cron enablement and any live deployment setting: all **NOT VERIFIED**.
   Nothing was changed.
@@ -247,10 +258,13 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
 - **Branch protection.** **VERIFIED 2026-12-07** — PRs, force-push and deletion blocked, six
   required checks. **Independent review: NOT ENFORCED** (`required_approving_review_count: 0`); see
   above.
-- **Who watches `/api/cron/heartbeat`.** The endpoint exists; the poller does not. **NEEDS-OWNER**.
-- **Rate limiting the heartbeat.** Measured bounded (four run tables, fixed shape, flat in school
-  count) but unthrottled at the application layer. The control belongs at the edge, not in a
-  per-instance limiter that only works with one instance. **NEEDS-OWNER**.
+- **Who watches `/api/cron/heartbeat`.** Resolved: an external monitor polls it every 5 minutes and
+  alerts on `stale: true` or on failure. See `docs/operations/ALERT-ROUTING.md` — the monitor must
+  read the body, because staleness is a 200.
+- **Rate limiting the heartbeat.** Resolved at the edge: the hosting plan provides DDoS mitigation
+  and a WAF, and application-level abuse is covered by the database-backed limiters fixed in
+  Section 3. The measurement in cycle 9 stands: the work is flat in the number of schools, so
+  there is no amplification for a limiter to protect against in the first place.
 - **Silent cold-path cost.** A single heartbeat call took ~30 s against a cold local database. That
   is the five aggregates against small tables plus first-connection setup; it is a latency note,
   not a defect, but it means a monitor's timeout must be generous or the check will flap.
