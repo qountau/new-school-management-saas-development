@@ -69,5 +69,25 @@
     "sabotage": "S58 removed the cap from the invoices export → 3 of 4 db tests red (the bound assertion, the deterministic prefix, and the under-cap completeness).",
     "coverage": "tests/db/section6-cycle3-export-cap.test.mjs (4) proves the bound reaches the database at fixture scale and is deterministic; tests/unit/section6-cycle3-export-notice.test.mjs (3) pins the truncation notice and that the cap is defined once.",
     "fixture_note": "Seeding students requires an active school_subscriptions row: the capacity trigger raises 54000 'Plan capacity limit reached' without one, and the fixture school had none."
+  },
+  {
+    "id": "S6-07",
+    "severity": "Low",
+    "cycle": 4,
+    "title": "Buttons measured 36px on touch, below the 44px thumb target, on the forms teachers use most",
+    "evidence_before": "Read from the stylesheet: .btn = h-9 (36px), .btn-sm = h-8 (32px), .btn-icon = 36x36. WCAG 2.2 Target Size (Minimum) is 24px, which 36px clears; platform thumb guidance is 44px, which it does not. The buttons at risk are inside forms a teacher is halfway through on a phone — submit attendance, save, a row's edit.",
+    "fix": "src/app/globals.css: @media (pointer: coarse) raises .btn, .btn-sm and .btn-icon to a 44px minimum. Desktop keeps the established 36px density, so the visual design is unchanged on a mouse. min-height overrides height, so declaration order does not matter; verified in the COMPILED stylesheet, not just the source.",
+    "measurement_context": "Static measurement of the emitted CSS after `npm run build`. No browser binaries are available in this environment, so no rendered-viewport measurement was taken — recorded rather than implied.",
+    "sabotage": "S60 removed the media block → 2 red.",
+    "coverage": "tests/unit/section6-cycle4-touch-targets.test.mjs, 4 tests including one that reads .next/static/chunks/*.css so a rule Tailwind drops cannot pass."
+  },
+  {
+    "id": "S6-07-note",
+    "severity": "informational",
+    "cycle": 4,
+    "title": "PWA offline shell verified by driving the shipped service worker: no finding",
+    "status": "recorded-without-finding",
+    "evidence": "public/sw.js makes four claims in a comment. Tests execute the real worker against a stubbed self/caches/fetch and drive its fetch handler, so the claims are checked against shipping code: navigations always go to the network and fall back to the static /offline page only when the network fails; /api/ is not intercepted at all (so exports and cron responses cannot be cached); every non-GET is untouched (server actions cannot be replayed); cross-origin is untouched; the precache is exactly /offline plus two icons; a failed asset fetch is not written into the cache. The worker clones before storing, which the stub had to model or the test would exercise a different path.",
+    "required_scenario": "Regression scenario 8 — offline does not duplicate critical writes or expose cached private data."
   }
 ]
