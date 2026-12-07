@@ -138,7 +138,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 828 pass, 0 fail |
+| `npm run test:db` | 828 pass, 0 fail — **twice in a row, the second run on top of the first run's leftovers** |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
@@ -154,9 +154,14 @@ it was the new suite, not whether it was pre-existing. It is recorded here as an
 one-off rather than counted as clean evidence. If it recurs, the names go in the log before
 anything else is done.
 
-**Update, cycle 17.** This turned out to be a systematic problem, not a one-off, and the fixture
-work below is the reason two consecutive clean runs are now a meaningful claim rather than a lucky
-one. A 9-test failure cluster was reproduced and explained (S6-25): the cycle-11
+**Update, cycle 17 — mostly resolved, and honestly.** This turned out to be a systematic problem,
+not a one-off: three separate leaks (a frozen capacity counter, 103,524 orphaned tenant rows, and a
+fixture whose "random" suffix had a 26-letter alphabet), plus one test that picked *any* pending
+row in the database rather than its own. The first attempted pair of clean runs was **not** clean
+(827/1 twice, same test), and that pair is not counted as evidence. After fixing all four, a full
+`test:db` then came back **828 pass, 0 fail**, and a second full run immediately afterwards — on
+top of the first run's leftovers, which is the condition that used to fail — also came back
+**828 pass, 0 fail**. That pair is the claim. A 9-test failure cluster was reproduced and explained (S6-25): the cycle-11
 fixture leaked a `school_plan_usage` counter, which is a running total rather than a figure derived
 from the rows, so after enough runs the fixed school hit the `trial` ceiling of 150 and every
 insert in that file's `before()` raised 54000. That is the same *shape* as the 802/6 run — a handful
