@@ -1,6 +1,6 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 17 cycles complete, 26 findings (2 High, 14 Medium, 7 Low, 3 info), all fixed and
+**Status: OPEN — 18 cycles complete, 28 findings (3 High, 14 Medium, 7 Low, 4 info), all fixed and
 sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
@@ -49,6 +49,8 @@ chart beside it — the system reports success in every case.
 | S6-24 | Medium | There is no screen anywhere for editing a pupil's details; the only route to the stale-record guard is unrendered | 17 | **recorded, not fixed** |
 | S6-25 | Medium | Fixtures leaked capacity counters, orphaned schools and unmappable identities; the suite only passed on its own leftovers | 17 | fixed (fixtures) |
 | S6-26 | info | The audit deleted half an identity and broke the database it was measuring | 17 | fixed by the audit, caught by an existing test |
+| S6-27 | High | A payment could commit into a month that was closed while it was in flight | 18 | fixed |
+| S6-27-note | info | The obvious second half of the fix was impossible; the draft would have dropped invoice immutability | 18 | not shipped |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -79,6 +81,7 @@ Not by reading the code. Each cycle measured something:
 | 15 | Drove invoice → payment → reversal → payment plan as real actors on a real school | A bounced cheque permanently froze the invoice against every remedy |
 | 16 | Seeded a `growth`-ceiling school with 6,000 invoices and timed the real finance queries as the app role, with and without policies | 7 s for one dashboard card; 99.5% of it was the policy, not the data |
 | 17 | Scanned every export for a caller, then traced each survivor through the page that renders it | Two functions with one name, the wrong one wired up; a dead file that contradicted the schema; no edit-a-pupil screen at all |
+| 18 | Held one transaction open while a second one closed the month, then committed | A payment landed inside a month that closed while it was in flight |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -138,7 +141,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 828 pass, 0 fail — **twice in a row, the second run on top of the first run's leftovers** |
+| `npm run test:db` | 833 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
