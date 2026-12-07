@@ -144,15 +144,30 @@ Zero occurrences of the URL password in any refusal.
 | **F** observability | **Partially done** | Heartbeat exists; bounded log categories verified; alert *destination* is NEEDS-OWNER. |
 | **G** migrations/backups/CI | **Partially done** | Migration target guard (S5-03); CI updated; see below for branch protection. |
 
-## Branch protection — governance finding, not verified
+## Branch protection — now enforced (owner action, verified 2026-12-07)
 
-`gh api .../rules/branches/master` returns `[]` and `.../rulesets` returns `[]`. This token is
-reported as `admin: true` on a **public** repository, so an empty ruleset list is a real
-observation rather than a permission artefact — but it is **FINDING-ADJACENT, NOT ACTED ON**. Per
-this section's brief, repository governance is not altered by this audit. Recorded as
-**NEEDS-OWNER**: confirm whether `master` requires a pull request and an independent approval, or
-accept that a direct push is possible. The `required-checks` aggregator job in `ci.yml` enforces
-that every gate ran and passed, but that is only meaningful if the branch requires it.
+At the time of cycle 1, `gh api .../rules/branches/master` and `.../rulesets` both returned `[]`
+on a public repository where this token reports `admin: true` — a real observation, not a
+permission artefact. Recorded as NEEDS-OWNER and deliberately **not** acted on by this audit.
+
+The owner has since applied a repository ruleset. Re-read on 2026-12-07, `master` now enforces:
+
+| Rule | Present | Note |
+|---|---|---|
+| Pull request required before merge | **yes** | direct pushes to `master` are blocked |
+| Deletion of `master` | **blocked** | |
+| Non-fast-forward (force push) | **blocked** | |
+| Required status checks | **yes** | `Required checks`, `Quality`, `Database and identity`, `Security and repository policy`, `Production build`, `Production browser acceptance` |
+| Branch must be up to date before merge | **no** (`strict_required_status_checks_policy: false`) | a PR can merge without rebasing onto the latest `master`; the post-merge run on `master` is what catches a semantic conflict |
+| Required approving review | **0** | **NOT ENFORCED.** A PR can be merged by its own author with no second human. The brief asks that independent review be verified, not merely documented — this one is not. |
+| Code-owner review | no | |
+| Required review-thread resolution | no | |
+
+So the CI gates are now load-bearing (a red `Required checks` blocks the merge), but
+**four-eyes review is not**: the same account that opens a PR can merge it. Recorded as
+**NEEDS-OWNER**: either raise `required_approving_review_count` to 1+ with a second maintainer,
+or accept single-maintainer merge as a conscious decision. This audit does not change repository
+governance.
 
 ## CI review (check G)
 
@@ -176,9 +191,12 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
 
 ## NOT VERIFIED in this section
 
-- **Backup and restore.** No drill has ever been run in this repository. Retention window,
-  encryption, who can restore, RPO and RTO are all **OWNER**. `docs/operations/BACKUP-AND-RESTORE.md`
-  is a skeleton with every value marked; a Production restore was not triggered.
+- **Backup and restore.** **Mechanism VERIFIED 2026-12-07** by an owner-run PITR drill: a marker
+  inserted at ~10:39 was absent after rewinding the branch to 10:30 (0 rows), and the temporary
+  branch was cleaned up. Still **NOT VERIFIED**: the retention window, restore duration, RTO/RPO
+  figures, encryption/access detail, R2 object durability, and the forward-migration step on a
+  restored branch. `docs/operations/BACKUP-AND-RESTORE.md` records exactly what the drill does and
+  does not prove.
 - **Live TLS.** No connection to a real Neon endpoint was made. TLS parameters and `sslmode` are
   not verified from here.
 - **Vercel Production configuration.** Plan limits (which determine the effective `maxDuration`),
@@ -187,7 +205,9 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
 - **Real provider behaviour.** Beem, AzamPay, SMTP and R2 were not called, because this cycle may
   not make real provider requests. Their failure-mode rows above are marked accordingly, and no
   provider response field is asserted anywhere.
-- **Branch protection / independent review.** **NEEDS-OWNER** (above).
+- **Branch protection.** **VERIFIED 2026-12-07** — PRs, force-push and deletion blocked, six
+  required checks. **Independent review: NOT ENFORCED** (`required_approving_review_count: 0`); see
+  above.
 - **Who watches `/api/cron/heartbeat`.** The endpoint exists; the poller does not. **NEEDS-OWNER**.
 - **PDPA 2022** alignment, backup retention and cross-border storage: **NEEDS-OWNER**. No legal
   conclusion is drawn.
