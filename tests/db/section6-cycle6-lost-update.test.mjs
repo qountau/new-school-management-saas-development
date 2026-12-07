@@ -82,6 +82,13 @@ after(async () => {
     "delete from public.school_memberships where school_id = $1",
     "delete from public.role_permissions where school_id = $1",
     "delete from public.roles where school_id = $1",
+    // cycle 17 (S6-25): school_plan_usage is a RUNNING COUNTER moved by
+    // _adjust_capacity(), not a figure derived from the pupil rows, and its
+    // decrement is an UPDATE that matches nothing once the row is gone. This
+    // fixture uses a fixed school id, so without clearing it the count ratchets up
+    // every run until inserts fail with 54000 "Plan capacity limit reached".
+    "delete from public.school_plan_usage where school_id = $1",
+    "delete from public.school_subscriptions where school_id = $1",
     "delete from public.schools where id = $1",
   ]) await pool.query(q, [SCHOOL]);
   await pool.query("commit");

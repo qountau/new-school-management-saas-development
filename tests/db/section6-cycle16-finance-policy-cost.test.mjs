@@ -39,6 +39,7 @@ import { after, before, test } from "node:test";
 import { randomUUID } from "node:crypto";
 import "../storage/register.mjs";
 import pg from "pg";
+import { sweepSchool } from "./fixture-sweep.mjs";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 8, connectionTimeoutMillis: 5000 });
 
@@ -115,6 +116,17 @@ const TOP_DEBTORS = `select st.id, st.first_name, st.last_name, sum(b.balance)::
   order by sum(b.balance) filter (where b.payment_status = 'overdue') desc nulls last, sum(b.balance) desc
   limit 6`;
 
+async function cleanFixture() {
+  // cycle 17 (S6-25): enumerated sweep, not a hand-written list — a list is
+  // always eventually missing the table that matters (school_plan_usage was).
+  const c = await pool.connect();
+  await c.query("begin");
+  await c.query("set local session_replication_role = replica");
+  await sweepSchool(c, SCHOOL);
+  await c.query("commit");
+  c.release();
+}
+
 async function timed(userId, sql) {
   const started = process.hrtime.bigint();
   const out = await asUser(userId, async (c) => {
@@ -125,10 +137,10 @@ async function timed(userId, sql) {
 }
 
 before(async () => {
-  await pool.query("begin");
-  await pool.query("set local session_replication_role = replica");
-  for (const q of CLEAN) await pool.query(q, [SCHOOL]).catch(() => {});
-  await pool.query("commit");
+  // cycle 17: a run that dies halfway (a timeout is enough) leaves this school,
+  // its growth subscription and its capacity row behind; the next run then fails
+  // in before() for reasons unrelated to what it tests. Start clean too.
+  await cleanFixture();
 
   await pool.query("begin");
   await pool.query(`insert into public.schools (id,name,slug,school_type,status) values ($1,$2,$3,'secondary','active')`,
@@ -220,10 +232,7 @@ before(async () => {
 });
 
 after(async () => {
-  await pool.query("begin");
-  await pool.query("set local session_replication_role = replica");
-  for (const q of CLEAN) await pool.query(q, [SCHOOL]).catch(() => {});
-  await pool.query("commit");
+  await cleanFixture();
   for (const id of [ADMIN, GUARDIAN, GUARDIAN_OFF, TEACHER, ACCOUNTANT, STRANGER]) {
     await pool.query(`delete from auth.users where id = $1`, [id]).catch(() => {});
   }

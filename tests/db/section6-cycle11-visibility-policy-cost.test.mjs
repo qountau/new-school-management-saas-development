@@ -40,6 +40,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import "../storage/register.mjs";
 import pg from "pg";
+import { sweepSchool } from "./fixture-sweep.mjs";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 8, connectionTimeoutMillis: 5000 });
 const SCHOOL = "00000000-0000-4000-8000-000000d11001";
@@ -69,6 +70,18 @@ const CLEAN = [
   "delete from public.roles where school_id = $1",
   "delete from public.school_settings where school_id = $1",
   "delete from public.audit_logs where school_id = $1",
+  // cycle 17: the capacity counter is NOT derived from the pupil rows — it is a
+  // running total that _adjust_capacity() moves on every pupil insert and delete.
+  // The pupils above are deleted here, which decrements it, but this fixture
+  // creates the school fresh each run, so what accumulated across runs was never
+  // returned to zero: the fixed SCHOOL id carried active_students = 150 (the
+  // `trial` plan's max_students) and every later run died in before() with
+  // 'Plan capacity limit reached' — 9 tests red in cycle 17 for a reason that has
+  // nothing to do with what they test. Clearing it makes each run start from 0.
+  // (Measured: the counter survived with no school row at all, because
+  // _adjust_capacity's negative branch is an UPDATE that simply matches nothing.)
+  "delete from public.school_plan_usage where school_id = $1",
+  "delete from public.school_subscriptions where school_id = $1",
   "delete from public.schools where id = $1",
 ];
 
@@ -102,6 +115,16 @@ async function makeUser(id, email) {
 }
 
 before(async () => {
+  // cycle 17 (S6-25): the enumerated sweep covers every table with a school_id,
+  // including the capacity counter that a hand-written list forgot.
+  const c0 = await pool.connect();
+  await c0.query("begin");
+  await c0.query("set local session_replication_role = replica");
+  await sweepSchool(c0, SCHOOL);
+  await sweepSchool(c0, OTHER_SCHOOL);
+  await c0.query("commit");
+  c0.release();
+
   await pool.query("begin");
   await pool.query("set local session_replication_role = replica");
   for (const q of CLEAN) await pool.query(q, [SCHOOL]);

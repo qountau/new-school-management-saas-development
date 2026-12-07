@@ -237,20 +237,6 @@ export async function decideExpenseAction(_p: ActionState, fd: FormData): Promis
   });
 }
 
-export async function voidExpenseAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return safe(async () => {
-    // S2-069: voiding needs the approving permission now -- the recorder cannot erase their own
-    // spending. The database enforces the same rule; this keeps the UI honest.
-    const ctx = await requireSchool(["finance.approve_expense", "finance.manage_expenses"]);
-    const p = parseForm(z.object({ id: uuid, reason: text(5, 300) }), fd);
-    if (!p.ok) return p.state;
-    await withUser(ctx.userId, (db) => db.query("select public.void_expense($1,$2)", [p.data.id, p.data.reason]));
-    refresh();
-    return done("msg.saved");
-  });
-}
-
-
 // S2-072: restructuring an approval is a correction, not a decision. It needs its own
 // permission (the owner's), a written reason, and it is refused to whoever recorded the spend
 // and to every closed month -- the database enforces all three; this action gates the request.

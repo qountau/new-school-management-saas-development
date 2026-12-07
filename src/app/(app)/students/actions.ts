@@ -194,47 +194,6 @@ export async function linkPortalAction(_p: ActionState, _fd: FormData): Promise<
   });
 }
 
-const enrollSchema = z.object({
-  student_id: uuid,
-  class_id: uuid,
-  academic_year_id: uuid,
-});
-
-export async function enrollStudentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return safe(async () => {
-    const ctx = await requireSchool("students.update");
-    const p = parseForm(enrollSchema, fd);
-    if (!p.ok) return p.state;
-
-    let alreadyEnrolled = false;
-
-    await withUser(ctx.userId, async (db) => {
-      const existing = await one(
-        db,
-        "select id from public.student_enrollments where school_id = $1 and student_id = $2 and academic_year_id = $3",
-        [ctx.schoolId, p.data.student_id, p.data.academic_year_id]
-      );
-
-      if (existing) {
-        alreadyEnrolled = true;
-        return; 
-      }
-
-      await db.query(
-        "insert into public.student_enrollments (school_id, student_id, academic_year_id, class_id, stream_id) values ($1, $2, $3, $4, $5)",
-        [ctx.schoolId, p.data.student_id, p.data.academic_year_id, p.data.class_id, null]
-      );
-    });
-
-    if (alreadyEnrolled) {
-      return { ok: false, message: "Student is already enrolled for this academic year.", ts: Date.now() };
-    }
-
-    revalidatePath(`/students/${p.data.student_id}`);
-    return done("msg.saved");
-  });
-}
-
 /** Raw token: 192 bits of entropy, shown to staff exactly once; only its SHA-256 hash is stored. */
 const newInvitationToken = () => "gi_" + randomBytes(24).toString("hex");
 

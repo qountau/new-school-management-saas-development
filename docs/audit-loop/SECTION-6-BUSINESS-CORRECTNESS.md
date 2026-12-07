@@ -1,8 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 16 cycles complete, 21 findings (2 High, 12 Medium, 5 Low, 2 info), all fixed and
-sabotage-verified. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
-The clean-cycle count is 0: cycles 9 through 16 have each found something.**
+**Status: OPEN — 17 cycles complete, 25 findings (2 High, 13 Medium, 8 Low, 2 info), all fixed and
+sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
+The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
@@ -43,6 +43,11 @@ chart beside it — the system reports success in every case.
 | S6-19 | Medium | A reversed payment froze the invoice: no payment plan possible, 100% still outstanding | 15 | fixed |
 | S6-20 | High | The finance page took 4–7 s at the plan ceiling: money policies called permission functions per row | 16 | fixed |
 | S6-20-note | info | A "tidy-up" of `is_guardian_of` would have made every teacher a guardian (caught, not shipped) | 16 | not shipped |
+| S6-21 | Low | A dead constants file offered a payment method the database rejects, and a region list six years stale | 17 | fixed |
+| S6-22 | Medium | Two `enrollStudentAction`s; the rendered dialog imported the weaker one, which ignored the school | 17 | fixed |
+| S6-23 | Low | A second, weaker expense-void server action: a callable endpoint with no button | 17 | fixed |
+| S6-24 | Medium | There is no screen anywhere for editing a pupil's details; the only route to the stale-record guard is unrendered | 17 | **recorded, not fixed** |
+| S6-25 | Low | The cycle-11 fixture leaked a capacity counter, so 9 unrelated tests died in `before()` after enough runs | 17 | fixed (fixture) |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -72,6 +77,7 @@ Not by reading the code. Each cycle measured something:
 | 14 | Read the live function definitions and compared the balance view with a direct sum | No defect: the money path was internally consistent, recorded as a measurement |
 | 15 | Drove invoice → payment → reversal → payment plan as real actors on a real school | A bounced cheque permanently froze the invoice against every remedy |
 | 16 | Seeded a `growth`-ceiling school with 6,000 invoices and timed the real finance queries as the app role, with and without policies | 7 s for one dashboard card; 99.5% of it was the policy, not the data |
+| 17 | Scanned every export for a caller, then traced each survivor through the page that renders it | Two functions with one name, the wrong one wired up; a dead file that contradicted the schema; no edit-a-pupil screen at all |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -131,7 +137,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 818 pass, 0 fail |
+| `npm run test:db` | 825 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
@@ -146,3 +152,10 @@ were **808 pass, 0 fail** each. Nothing about that run is known: not which file 
 it was the new suite, not whether it was pre-existing. It is recorded here as an unexplained
 one-off rather than counted as clean evidence. If it recurs, the names go in the log before
 anything else is done.
+
+**Update, cycle 17.** A 9-test failure cluster was reproduced and explained (S6-25): the cycle-11
+fixture leaked a `school_plan_usage` counter, which is a running total rather than a figure derived
+from the rows, so after enough runs the fixed school hit the `trial` ceiling of 150 and every
+insert in that file's `before()` raised 54000. That is the same *shape* as the 802/6 run — a handful
+of tests red for reasons unrelated to what they test, green again later — but it is **not proven**
+to be the cause: the failing names from that run were never captured. The note stays.

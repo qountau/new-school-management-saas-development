@@ -62,8 +62,23 @@ async function cleanupSchool(id, owner) {
     await c.query("begin");
     // Disposable test database only: disables FK/trigger enforcement for the sweep.
     await c.query("set local session_replication_role = replica");
-    for (const t of ["message_outbox", "guardians", "students", "school_memberships"]) {
-      await c.query(`delete from public.${t} where school_id = $1`, [id]).catch(() => undefined);
+    // cycle 17 (S6-25): sweeping four tables and then `schools` in replica mode
+    // LOOKS like a clean sweep and is not one — replica mode turns the foreign
+    // keys off, so the `schools` delete succeeds while every table that was not
+    // in this short list (school_settings, roles, role_permissions,
+    // school_subscriptions, school_plan_usage, ...) keeps its rows as orphans.
+    // school_plan_usage is the one that bites: it is a running counter moved by
+    // _adjust_capacity(), so orphaned rows accumulate and a later fixture that
+    // happens to reuse the same school id inherits the total. Sweep every table
+    // that has a school_id instead, so a new table cannot be forgotten.
+    const withSchoolId = (await c.query(
+      `select table_name from information_schema.columns
+        where table_schema = 'public' and column_name = 'school_id' and table_name <> 'schools'
+        order by table_name`)).rows.map((r) => r.table_name);
+    for (let pass = 0; pass < 4; pass++) {
+      for (const t of withSchoolId) {
+        await c.query(`delete from public.${t} where school_id = $1`, [id]).catch(() => undefined);
+      }
     }
     await c.query("delete from public.schools where id = $1", [id]);
     await c.query("commit");
