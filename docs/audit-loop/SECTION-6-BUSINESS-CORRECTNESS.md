@@ -1,0 +1,93 @@
+# Section 6 — Business Correctness, UX, Performance and Maintainability
+
+**Status: OPEN — 7 cycles complete, 11 findings (7 Medium, 4 Low), all fixed and
+sabotage-verified. Cycles 2, 4 and 6 also produced recorded-witouth-finding measurements.**
+
+Baseline: `0b09398` (the commit that closed Section 5), branch
+`arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
+against a disposable local PostgreSQL 16 database and a production build. No provider was called.
+No Production setting was read or changed.
+
+## What this section is for
+
+Sections 1–5 were about whether the system could be trusted with data and with failure. Section 6
+is about whether a head teacher, a bursar, a class teacher and a parent can operate it and get
+answers that agree with each other. The defects it has found so far share one property: **nothing
+errors**. A phone number that never saves, a date that becomes a 500, a card that disagrees with the
+chart beside it — the system reports success in every case.
+
+## Findings
+
+| ID | Sev | Title | Cycle | Status |
+|---|---|---|---|---|
+| S6-01 | Medium | Two real Tanzanian phone formats were silently discarded | 1 | fixed |
+| S6-02 | Medium | Impossible calendar dates passed validation and failed as an unattributable error | 1 | fixed |
+| S6-03 | Low | Required text accepted whitespace, so a student could be saved with a blank name | 1 | fixed |
+| S6-04 | Medium | "Today" for a date of birth was the server's UTC date | 1 | fixed |
+| S6-05 | Low | A navigation label was a raw English string | 2 | fixed |
+| S6-06 | Medium | Every CSV export was unbounded and truncated silently | 3 | fixed |
+| S6-07 | Low | Buttons measured 36px on touch, below the 44px thumb target | 4 | fixed |
+| S6-08 | Medium | Nine strings passed to `t()` as English sentences, including the crash screen | 5 | fixed |
+| S6-09 | Medium | Two `ActionState` types; the shared form read fields no action sets | 5 | fixed |
+| S6-10 | Medium | Two staff editing one student: the second save erased the first's correction | 6 | fixed |
+| S6-11 | Medium | The dashboard's "Enrolled students" card disagreed with the chart beside it | 7 | fixed |
+
+**Nine further medium/low defects were introduced by my own fixes and caught by the tests before
+shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
+problem this section exists to find.
+
+Detail, evidence, sabotage results and measurement context: `docs/audit-loop/section6-findings.json`.
+
+## How the defects were found
+
+Not by reading the code. Each cycle measured something:
+
+| Cycle | Method | What it found |
+|---|---|---|
+| 1 | Called the real `normalizeTzPhone`, `dateStr`, `text` with adversarial input | Three silent rejections and one UTC/timezone bug |
+| 2 | Diffed every `NAV` permission against its page's guard | One untranslated label; one false positive (see below) |
+| 3 | Seeded 5,000 invoices in a rolled-back transaction and timed the export SQL | An unbounded export, 1.1 MB of JSON for one small school |
+| 4 | Read the emitted CSS after a production build; drove the shipped service worker with a stubbed cache | 36px touch targets; the worker itself was correct |
+| 5 | Scanned every literal `t("…")` argument; traced which `ActionState` the form was typed against | Nine untranslated strings, including the crash screen |
+| 6 | Two form loads and two saves through the sanctioned RPC | A silent lost update |
+| 7 | Built a fixture that separates active / currently-enrolled / ever-enrolled students | A card and a chart counting different populations |
+
+## False positives recorded, because they are the failure mode of this section
+
+- **`/students` looked unguarded.** Its page calls bare `requireSchool()`, so the permission
+  appeared to be enforced nowhere. It is enforced in the DAL — `listStudents()` calls
+  `assertStudentOperation(ctx, 'view')`. "No `requireSchool(perm)`" is not "no authorization".
+  (S6-05 note.)
+- **`/pay/[token]` looked untranslated.** It uses a separate dictionary (`makePaymentsT`); a scan
+  against the main one flags it. The regression test excludes those files by path rather than
+  loosening the check.
+- **`update_student` looked like it lost data.** It is a full-row write by contract: the edit form
+  posts every field, so omitting one is a request to clear it. The real defect was the missing
+  version check, not the write semantics. (S6-10.)
+
+## What is NOT VERIFIED in this section
+
+- **No browser was used.** Playwright's browser binaries cannot be downloaded in this environment.
+  Mobile findings are static measurements of emitted CSS and of the service worker's real logic,
+  not rendered-viewport screenshots. Anything requiring an actual layout at 360 px is **NOT
+  VERIFIED** and is not claimed.
+- **No end-to-end role journey has been driven through a UI.** Authorization is verified at the
+  page (`requireSchool`), the DAL (`assertStudentOperation`, `need`) and the database (RLS,
+  `check:rls`), and those layers are tested — but no test logs in as a head teacher and clicks
+  through a workflow. That distinction is deliberate: the automated suite can prove every layer
+  refuses the wrong caller, not that the composed screens flow sensibly.
+- **Performance claims are local and small.** The export measurement is 5,000 rows on a disposable
+  database; the extrapolation to 200,000 is explicitly linear arithmetic, not a measurement.
+- **No provider was contacted**, so nothing here speaks to real Beem, SMTP, AzamPay or R2 timing.
+
+## Gate
+
+| Target | Result at cycle 7 |
+|---|---|
+| `npm test` (unit) | 500 pass, 0 fail |
+| `npm run test:db` | 759 pass, 0 fail |
+| `npm run test:auth` / `test:storage` | 36 / 26 pass |
+| `npm run test:migrations` | 39 prerequisite/base + 115 upgrade |
+| `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
+| `npm run check:rls` / `audit:rls` | pass |
+| `npm run typecheck` / `lint` / `build` | pass |
