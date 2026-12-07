@@ -1,8 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 13 cycles complete, 18 findings (1 High, 11 Medium, 5 Low, 1 info), all fixed and
-sabotage-verified. Cycles 2, 4, 6 and 11 also produced recorded-without-finding measurements.
-The clean-cycle count is 0: cycles 9 through 13 have each found something.**
+**Status: OPEN — 15 cycles complete, 19 findings (1 High, 12 Medium, 5 Low, 1 info), all fixed and
+sabotage-verified. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
+The clean-cycle count is 0: cycles 9 through 15 have each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
@@ -40,6 +40,7 @@ chart beside it — the system reports success in every case.
 | S6-16-note-insert-returning | info | A visibility set of pupil ids breaks `INSERT … RETURNING`, so admission failed | 11 | fixed |
 | S6-17 | Medium | The change-role control clipped the role names it had to show, and two of its strings were English in Swahili | 12 | fixed |
 | S6-18 | Medium | Registration collected consent to a terms of use and privacy notice that both returned 404 | 13 | fixed |
+| S6-19 | Medium | A reversed payment froze the invoice: no payment plan possible, 100% still outstanding | 15 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -66,6 +67,8 @@ Not by reading the code. Each cycle measured something:
 | 11 | Seeded a `growth`-plan school at its ceiling (2,000 pupils) and timed the real student-list SQL as the app role, with RLS on | Row level security called a chain of functions once per row: 7.6 s to count the list, 3.5 s for page one |
 | 12 | Compared both dictionaries key by key and measured every pinned-width control against the longest label it renders | A 128px select clipping the role names, and two English strings in the Swahili interface |
 | 13 | Built the app, served it, and requested the pages the UI refers to over HTTP | A required consent checkbox pointing at two documents that both 404 |
+| 14 | Read the live function definitions and compared the balance view with a direct sum | No defect: the money path was internally consistent, recorded as a measurement |
+| 15 | Drove invoice → payment → reversal → payment plan as real actors on a real school | A bounced cheque permanently froze the invoice against every remedy |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -125,9 +128,18 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 801 pass, 0 fail |
+| `npm run test:db` | 808 pass, 0 fail (see note: one earlier run reported 802/6 and was not reproduced) |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |
+
+### Open question, cycle 15
+
+The first full `test:db` run after the S6-19 fix reported **802 pass, 6 fail**. Its output was
+overwritten by the follow-up runs before the failing names were captured, and the next four runs
+were **808 pass, 0 fail** each. Nothing about that run is known: not which file failed, not whether
+it was the new suite, not whether it was pre-existing. It is recorded here as an unexplained
+one-off rather than counted as clean evidence. If it recurs, the names go in the log before
+anything else is done.
