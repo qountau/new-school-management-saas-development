@@ -104,7 +104,7 @@ export const en = {
   "att.submittedTitle": "Attendance already submitted", "att.submittedHint": "Use the student's attendance tab to record a correction with a reason.",
   "att.defaultPresent": "Everyone starts as present. Change only the students who were not.", "att.studentsCount": "{n} students", "att.submit": "Submit attendance",
   "att.saved": "Attendance submitted", "att.alreadySubmitted": "Attendance for this class and date was already submitted.", "att.corrected": "corrected",
-  "att.correct": "Correct", "att.correctHint": "Corrections keep the original status, the reason and who made the change.", "att.newStatus": "New status", "att.reason": "Reason",
+  "att.partiallySaved": "Attendance submitted, but some students were no longer in this class and were not marked.", "att.correct": "Correct", "att.correctHint": "Corrections keep the original status, the reason and who made the change.", "att.newStatus": "New status", "att.reason": "Reason",
   "att.reasonHint": "At least 5 characters.", "att.correctionSaved": "Correction recorded",
 
   // academics

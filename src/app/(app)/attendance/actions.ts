@@ -31,14 +31,18 @@ export async function saveAttendanceAction(_p: ActionState, fd: FormData): Promi
       if (prefix === "status_" && (ATT_STATUSES as readonly string[]).includes(v)) entries[id] = v as AttStatus;
       if (prefix === "note_" && v.trim().length <= 300) notes[id] = v;
     }
+    let result: { saved: number; skipped: number };
     try {
-      await saveAttendance(ctx, p.data.class_id, p.data.stream_id ?? null, p.data.date, entries, notes);
+      result = await saveAttendance(ctx, p.data.class_id, p.data.stream_id ?? null, p.data.date, entries, notes);
     } catch (e) {
       if ((e as { code?: string }).code === "23505") return failed("att.alreadySubmitted");
       throw e;
     }
     revalidatePath("/attendance");
     revalidatePath("/dashboard");
+    // A student who left the class between the page loading and this submit is not marked. Saying
+    // "Attendance submitted" alone would hide that from the teacher, so the count is reported.
+    if (result.skipped > 0) return done("att.partiallySaved");
     return done("att.saved");
   });
 }

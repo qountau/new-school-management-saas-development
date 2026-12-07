@@ -28,7 +28,7 @@ test("S6C2-5 both dictionaries have exactly the same keys", () => {
   // 1008 at cycle 2; +10 in cycle 5 (err.crashTitle/Body/tryAgain, nf.title/body/back,
   // form.saved, nav.staffRequests, att.markAllPresent, common.noteOptional); +1 in cycle 6
   // (err.staleRecord). Raise this number only together with the keys that justify it.
-  assert.equal(ek.length, 1018, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
+  assert.equal(ek.length, 1019, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
 });
 
 test("S6C2-6 no Swahili value is empty or still English", () => {

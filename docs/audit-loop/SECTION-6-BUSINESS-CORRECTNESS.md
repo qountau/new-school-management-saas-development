@@ -31,6 +31,7 @@ chart beside it — the system reports success in every case.
 | S6-09 | Medium | Two `ActionState` types; the shared form read fields no action sets | 5 | fixed |
 | S6-10 | Medium | Two staff editing one student: the second save erased the first's correction | 6 | fixed |
 | S6-11 | Medium | The dashboard's "Enrolled students" card disagreed with the chart beside it | 7 | fixed |
+| S6-12 | Medium | An attendance mark could be written into a class register the student was not enrolled in | 8 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -51,6 +52,7 @@ Not by reading the code. Each cycle measured something:
 | 5 | Scanned every literal `t("…")` argument; traced which `ActionState` the form was typed against | Nine untranslated strings, including the crash screen |
 | 6 | Two form loads and two saves through the sanctioned RPC | A silent lost update |
 | 7 | Built a fixture that separates active / currently-enrolled / ever-enrolled students | A card and a chart counting different populations |
+| 8 | Wrote marks through the real RLS surface as a teacher, into the register of a class the student had left | The database accepted a mark that belonged to another class; the DAL filtered only what it displayed |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -61,6 +63,13 @@ Not by reading the code. Each cycle measured something:
 - **`/pay/[token]` looked untranslated.** It uses a separate dictionary (`makePaymentsT`); a scan
   against the main one flags it. The regression test excludes those files by path rather than
   loosening the check.
+- **Attendance looked protected because the register page only lists the right students.** It was
+  not: the *read* query filtered by class, the *write* did not, and the database checked only the
+  permission and the actor. A stale page is enough to write into the wrong class. Display-time
+  filtering is not an invariant. (S6-12.)
+- **`saveAttendance` looked like it set `marked_by`.** It does not pass it; the column has
+  `default auth.uid()`, which is what satisfies the insert policy. Measured, not assumed — the
+  suspicion was wrong. (S6-12, cycle 8.)
 - **`update_student` looked like it lost data.** It is a full-row write by contract: the edit form
   posts every field, so omitting one is a request to clear it. The real defect was the missing
   version check, not the write semantics. (S6-10.)
@@ -82,12 +91,12 @@ Not by reading the code. Each cycle measured something:
 
 ## Gate
 
-| Target | Result at cycle 7 |
+| Target | Result at cycle 8 |
 |---|---|
-| `npm test` (unit) | 500 pass, 0 fail |
-| `npm run test:db` | 759 pass, 0 fail |
+| `npm test` (unit) | 504 pass, 0 fail |
+| `npm run test:db` | 768 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
-| `npm run test:migrations` | 39 prerequisite/base + 115 upgrade |
+| `npm run test:migrations` | 39 prerequisite/base + 116 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |

@@ -106,7 +106,7 @@ export const sw: Record<keyof typeof en, string> = {
   "att.submittedTitle": "Mahudhurio tayari yamewasilishwa", "att.submittedHint": "Tumia kichupo cha mahudhurio cha mwanafunzi kurekodi marekebisho pamoja na sababu.",
   "att.defaultPresent": "Kila mtu huanza kama amehudhuria. Badilisha wale ambao hawakuhudhuria pekee.", "att.studentsCount": "Wanafunzi {n}", "att.submit": "Wasilisha mahudhurio",
   "att.saved": "Mahudhurio yamewasilishwa", "att.alreadySubmitted": "Mahudhurio ya darasa na tarehe hii yalishawasilishwa.", "att.corrected": "yamerekebishwa",
-  "att.correct": "Rekebisha", "att.correctHint": "Marekebisho yanahifadhi hali ya awali, sababu na aliyefanya mabadiliko.", "att.newStatus": "Hali mpya", "att.reason": "Sababu",
+  "att.partiallySaved": "Mahudhurio yamewasilishwa, lakini baadhi ya wanafunzi hawakuwa tena katika darasa hili na hawakuhudhuriwa.", "att.correct": "Rekebisha", "att.correctHint": "Marekebisho yanahifadhi hali ya awali, sababu na aliyefanya mabadiliko.", "att.newStatus": "Hali mpya", "att.reason": "Sababu",
   "att.reasonHint": "Angalau herufi 5.", "att.correctionSaved": "Marekebisho yamerekodiwa",
 
   // academics

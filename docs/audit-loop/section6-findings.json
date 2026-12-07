@@ -140,5 +140,26 @@
     "sabotage": "S63 restored the students.status count -> both the db source test and the static test red.",
     "coverage": "tests/db/section6-cycle7-dashboard-agreement.test.mjs (4) runs the real card and chart SQL against a fixture that separates active / current-enrolled / ever-enrolled; tests/unit/section6-cycle7-dashboard-source.test.mjs (2) proves the shipped DAL runs that query, so the db test cannot keep passing against a copy of the SQL.",
     "test_bug_fixed": "The first static extraction /snap\\.students = \\(await one[\\s\\S]*?\\)/ stopped at the `)` inside `one<{ n: number }>` and returned the generic parameter. Replaced with a slice to the assignment's `));`."
+  },
+  {
+    "id": "S6-12",
+    "severity": "Medium",
+    "cycle": 8,
+    "title": "An attendance mark could be written into a class register the student was not enrolled in",
+    "evidence_before": "MEASURED against the live schema, as a real `authenticated` actor with `attendance.record`: created a register for Form Two, then inserted a mark for a student enrolled in Form One. Accepted (`attendance_records_insert` checked only the permission and `marked_by = auth.uid()`). Nothing in the schema tied a mark to the register's class; only the DAL's read query did, so the form could only *display* the right students. Reachable without malice: the register page is built from a snapshot, and a transfer or withdrawal between render and submit makes the posted id belong to a class the student has left. The mark then counts towards the wrong class, which is the brief's \"contradictory pages about the same student\". The same hole let a mark be written for a student whose enrolment had ended, and `correct_attendance` had no class check at all.",
+    "fix": "`db/migrations/20261203000133_attendance_enrolment_guard.sql` adds `attendance_record_matches_enrolment(school, session, student)`: the session's class must match an enrolment for that student with `status='enrolled'`, in the session's current academic year, for a student with `status='active'`. The insert policy now requires it, and `correct_attendance` refuses a correction when it no longer holds. The predicate is SECURITY DEFINER with a pinned `search_path` and its EXECUTE grant narrowed to `authenticated` (Section 1 R10-01). Deliberately not constrained: the date — session dates carry no year, and a date window would reject legitimate catch-up and backdated registers.",
+    "second_half": "`src/dal/attendance.ts` re-reads the enrolment list at submit and intersects it with the posted ids, returning `{ saved, skipped }` instead of failing the whole register on one stale id. `saveAttendanceAction` returns the localized `att.partiallySaved` when anything was skipped, so a teacher is never told \"Attendance submitted\" while scores of marks were silently dropped.",
+    "coverage": "tests/db/section6-cycle8-attendance-integrity.test.mjs (9); tests/unit/section6-cycle8-attendance-save-source.test.mjs (4)",
+    "sabotage": "Dropping the enrolment clause from the policy reddens S6C8-7 and S6C8-9 only. Forcing the predicate to `false` reddens S6C8-4, S6C8-6 and S6C8-8, which is what stops an over-strict guard from passing the suite while breaking attendance.",
+    "note": "Three defects in my own work, all caught before shipping: the predicate's year join compared `y.school_id = e.academic_year_id` so it returned false for legitimate rows (S6C8-8 caught it); the policy re-creation failed because Postgres has no CREATE OR REPLACE POLICY; and the new SECURITY DEFINER shipped executable through PUBLIC, which Section 1's R10-01 structural test caught. Two test bugs too: a first pass set the enrolment as `authenticated`, whose policies do not permit it, so the update silently touched zero rows and the test passed vacuously — it now changes the enrolment as owner and asserts `rowCount === 1`. And a fixture whose register already existed on `current_date` made later tests collide (23505) until the dates were separated."
+  },
+  {
+    "id": "S6-12-confirmed-ok",
+    "severity": "info",
+    "cycle": 8,
+    "title": "Attendance invariants that were already sound, confirmed by measurement",
+    "evidence_before": "MEASURED, not read from migrations: (1) a duplicate register for the same class/stream/day is refused by `attendance_sessions_unique`, and the coalesce over `stream_id` matters — a plain unique constraint would allow two whole-class registers because NULLs are distinct; (2) `authenticated` holds SELECT and INSERT on `attendance_records` and no UPDATE, so the only way to change a mark is `correct_attendance`, which locks the row, refuses a no-op and writes old status, new status, reason and actor; (3) `correct_attendance` takes `for update`, so two concurrent correctors cannot both apply — the second waits, sees the new status and is refused as a no-op.",
+    "fix": "None needed. Pinned by S6C8-1..S6C8-6 so a future migration cannot quietly relax any of them.",
+    "coverage": "tests/db/section6-cycle8-attendance-integrity.test.mjs (9)"
   }
 ]
