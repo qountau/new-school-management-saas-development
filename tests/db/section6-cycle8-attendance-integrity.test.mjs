@@ -72,8 +72,11 @@ before(async () => {
   STUDENT = (await pool.query(
     `insert into public.students (school_id,first_name,last_name,gender,date_of_birth,status,admission_number)
      values ($1,'Amina','Bakari','female','2015-01-01','active','ATT1') returning id`, [SCHOOL])).rows[0].id;
-  await pool.query(`insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id,status)
-    values ($1,$2,$3,$4,'enrolled')`, [SCHOOL, STUDENT, YEAR, CLASS]);
+  // Enrolled since the start of the fixture's window: later cycles made eligibility an as-of-date
+  // question, and two of the registers below are dated yesterday. An enrolment starting today would
+  // legitimately refuse those, which would test the wrong thing.
+  await pool.query(`insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id,enrolled_on,status)
+    values ($1,$2,$3,$4,current_date - 30,'enrolled')`, [SCHOOL, STUDENT, YEAR, CLASS]);
   SESSION = (await pool.query(
     `insert into public.attendance_sessions (school_id,class_id,attendance_date,taken_by) values ($1,$2,current_date,$3) returning id`,
     [SCHOOL, CLASS, USER])).rows[0].id;
@@ -240,24 +243,39 @@ test("S6C8-9 an enrolment that is no longer 'enrolled' blocks new marks", async 
   const c = await pool.connect();
   try {
     await c.query("begin");
-    // The enrolment change is made as the owner: `authenticated` has no policy that lets a school
-    // user rewrite another student's enrolment, and a silently ignored update here would make the
-    // assertion below meaningless. The row count is asserted so the test cannot pass by doing nothing.
+    // Read the enrolment BEFORE any role switch, so this is an ordinary owner read and a missing
+    // row is visible. (A prior bug here updated as `authenticated`, whose policies do not permit it,
+    // so the update touched zero rows and the assertion passed for the wrong reason.)
+    const before = (await c.query(
+      `select id, status from public.student_enrollments where school_id=$1 and student_id=$2 and academic_year_id=$3`,
+      [SCHOOL, STUDENT, YEAR])).rows[0];
+    assert.ok(before, "the fixture enrolment is missing, so this test would prove nothing");
+    assert.equal(before.status, "enrolled");
+    // The pupil leaves as of YESTERDAY: the register for the day before is still theirs, yesterday's
+    // is not.
     const moved = await c.query(
-      `update public.student_enrollments set status='left', ended_on=current_date
-        where school_id=$1 and student_id=$2 and academic_year_id=$3 and status='enrolled'`,
-      [SCHOOL, STUDENT, YEAR]);
-    assert.equal(moved.rowCount, 1, "the fixture enrolment was not changed, so this test proves nothing");
+      `update public.student_enrollments set status='left', ended_on=current_date - 1 where id=$1`, [before.id]);
+    assert.equal(moved.rowCount, 1, "the fixture enrolment was not changed");
+    const check = (await c.query(
+      `select status, ended_on from public.student_enrollments where id=$1`, [before.id])).rows[0];
+    assert.equal(check.status, "left", "the enrolment still reads as enrolled");
+
     await c.query("set local role authenticated"); await asUser(c);
     const own = (await c.query(
-      `insert into public.attendance_sessions (school_id,class_id,attendance_date,taken_by) values ($1,$2,current_date - 1,$3) returning id`,
+      `insert into public.attendance_sessions (school_id,class_id,attendance_date,taken_by) values ($1,$2,current_date - 2,$3) returning id`,
+      [SCHOOL, CLASS, USER])).rows[0].id;
+    // A register dated before the pupil left is still theirs, so the mark is accepted.
+    const allowed = (await c.query("select public.attendance_record_matches_enrolment($1,$2,$3) m", [SCHOOL, own, STUDENT])).rows[0].m;
+    assert.equal(allowed, true, "a register from while the pupil was enrolled refused them");
+    // A register dated after they left is not.
+    const later = (await c.query(
+      `insert into public.attendance_sessions (school_id,class_id,attendance_date,taken_by) values ($1,$2,current_date + 2,$3) returning id`,
       [SCHOOL, CLASS, USER])).rows[0].id;
     await c.query("savepoint s");
     await assert.rejects(
       () => c.query(`insert into public.attendance_records (school_id,session_id,student_id,status,marked_by) values ($1,$2,$3,'present',$4)`,
-        [SCHOOL, own, STUDENT, USER]),
+        [SCHOOL, later, STUDENT, USER]),
       (e) => e.code === "42501",
-      "a mark was accepted for a student whose enrolment had ended");
-    await c.query("rollback");
-  } finally { await c.query("rollback").catch(() => {}); c.release(); }
+      "a mark was accepted for a student who had already left");
+    } finally { await c.query("rollback").catch(() => {}); c.release(); }
 });

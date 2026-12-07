@@ -113,7 +113,10 @@ before(async () => {
   s2 = (await mk(A, "Baraka", U.ownerA)).id;
   sB = (await mk(B, "Zawadi", U.ownerB)).id;
   for (const s of [s1, s2]) {
-    await as(U.ownerA, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id,stream_id) values ($1,$2,$3,$4,$5)", [A, s, year, cls, stream]);
+    // Enrolled from the first day of the academic year. Attendance eligibility became an
+    // as-of-date question in Section 6 (a pupil cannot be marked on a register dated before they
+    // joined), and this fixture takes a register dated 2026-02-02.
+    await as(U.ownerA, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id,stream_id,enrolled_on) values ($1,$2,$3,$4,$5,'2026-01-01')", [A, s, year, cls, stream]);
   }
   // Parent A is the guardian of s1 only
   const g = (await as(U.ownerA, "insert into public.guardians (school_id,full_name,phone) values ($1,'Parent A','255700000001') returning id", [A])).rows[0].id;

@@ -181,5 +181,36 @@
     "evidence_before": "grep over src/ finds no reference to report_card and no results-report page that ranks pupils. The student results tab uses src/dal/exams.ts studentResults(), whose rank expression is correct competition ranking (count of strictly-better marks + 1) because it is computed per exam and per subject. So S6-13 was latent: a real defect in a shipped RPC, not reachable from the current UI.",
     "fix": "S6-13 fixed anyway: the RPC is SECURITY DEFINER, granted to authenticated, and documented as the report-card builder, so the next surface that calls it would have inherited the defect. Recorded as latent so severity is not overstated.",
     "coverage": "tests/db/section6-cycle9-report-card-ranking.test.mjs"
+  },
+  {
+    "id": "S6-14",
+    "severity": "Medium",
+    "cycle": 10,
+    "title": "A pupil who left the school could not have a past register corrected or backfilled",
+    "evidence_before": "MEASURED through the app's own paths as an authenticated member with attendance.correct: yesterday's register was taken with a pupil present; the pupil then withdrew (set_student_status, the path changeStatusAction uses). Correcting yesterday's mark was refused with 22023 'This student is no longer enrolled in the register's class', and backfilling a missed day was refused with 42501. Attendance eligibility was judged from the CURRENT state only, so leaving the school retroactively froze every historical register that pupil appears on. Attendance is a historical fact; a departure must not make yesterday un-editable.",
+    "fix": "db/migrations/20261203000136_enrolment_dates_and_historical_marks.sql redefines attendance_record_matches_enrolment() as an as-of-date rule: a pupil belongs to a register dated D when their placement covers D (enrolled_on <= D and ended_on is null or >= D) and the student had not already left before D. The cycle-8 guard is preserved in both directions: a pupil enrolled from today is still refused on yesterday's register, and one who left ten days ago is refused on yesterday's but accepted on a register from while they were enrolled.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (6), including both boundaries",
+    "sabotage": "Restoring the current-state-only predicate reddens 4 tests; forcing the predicate to false reddens 3; removing the enrolment-closing block reddens 2.",
+    "note": "Four of my own test bugs, each caught by a failing assertion rather than shipped: a register created in one helper call did not exist in the next (the helper rolls back); a subject fixture used ON CONFLICT on lower(name), which the index cannot express; a date collision on the sessions unique index; and most importantly a test that had been passing vacuously because its enroling UPDATE ran as authenticated and silently matched zero rows. Two shared fixtures (security.test.mjs and cycle 8) also had to be date-qualified because they assumed a pupil enrolled today can be marked months earlier."
+  },
+  {
+    "id": "S6-15",
+    "severity": "Medium",
+    "cycle": 10,
+    "title": "A withdrawn pupil stayed on the \"Enrolled students\" card and the \"Enrolment by class\" chart",
+    "evidence_before": "MEASURED: with two pupils enrolled, set_student_status(id,'withdrawn') set students.status='withdrawn' but left the enrolment row status='enrolled', ended_on=null. The dashboard card and the by-class chart both filter student_enrollments, so the count stayed 2 after the withdrawal - the two figures agreed with each other and both disagreed with the register. The status-change action reported success (msg.saved).",
+    "fix": "set_student_status() now closes the open enrolment whenever the new status means the pupil is no longer at the school (transferred, graduated, withdrawn, archived): status becomes 'left' (or 'completed' for graduation) and ended_on is set to today if it was null. This is also what makes the S6-14 as-of-date rule possible, since without an end date history cannot be judged.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (S6C10-1)",
+    "sabotage": "Removing the closing block reddens S6C10-1 and S6C10-2.",
+    "note": "Not changed: students.status semantics and the register/eligibility rules for pupils still enrolled."
+  },
+  {
+    "id": "S6-10-note-timetable",
+    "severity": "info",
+    "cycle": 10,
+    "title": "Timetable teacher/class/room overlap protection confirmed by measurement, not by reading",
+    "evidence_before": "Migration 20261203000014 already enforces class, stream, teacher and room overlaps with interval comparison and a school/year/day advisory lock, plus a subject-must-be-attached-to-class check. Verified by attempting: a second slot for the same teacher in a different class at the same time is refused 23505, and the same room with different capitalisation and padding ('lab 1 ') is also refused 23505. No defect found; S6C10-6 pins it so later migrations cannot quietly relax it.",
+    "fix": "None needed.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (S6C10-6)"
   }
 ]

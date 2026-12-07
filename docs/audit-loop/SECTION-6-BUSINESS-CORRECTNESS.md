@@ -33,6 +33,8 @@ chart beside it — the system reports success in every case.
 | S6-11 | Medium | The dashboard's "Enrolled students" card disagreed with the chart beside it | 7 | fixed |
 | S6-12 | Medium | An attendance mark could be written into a class register the student was not enrolled in | 8 | fixed |
 | S6-13 | High | Report-card places ranked a pupil against other classes, pushed every tie down a place, and counted last year | 9 | fixed |
+| S6-14 | Medium | A pupil who left could not have a past register corrected or backfilled | 10 | fixed |
+| S6-15 | Medium | A withdrawn pupil stayed on the "Enrolled students" card and the by-class chart | 10 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -55,6 +57,7 @@ Not by reading the code. Each cycle measured something:
 | 7 | Built a fixture that separates active / currently-enrolled / ever-enrolled students | A card and a chart counting different populations |
 | 8 | Wrote marks through the real RLS surface as a teacher, into the register of a class the student had left | The database accepted a mark that belonged to another class; the DAL filtered only what it displayed |
 | 9 | Called `report_card()` as a real actor on a two-class school with a genuine tie and a previous-year pupil | Places counted the whole school, every tie lost a place, and last year inflated the cohort |
+| 10 | Withdrew a pupil through the app's own status action, then corrected yesterday's register | The departure left the enrolment open, so counts stayed wrong and history froze |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -99,12 +102,12 @@ Not by reading the code. Each cycle measured something:
 
 ## Gate
 
-| Target | Result at cycle 9 |
+| Target | Result at cycle 10 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 778 pass, 0 fail |
+| `npm run test:db` | 784 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
-| `npm run test:migrations` | 39 prerequisite/base + 117 upgrade |
+| `npm run test:migrations` | 39 prerequisite/base + 118 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |
