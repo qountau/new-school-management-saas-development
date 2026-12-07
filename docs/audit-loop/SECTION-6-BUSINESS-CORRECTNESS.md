@@ -1,7 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 7 cycles complete, 11 findings (7 Medium, 4 Low), all fixed and
-sabotage-verified. Cycles 2, 4 and 6 also produced recorded-witouth-finding measurements.**
+**Status: OPEN — 11 cycles complete, 16 findings (1 High, 9 Medium, 5 Low, 1 info), all fixed and
+sabotage-verified. Cycles 2, 4, 6 and 11 also produced recorded-without-finding measurements.
+The clean-cycle count is 0: cycles 9, 10 and 11 all found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
@@ -35,6 +36,8 @@ chart beside it — the system reports success in every case.
 | S6-13 | High | Report-card places ranked a pupil against other classes, pushed every tie down a place, and counted last year | 9 | fixed |
 | S6-14 | Medium | A pupil who left could not have a past register corrected or backfilled | 10 | fixed |
 | S6-15 | Medium | A withdrawn pupil stayed on the "Enrolled students" card and the by-class chart | 10 | fixed |
+| S6-16 | High | Row level security made the student list cost 7.6 s at the growth-plan ceiling | 11 | fixed |
+| S6-16-note-insert-returning | info | A visibility set of pupil ids breaks `INSERT … RETURNING`, so admission failed | 11 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -58,8 +61,21 @@ Not by reading the code. Each cycle measured something:
 | 8 | Wrote marks through the real RLS surface as a teacher, into the register of a class the student had left | The database accepted a mark that belonged to another class; the DAL filtered only what it displayed |
 | 9 | Called `report_card()` as a real actor on a two-class school with a genuine tie and a previous-year pupil | Places counted the whole school, every tie lost a place, and last year inflated the cohort |
 | 10 | Withdrew a pupil through the app's own status action, then corrected yesterday's register | The departure left the enrolment open, so counts stayed wrong and history froze |
+| 11 | Seeded a `growth`-plan school at its ceiling (2,000 pupils) and timed the real student-list SQL as the app role, with RLS on | Row level security called a chain of functions once per row: 7.6 s to count the list, 3.5 s for page one |
 
 ## False positives recorded, because they are the failure mode of this section
+
+Cycle 11 produced two, both caught by measuring rather than reasoning:
+
+- **The inflated enrolment join.** `EXPLAIN` on the student list showed
+  `Rows Removed by Join Filter: 3998000`, which reads like a missing index. It was an un-analysed
+  table. After `ANALYZE` the same query ran in 2.5 ms, and the two indexes the plan seemed to
+  justify changed nothing at 38,000 rows (count 18.2 ms before, 18.2 ms after). They were dropped
+  instead of shipped.
+- **The first version of the fix broke admission.** Expressing visibility as the set of visible
+  pupil ids made `insert into students … returning id` fail with 42501, because the set is built
+  before the new row exists — and that is exactly how `src/dal/students.ts:87` creates a pupil.
+  The shared security suite caught it; the rule now returns a scope row instead (S6-16-note).
 
 - **`/students` looked unguarded.** Its page calls bare `requireSchool()`, so the permission
   appeared to be enforced nowhere. It is enforced in the DAL — `listStudents()` calls
@@ -102,12 +118,12 @@ Not by reading the code. Each cycle measured something:
 
 ## Gate
 
-| Target | Result at cycle 10 |
+| Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 784 pass, 0 fail |
+| `npm run test:db` | 793 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
-| `npm run test:migrations` | 39 prerequisite/base + 118 upgrade |
+| `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |

@@ -108,7 +108,12 @@ test("S6C7-4 the schema forbids the duplicate the card would otherwise have to d
   // constraint exists and refuses, rather than simulating a state the database will not allow.
   const cur = (await pool.query("select id from public.academic_years where school_id = $1 and is_current", [SCHOOL])).rows[0].id;
   const cls2 = (await pool.query(`insert into public.classes (school_id,name,level_group,level_order) values ($1,'Form One B','secondary',2) returning id`, [SCHOOL])).rows[0].id;
-  const stu = (await pool.query("select student_id from public.student_enrollments where school_id = $1 limit 1", [SCHOOL])).rows[0].student_id;
+  // Pick a pupil who is enrolled in the CURRENT year: the unique index is per academic year, so
+  // a pupil enrolled only last year would not collide.
+  const stu = (await pool.query(
+    `select e.student_id from public.student_enrollments e
+       join public.academic_years y on y.school_id = e.school_id and y.id = e.academic_year_id and y.is_current
+      where e.school_id = $1 and e.status = 'enrolled' limit 1`, [SCHOOL])).rows[0].student_id;
   try {
     await assert.rejects(
       () => pool.query(
@@ -118,6 +123,10 @@ test("S6C7-4 the schema forbids the duplicate the card would otherwise have to d
       "a second active enrolment in the same year was accepted; the card and the chart would diverge",
     );
   } finally {
+    // The class cannot be deleted while an enrolment references it (the unique index refuses the
+    // duplicate, but the row tried above is gone), so clear the way first — otherwise a later run
+    // fails inside this cleanup instead of in the assertion it is testing.
+    await pool.query("delete from public.student_enrollments where class_id = $1", [cls2]);
     await pool.query("delete from public.classes where id = $1", [cls2]);
   }
 });
