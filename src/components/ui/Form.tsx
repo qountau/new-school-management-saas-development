@@ -23,7 +23,12 @@ export function ActionForm({
   useEffect(() => {
     if (!state || state.ts === lastTs.current) return;
     lastTs.current = state.ts;
-    const text = state.message ?? (state.messageKey ? t(state.messageKey) : "");
+    // `state.message` is a key, not prose (Section 6 finding S6-08). `done()` and `failed()` in
+    // src/lib/actions.ts both set messageKey, never message; a state carrying a raw `message` came
+    // from a helper that no longer exists. Translating it with t() is right either way — t() falls
+    // back to the input when the key is unknown — so the only change is that it is now translated
+    // at all.
+    const text = t((state.messageKey ?? state.message) as Key);
     if (text) toast.push(state.ok ? "success" : "error", text);
     if (state.ok) {
       if (resetOnSuccess) ref.current?.reset();

@@ -25,7 +25,10 @@ test("S6C2-5 both dictionaries have exactly the same keys", () => {
   const sk = Object.keys(sw).sort();
   assert.deepEqual(ek.filter((k) => !(k in sw)), [], "keys missing from Swahili");
   assert.deepEqual(sk.filter((k) => !(k in en)), [], "keys missing from English");
-  assert.equal(ek.length, 1008, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
+  // 1008 at cycle 2; +10 in cycle 5 (err.crashTitle/Body/tryAgain, nf.title/body/back,
+  // form.saved, nav.staffRequests, att.markAllPresent, common.noteOptional). Raise this number
+  // only together with the keys that justify it.
+  assert.equal(ek.length, 1017, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
 });
 
 test("S6C2-6 no Swahili value is empty or still English", () => {

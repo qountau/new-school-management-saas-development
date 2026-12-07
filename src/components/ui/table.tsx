@@ -47,7 +47,7 @@ export async function Pagination({ path, params, page, pageSize, total }: { path
       <p>{t("Showing {from}–{to} of {total}", { from, to, total })}</p>
       <div className="flex items-center gap-1">
         {page > 1 ? (
-          <Link className="btn btn-secondary btn-sm !px-2" aria-label={t("Previous page")} href={hrefWith(path, params, { page: String(page - 1) })}>
+          <Link className="btn btn-secondary btn-sm !px-2" aria-label={t("common.previous")} href={hrefWith(path, params, { page: String(page - 1) })}>
             <ChevronLeft className="size-4" />
           </Link>
         ) : (
@@ -59,7 +59,7 @@ export async function Pagination({ path, params, page, pageSize, total }: { path
           {page}/{pages}
         </span>
         {page < pages ? (
-          <Link className="btn btn-secondary btn-sm !px-2" aria-label={t("Next page")} href={hrefWith(path, params, { page: String(page + 1) })}>
+          <Link className="btn btn-secondary btn-sm !px-2" aria-label={t("common.next")} href={hrefWith(path, params, { page: String(page + 1) })}>
             <ChevronRight className="size-4" />
           </Link>
         ) : (

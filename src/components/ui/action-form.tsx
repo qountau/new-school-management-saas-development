@@ -4,8 +4,9 @@ import { useActionState, useEffect, useRef, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
-import type { ActionState } from "@/lib/action";
+import type { ActionState } from "@/lib/action-types";
 import { useT, useToast } from "@/components/providers";
+import type { Key } from "@/lib/i18n";
 
 type Action = (prev: ActionState, formData: FormData) => Promise<ActionState>;
 
@@ -55,27 +56,39 @@ export function ActionForm({
   const toast = useToast();
   const { t } = useT();
   const handled = useRef<number | null>(null);
+  // The banner summarises a failed action for a screen reader and for anyone who cannot connect a
+  // toast to the form they are looking at. Field-level messages stay on their fields.
+  const summary = !state || state.ok
+    ? null
+    : state.messageKey
+      ? t(state.messageKey)
+      : state.errors
+        ? t("err.fixFields")
+        : state.message
+          ? t(state.message as Key)
+          : t("err.generic");
 
   useEffect(() => {
-    if (!state || handled.current === state.nonce) return;
-    handled.current = state.nonce;
+    if (!state || handled.current === state.ts) return;
+    handled.current = state.ts;
     if (state.ok) {
-      toast.push("success", state.message ? t(state.message) : t("Saved successfully"));
+      toast.push("success", t((state.messageKey ?? "form.saved") as Key));
       if (resetOnSuccess) ref.current?.reset();
       onSuccess?.();
-      if (state.redirectTo) router.push(state.redirectTo);
       if (refresh) router.refresh();
-    } else if (state.error) {
-      toast.push("error", t(state.error));
+    } else {
+      // Inline errors are already attached to their fields. The toast carries the general failure
+      // only when the server did not say anything more specific (finding S6-08).
+      if (!state.errors && !state.messageKey) toast.push("error", t("err.generic"));
     }
   }, [state, toast, t, resetOnSuccess, onSuccess, router, refresh]);
 
   return (
     <form ref={ref} action={formAction} className={className}>
       {children}
-      {state && !state.ok && state.error && (
+      {state && !state.ok && summary && (
         <p role="alert" className="mt-3 rounded-ctl border border-danger/25 bg-danger/5 px-3 py-2 text-[13px] text-danger">
-          {t(state.error)}
+          {summary}
         </p>
       )}
       {!hideSubmit && (

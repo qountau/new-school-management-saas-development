@@ -37,7 +37,7 @@ export function FilterBar({ placeholder = "Search…", filters = [], search = tr
           <input
             type="search"
             value={q}
-            aria-label={t("Search")}
+            aria-label={t("common.search")}
             placeholder={t(placeholder)}
             className="input !h-9 !pl-9"
             onChange={(e) => {
@@ -67,7 +67,7 @@ export function FilterBar({ placeholder = "Search…", filters = [], search = tr
             router.replace(path, { scroll: false });
           }}
         >
-          <X className="size-3.5" /> {t("Clear")}
+          <X className="size-3.5" /> {t("common.clear")}
         </button>
       )}
     </div>

@@ -89,5 +89,24 @@
     "status": "recorded-without-finding",
     "evidence": "public/sw.js makes four claims in a comment. Tests execute the real worker against a stubbed self/caches/fetch and drive its fetch handler, so the claims are checked against shipping code: navigations always go to the network and fall back to the static /offline page only when the network fails; /api/ is not intercepted at all (so exports and cron responses cannot be cached); every non-GET is untouched (server actions cannot be replayed); cross-origin is untouched; the precache is exactly /offline plus two icons; a failed asset fetch is not written into the cache. The worker clones before storing, which the stub had to model or the test would exercise a different path.",
     "required_scenario": "Regression scenario 8 — offline does not duplicate critical writes or expose cached private data."
+  },
+  {
+    "id": "S6-08",
+    "severity": "Medium",
+    "cycle": 5,
+    "title": "Nine user-facing strings were passed to t() as English sentences, so Swahili users saw English — including the crash screen",
+    "evidence_before": "t() in src/lib/i18n/index.ts falls back to its input when a key is missing, which makes a wrong call invisible. MEASURED by scanning every literal t(\"...\") in src/: src/app/error.tsx passed three full sentences ('Something went wrong', the data-unchanged reassurance, 'Try again'); src/app/not-found.tsx three more; attendance-register.tsx passed 'Mark all present', 'Note (optional)' and 'Note'; ui/table.tsx passed 'Previous page'/'Next page'; ui/filter-bar.tsx passed 'Search'/'Clear'. A Swahili user therefore got the English crash screen — the one screen they see when something is already wrong — and an English attendance register, which is a protected core workflow.",
+    "fix": "Added err.crashTitle/crashBody/tryAgain, nf.title/body/back, att.markAllPresent and common.noteOptional to both dictionaries (Swahili written, not copied); pointed the existing components at keys that already existed (common.note, common.previous, common.next, common.search, common.clear). Dictionary 1008 -> 1017 keys.",
+    "not_a_defect": "/pay/[token] and the online-payment screens call a SEPARATE dictionary (makePaymentsT, 48 ppay.* keys). A scan against the main dictionary flags them; they resolve correctly. The regression test excludes those files explicitly rather than weakening the check.",
+    "sabotage": "S61 reverted error.tsx to literals → 3 red."
+  },
+  {
+    "id": "S6-09",
+    "severity": "Medium",
+    "cycle": 5,
+    "title": "Two ActionState types existed; the shared form was typed against the one no action returns, so success and failure feedback read fields that were never set",
+    "evidence_before": "src/lib/action-types.ts is imported by 26 modules and declares { ok, messageKey, errors, ts } — what done() and failed() actually return. src/lib/action.ts declared a different shape { ok, message, error, redirectTo, nonce }, was imported by exactly ONE file (action-form.tsx), and its runtime exports (run, pgCode, parse, AppError) had zero external users. The form read state.message and state.error: never set, so the success toast fell back to the English literal 'Saved successfully' and the inline failure banner never rendered for a field-error result — while a screen-reader user got no banner at all.",
+    "fix": "Deleted src/lib/action.ts. action-form.tsx now imports ActionState from action-types, keys on ts, translates messageKey (form.saved added to both dictionaries), and renders a summary from errors -> err.fixFields, messageKey, message or err.generic so a failure always announces something. Removed the redirectTo branch: nothing in the codebase produced it.",
+    "sabotage": "S62 restored the raw state.message toast → S6C5-5 red, but only AFTER the assertion was corrected: the first version asserted that 'state.messageKey' appears anywhere in the file, which the summary banner satisfies, so the sabotage passed. Now anchored on both toast.push call sites."
   }
 ]
