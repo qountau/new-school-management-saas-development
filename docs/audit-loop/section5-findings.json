@@ -200,5 +200,13 @@
     "sabotage": "Removed the message_outbox clause from the live function via pg_get_functiondef → S5C10-1 red ('message_outbox'), S5C10-2 red ('not considered referenced'). Restored from the migration; ACL re-verified (postgres:true, anon/authenticated/service_role:false).",
     "test_bug_fixed_mid_cycle": "S5C10-2 originally asserted on dry.rows[0].r.ids — but the dry run returns an INTEGER count, so `.ids` was always undefined and the assertion always passed. Exactly the vacuous test that lets a real defect through; rewritten to assert the boolean and to measure the real delete.",
     "fixture_notes": "students requires gender, date_of_birth and a school_settings row (admission-number prefix); message_outbox.created_by is NOT NULL -> auth.users; the purge writes an audit row and audit_logs rejects deletes, so teardown runs under set local session_replication_role = replica in one transaction."
+  },
+  {
+    "id": "S5-17-note-3",
+    "severity": "informational",
+    "title": "Cycle 11 check D 'do not invent provider fields': no finding; check table rewritten against evidence",
+    "status": "recorded-without-finding",
+    "evidence": "src/lib/sms/beem-response.ts enforces the rule: a request id must be a string or a number, is trimmed, must be non-empty and is capped at 200 characters. MEASURED the untested shapes between absent and valid — array (the dangerous one: String(['req-1']) === 'req-1', so a naive implementation yields an id that looks valid and can never match), object, boolean, 5000 characters, 201 characters, exact 200-character boundary, two levels of nesting. All already behave correctly. Five tests pin them. Sabotage: accept-any-type → 2 red; drop the length cap → 1 red.",
+    "doc_correction": "SECTION-5-OPERATIONS.md check A–G table was last written after cycle 1 and still described work as outstanding that cycles 2, 8 and 9 had already completed (S5C2-9/10/11 cover concurrent platform-sync claims and single-shot tokens; cycle 8 covered crash-after-external-action; cycle 9 covered webhook replay). A stale status table is itself an audit hazard — it invites re-measuring settled questions and hides the two things still genuinely open. Rewritten to cite the specific test that closes each claim, and to name the two residuals still standing: live TLS (check C) and backups/restore (check G), both NEEDS-OWNER."
   }
 ]

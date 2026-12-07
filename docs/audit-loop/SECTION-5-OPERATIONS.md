@@ -136,13 +136,25 @@ Zero occurrences of the URL password in any refusal.
 
 | Check | Status | Note |
 |---|---|---|
-| **A** cron/worker security | **Done for this cycle** | 8 routes: constant-time bearer, fail-closed 503, POST-gated live branch, lease, batch caps. New dispatch route auth/allowlist/failure-propagation proved behaviourally. Re-audit in cycle 2. |
-| **B** idempotency & recovery | **Partially measured** | Lease fencing, concurrent dispatch, and dependency-outage reporting measured. Two concurrent platform-sync settlements and crash-after-external-action-before-DB-report are still to be measured (cycle 2). |
-| **C** DB reliability | **Partially measured** | Pool timeouts verified as real server settings; two pools (app/auth) with explicit limits; TLS not verified live (NOT VERIFIED). `SET ROLE` leakage still to be probed (cycle 2). |
-| **D** provider failure modes | **In progress** | R2 measured. Beem/SMTP/AzamPay failure injection and the "do not invent provider fields" check are cycle 2. |
-| **E** env/deployment safety | **Improved** | CRON_SECRET contract + health (S5-05). No Vercel env var, deployment or Production setting was read or changed. Production-preview separation verified by the existing target-fingerprint guards. |
-| **F** observability | **Partially done** | Heartbeat exists; bounded log categories verified; alert *destination* is NEEDS-OWNER. |
-| **G** migrations/backups/CI | **Partially done** | Migration target guard (S5-03); CI updated; see below for branch protection. |
+| **A** cron/worker security | **Done** | 8 routes: constant-time bearer, fail-closed 503, POST-gated live branch, lease, batch caps. Dispatch route auth/allowlist/failure-propagation proved behaviourally. Replay applied to both payment webhooks in cycle 9: both settle idempotently and reconcile from the provider's own status API rather than the callback body. |
+| **B** idempotency & recovery | **Done** | Lease fencing and concurrent dispatch measured in cycle 1. Two concurrent platform-sync claims (`S5C2-9`), single-shot token consumption (`S5C2-10`), amount mismatch refused (`S5C2-11`) in cycle 2. Crash-after-external-action-before-DB-report measured for SMS in cycle 8: `recover_stale_sms()` splits on `delivery_started_at` — never-sent is re-queued, sent-without-outcome becomes `'ambiguous'` and is never re-claimed. |
+| **C** DB reliability | **Partly measured** | Pool timeouts verified as real server settings; two pools (app/auth) with explicit limits; token replay across pools measured (cycle 2). TLS not verified live — NOT VERIFIED, needs the owner. |
+| **D** provider failure modes | **Done** | R2 measured (cycle 1). Beem/SMTP/AzamPay failure injection and classification measured (cycle 2). "Do not invent provider fields" measured in cycle 11 — see below. |
+| **E** env/deployment safety | **Improved, one item answered** | `CRON_SECRET` contract + health (S5-05). `APP_URL` validated as a parsed origin (S5-17). No Vercel env var, deployment or Production setting was read or changed. Production-preview separation verified by the existing target-fingerprint guards. Scenarios 1–2 (retention deleting live data) measured in cycle 10: no finding, guarded going forward. |
+| **F** observability | **Done, one residual** | Heartbeat exists and now reports honestly (S5-04). Bounded log categories verified. Cost and shape of the unauthenticated heartbeat pinned in cycle 9; nothing throttles it at the application layer — that is a NEEDS-OWNER edge decision, not a code gap. Alert *destination* is NEEDS-OWNER. |
+| **G** migrations/backups/CI | **Partly done** | Migration target guard (S5-03); partial-failure signals (S5-15, S5-16); CI updated. Backups and restore are NEEDS-OWNER. See below for branch protection.
+
+### Cycle 11 — check D, "do not invent provider fields" (no finding)
+
+The rule is that the system must never persist a provider field the provider did not send, or one
+it sent in a shape that cannot be matched later. `src/lib/sms/beem-response.ts` already enforces it:
+a request id must be a string or a number, is trimmed, must be non-empty, and is capped at 200
+characters. What was untested was the space between "absent" and "valid" — an array
+(`String(["req-1"]) === "req-1"`, so a naive implementation produces an id that looks valid and can
+never match), an object, a boolean, a 5000-character value. All were measured and all already
+return `null`. Five tests now pin the behaviour, including the boundary at exactly 200 characters
+and that a 200 response without a usable id is classified `ambiguous` rather than `accepted`.
+Sabotage: accepting any type reddens two tests; dropping the length cap reddens one.
 
 ## Branch protection — now enforced (owner action, verified 2026-12-07)
 
