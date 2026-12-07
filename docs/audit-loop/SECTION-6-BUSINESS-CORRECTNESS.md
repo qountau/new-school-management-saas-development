@@ -141,7 +141,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 833 pass, 0 fail |
+| `npm run test:db` | 833 pass, 0 fail — **run B on top of run A's leftovers**, `/tmp/c18-A.log`, `/tmp/c18-B.log` |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
@@ -170,6 +170,59 @@ from the rows, so after enough runs the fixed school hit the `trial` ceiling of 
 insert in that file's `before()` raised 54000. That is the same *shape* as the 802/6 run — a handful
 of tests red for reasons unrelated to what they test, green again later — but it is **not proven**
 to be the cause: the failing names from that run were never captured. The note stays.
+
+### Cycle 18 — two transactions, one month
+
+Cycle 17 ended with a note that concurrency had only ever been tested one
+transaction at a time. This cycle held a transaction open on purpose and closed
+the month underneath it.
+
+The method was to start something, not commit it, then do the thing that is
+supposed to conflict with it, then commit both in the order that hurts. Two
+connections, both as the app role, one school, a January invoice and a 50,000
+cash receipt dated 15 November:
+
+```
+A  record_payment(2026-11-15)       → inserted, NOT committed
+B  close_financial_period(2026,11)  → closed and COMMITTED   (no conflict raised)
+A  commits
+→ payments dated 2026-11-15: 1      November period: CLOSED
+
+control, fresh transaction, same month:
+→ refused 22023 "The period containing 2026-11-15 is closed."
+```
+
+The guard was correct for every payment that began after the close and blind to
+every payment already in flight, and nothing warned anyone: the bursar's screen
+says the receipt was recorded, the head teacher's screen says the month is
+closed, and the receipt is inside the closed month. Two write skews at once —
+`close_financial_period` locked the `financial_periods` ROW, and for a month
+nobody has touched there is no row to lock; the guard read that table without
+locking, so it could read `open`, wait, and commit after the close.
+
+The fix reuses the mechanism this codebase already trusts for idempotency keys
+and invoice runs: one advisory key per (school, month), taken **shared** by
+`money_period_is_closed` so a caller that has checked a month holds it open
+until it commits, and **exclusive** by close and reopen before they read
+anything. Keys are taken in ascending (year, month) order, so no deadlock cycle
+can form. Measured after: the close blocks while the payment is uncommitted, and
+the reverse order is still refused.
+
+Two things this cycle is worth remembering for:
+
+- **The first draft of the migration was wrong in a way the tests would have
+  caught but I nearly did not.** It re-declared `invoices_guard` from memory to
+  add a lock for an invoice "moving into a closed month". Reading the live
+  function first showed the move is impossible — the guard already refuses any
+  change to `issued_on` with 42501 — and that the version written from memory
+  had dropped that immutability rule entirely. It was not shipped. The migration
+  says so where the next reader will look.
+- **A red suite at 23:19 UTC was not a product defect.** `npm run test:db`
+  already pins the session timezone (`tests/db/session-timezone.mjs`) because
+  the product resolves "today" in the school's zone and a test using
+  `current_date` is asking for a backdated entry after 21:00 UTC. Running four
+  files *bare*, without that preload, reproduced the red. The preload is the
+  harness; the suite was never broken.
 
 ## Where the loop stands, and what is still not measured
 
