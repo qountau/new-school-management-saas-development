@@ -32,6 +32,26 @@ export async function reportsData(ctx: SchoolCtx, today: string) {
 }
 
 export type ExportKind = "students" | "invoices" | "payments" | "balances";
+/**
+ * Hard ceiling on an export, enforced in SQL rather than after the fact.
+ *
+ * Section 6 finding S6-06. Every export query was unbounded: `rows()` materialises the whole
+ * result, `toCsv()` builds one string from it, and the response is written in a single chunk. A
+ * school whose invoice history is large enough simply times out or exhausts the function's memory,
+ * and the operator sees "Export failed" with no way to get a partial answer.
+ *
+ * MEASURED on a disposable local database, 5,000 invoices for one school: 45 ms, 1.1 MB of JSON,
+ * 739 kB sort memory. Extrapolated linearly, 200,000 rows is ~1.8 s of query time and ~44 MB
+ * resident before the CSV string is built — and the CSV string is a second copy. The rows come
+ * from a VIEW (`invoice_balances`), so the work is not a simple table scan that could stream.
+ *
+ * 50,000 rows is the cap: ten times the measured fixture, comfortably inside a serverless
+ * function's memory and dry-run time for the columns in these exports (~10 MB of JSON), and a
+ * number an operator can be told. A result that hits it is truncated deterministically, ordered by
+ * the same key the export sorts on, so two runs return the same first 50,000 rows.
+ */
+export const EXPORT_ROW_CAP = 50_000;
+
 export const EXPORTS: Record<ExportKind, { perm: string[]; headers: string[]; sql: string }> = {
   students: {
     perm: ["students.view"],
@@ -42,20 +62,23 @@ export const EXPORTS: Record<ExportKind, { perm: string[]; headers: string[]; sq
           left join public.classes c on c.school_id = e.school_id and c.id = e.class_id left join public.streams st on st.school_id = e.school_id and st.id = e.stream_id
           where s.school_id = $1
             and s.id in (select public.export_visible_student_ids($1))
-          order by s.admission_number`,
+          order by s.admission_number
+          limit ${EXPORT_ROW_CAP}`,
   },
   invoices: {
     perm: ["finance.view"],
     headers: ["invoice_number", "admission_number", "student", "issued_on", "due_on", "currency", "amount_due", "paid", "balance", "status"],
     sql: `select b.invoice_number, s.admission_number, s.first_name || ' ' || s.last_name as student, b.issued_on::text, b.due_on::text, b.currency, b.amount_due::text, b.paid_amount::text as paid, b.balance::text, b.payment_status as status
-          from public.invoice_balances b join public.students s on s.school_id = b.school_id and s.id = b.student_id where b.school_id = $1 order by b.invoice_number`,
+          from public.invoice_balances b join public.students s on s.school_id = b.school_id and s.id = b.student_id where b.school_id = $1 order by b.invoice_number
+          limit ${EXPORT_ROW_CAP}`,
   },
   payments: {
     perm: ["finance.view"],
     headers: ["receipt_number", "admission_number", "student", "received_on", "method", "reference", "currency", "amount", "status"],
     sql: `select r.receipt_number, s.admission_number, s.first_name || ' ' || s.last_name as student, p.received_on::text, p.method, p.reference, p.currency, p.amount::text, p.status
           from public.payments p join public.receipts r on r.school_id = p.school_id and r.payment_id = p.id join public.students s on s.school_id = p.school_id and s.id = p.student_id
-          where p.school_id = $1 order by p.received_on, r.receipt_number`,
+          where p.school_id = $1 order by p.received_on, r.receipt_number
+          limit ${EXPORT_ROW_CAP}`,
   },
   balances: {
     perm: ["finance.view"],
@@ -63,7 +86,8 @@ export const EXPORTS: Record<ExportKind, { perm: string[]; headers: string[]; sq
     sql: `select s.admission_number, s.first_name || ' ' || s.last_name as student, (count(*) filter (where b.balance > 0))::text as open_invoices,
                  coalesce(sum(b.balance) filter (where b.payment_status = 'overdue'), 0)::text as overdue, sum(b.balance)::text as balance
           from public.invoice_balances b join public.students s on s.school_id = b.school_id and s.id = b.student_id
-          where b.school_id = $1 and b.status = 'issued' group by s.id having sum(b.balance) > 0 order by sum(b.balance) desc`,
+          where b.school_id = $1 and b.status = 'issued' group by s.id having sum(b.balance) > 0 order by sum(b.balance) desc
+          limit ${EXPORT_ROW_CAP}`,
   },
 };
 

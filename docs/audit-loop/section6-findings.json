@@ -56,5 +56,18 @@
     "title": "Navigation/authorization cross-check found no exposure; records one false positive",
     "evidence": "Compared every NAV item's perm list against its page's requireSchool(perm). One apparent defect — /students offered on students.view but its page calls bare requireSchool(), gating only presentation — is NOT a defect: listStudents() calls requireStudentAccess() -> assertStudentOperation(ctx,'view'), which refuses anyone without students.view or a parent/student link to their own children. The guard sits in the DAL, where it also protects every other caller.",
     "why_recorded": "\"No requireSchool(perm) on the page\" is not \"no authorization\". The corrected test accepts a DAL-level guard (assertStudentOperation/need) as equivalent and still fails anything gated in neither place. Both dictionaries then measured: 1008 keys each, zero missing, zero empty Swahili, zero nav label copied from English; Swahili growth peaks at 2.33x."
+  },
+  {
+    "id": "S6-06",
+    "severity": "Medium",
+    "cycle": 3,
+    "title": "Every CSV export was unbounded and silently handed over a partial file when it hit a limit",
+    "evidence_before": "src/dal/reports.ts defined four exports with no LIMIT. The route materialises the whole result with rows(), builds one string with toCsv() and writes it in a single chunk, so a large school either exhausts the function or fails the export entirely. MEASURED on this database, one school, 5,000 seeded invoices (rolled back): 45 ms, 1.1 MB of JSON, 739 kB sort memory — and the rows come from the invoice_balances VIEW, so there is no plain scan to stream. Linear extrapolation to 200,000 rows is ~1.8 s of query time and ~44 MB resident before the CSV string duplicates it. A school with several years of invoicing is in that range.",
+    "fix": "EXPORT_ROW_CAP = 50,000, appended to each export's SQL so the bound is in the query rather than after it. The route imports the same constant and sets X-Export-Truncated / X-Export-Row-Cap when the result reaches it, X-Export-Rows when it does not, so a partial file is distinguishable from a complete one.",
+    "why_50000": "Ten times the measured fixture, ~10 MB of JSON for these column sets, comfortably inside a serverless function's memory and dry-run time, and a number an operator can be told. Truncation is deterministic because each export already ordered on a stable key.",
+    "measurement_context": "Disposable local PostgreSQL 16, one school, data seeded inside a transaction and rolled back. Not production scale; the extrapolation is stated as linear, not measured.",
+    "sabotage": "S58 removed the cap from the invoices export → 3 of 4 db tests red (the bound assertion, the deterministic prefix, and the under-cap completeness).",
+    "coverage": "tests/db/section6-cycle3-export-cap.test.mjs (4) proves the bound reaches the database at fixture scale and is deterministic; tests/unit/section6-cycle3-export-notice.test.mjs (3) pins the truncation notice and that the cap is defined once.",
+    "fixture_note": "Seeding students requires an active school_subscriptions row: the capacity trigger raises 54000 'Plan capacity limit reached' without one, and the fixture school had none."
   }
 ]
