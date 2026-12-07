@@ -108,5 +108,25 @@
     "evidence_before": "src/lib/action-types.ts is imported by 26 modules and declares { ok, messageKey, errors, ts } — what done() and failed() actually return. src/lib/action.ts declared a different shape { ok, message, error, redirectTo, nonce }, was imported by exactly ONE file (action-form.tsx), and its runtime exports (run, pgCode, parse, AppError) had zero external users. The form read state.message and state.error: never set, so the success toast fell back to the English literal 'Saved successfully' and the inline failure banner never rendered for a field-error result — while a screen-reader user got no banner at all.",
     "fix": "Deleted src/lib/action.ts. action-form.tsx now imports ActionState from action-types, keys on ts, translates messageKey (form.saved added to both dictionaries), and renders a summary from errors -> err.fixFields, messageKey, message or err.generic so a failure always announces something. Removed the redirectTo branch: nothing in the codebase produced it.",
     "sabotage": "S62 restored the raw state.message toast → S6C5-5 red, but only AFTER the assertion was corrected: the first version asserted that 'state.messageKey' appears anywhere in the file, which the summary banner satisfies, so the sabotage passed. Now anchored on both toast.push call sites."
+  },
+  {
+    "id": "S6-10",
+    "severity": "Medium",
+    "cycle": 6,
+    "title": "Two staff editing one student: the second save silently erased the first's correction",
+    "evidence_before": "MEASURED through the sanctioned write path: two forms load the same row; A saves an address, B (form loaded before A) saves a surname; result {first_name:'Orig', last_name:'Ndosi', address:null}. update_student() writes every column from the submitted form, so B's save cleared a field B never touched. No warning to either user.",
+    "fix": "Optimistic concurrency at the database boundary: update_student takes p_expected_updated_at and carries it in the UPDATE's WHERE, so two concurrent saves cannot both pass. A stale save raises 40001 (serialization_failure), which the action maps to err.staleRecord ('someone else changed this; reload'). A NULL version keeps the old behaviour for callers that render no form (status changes).",
+    "latent_not_reachable": "editStudentAction is exported but wired to no page, so this is latent today. Fixed because the RPC is the sanctioned write path and the form is one JSX line from being attached.",
+    "sabotage": "Neutralised the version predicate (or true) -> S6C6-1 red; restored -> 6/6."
+  },
+  {
+    "id": "S6-10-note",
+    "severity": "informational",
+    "cycle": 6,
+    "title": "Two defects introduced by my own fix, both caught by the test rather than shipped",
+    "status": "fixed",
+    "defect_1": "Microsecond vs millisecond precision. timestamptz stores microseconds; a JS Date carries milliseconds. The form round-trips the version through a Date, so exact equality refused EVERY save, including the first uncontended one. Caught because the very first test run failed with no concurrent writer at all. Fixed by comparing date_trunc('milliseconds', ...) on both sides, and pinned by S6C6-2 which deliberately round-trips through a Date.",
+    "defect_2": "now() is the TRANSACTION timestamp, so set_updated_at() gave every row in one transaction the same value and updated_at did not advance between two saves in the same transaction — the guard then compared a value against itself. Fixed by switching the shared trigger function to clock_timestamp() (migration 20261203000132); measured that clock_timestamp advances within a transaction and now() does not.",
+    "test_bugs_also_found": "(a) A rejected write aborts the surrounding transaction, so a follow-up read failed with 25P02 — the assertion now runs inside a savepoint. (b) String(Date) on two back-to-back writes is identical because both land in the same millisecond, so the 'version advanced' assertion was blind; it now compares the column as text. (c) A test asserted update_student preserves a field it did not submit, but the RPC is a FULL-ROW write by contract and the edit form always posts every field — the assertion was wrong, the RPC right."
   }
 ]

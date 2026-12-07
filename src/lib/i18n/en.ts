@@ -278,6 +278,7 @@ export const en = {
   "plat.changeStatusHint": "A suspended school cannot use any protected service. The reason is written to the audit log.",
   "sus.title": "School access is not available", "sus.text": "Your school account is suspended, closed or your membership is inactive. Contact your school administrator or support.",
   "err.fixFields": "Please correct the highlighted fields.", "err.forbidden": "You do not have permission to do that.", "err.forbiddenTitle": "Access denied", "err.forbiddenText": "You do not have permission to open this page.",
+  "err.staleRecord": "Someone else changed this record while you were editing. Reload and apply your change again.",
   "att.markAllPresent": "Mark all present", "common.noteOptional": "Note (optional)",
   "err.crashTitle": "Something went wrong",
   "err.crashBody": "The page could not be loaded. Your data has not been changed.",

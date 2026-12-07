@@ -280,6 +280,7 @@ export const sw: Record<keyof typeof en, string> = {
   "plat.changeStatusHint": "Shule iliyosimamishwa haiwezi kutumia huduma yoyote iliyolindwa. Sababu inaandikwa kwenye kumbukumbu za ukaguzi.",
   "sus.title": "Ufikiaji wa shule haupatikani", "sus.text": "Akaunti ya shule yako imesimamishwa, imefungwa au uanachama wako si hai. Wasiliana na msimamizi wa shule yako au msaada.",
   "err.fixFields": "Tafadhali sahihisha sehemu zilizoonyeshwa.", "err.forbidden": "Huna ruhusa ya kufanya hivyo.", "err.forbiddenTitle": "Ufikiaji umekataliwa", "err.forbiddenText": "Huna ruhusa ya kufungua ukurasa huu.",
+  "err.staleRecord": "Mtu mwingine alibadilisha taarifa hizi wakati unahariri. Pakia upya kisha weka mabadiliko yako tena.",
   "att.markAllPresent": "Weka wote wapo", "common.noteOptional": "Maelezo (si lazima)",
   "err.crashTitle": "Hitilafu imetokea",
   "err.crashBody": "Ukurasa haukuweza kupakiwa. Data yako haijabadilishwa.",

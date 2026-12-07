@@ -74,15 +74,27 @@ export async function editStudentAction(_p: ActionState, fd: FormData): Promise<
       nationality: optText(60),
       address: optText(300),
       previous_school: optText(200),
+      // The version the edit form was rendered from. Absent for callers that do not render a form,
+      // which keeps their behaviour unchanged.
+      expected_updated_at: z.string().max(40).optional(),
     });
 
     const p = parseForm(editSchema, fd);
     if (!p.ok) return p.state;
     const d = p.data;
 
-    await withUser(ctx.userId, (db) =>
-      db.query("select public.update_student($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-        [d.id, d.first_name, d.middle_name ?? null, d.last_name, d.gender, d.date_of_birth, d.nationality ?? null, d.address ?? null, d.previous_school ?? null]));
+    try {
+      await withUser(ctx.userId, (db) =>
+        db.query("select public.update_student($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [d.id, d.first_name, d.middle_name ?? null, d.last_name, d.gender, d.date_of_birth,
+           d.nationality ?? null, d.address ?? null, d.previous_school ?? null,
+           d.expected_updated_at ?? null]));
+    } catch (e) {
+      // 40001: someone saved this student between this form being loaded and submitted. Refuse and
+      // say so — a silent overwrite is how one teacher's correction disappears (finding S6-10).
+      if ((e as { code?: string }).code === "40001") return failed("err.staleRecord");
+      throw e;
+    }
 
     revalidatePath(`/students/${d.id}`);
     revalidatePath("/students");
