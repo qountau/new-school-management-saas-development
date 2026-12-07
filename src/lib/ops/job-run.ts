@@ -22,6 +22,11 @@ export async function recordJobRun<T>(
   job: string,
   fn: () => Promise<T>,
   summarize?: (result: T) => string | null,
+  /**
+   * A job that ran and partly failed is not "ok". Without this, a sweep that skipped half its
+   * schools recorded a green run and the heartbeat agreed with it (finding S5-15).
+   */
+  outcomeOf?: (result: T) => "ok" | "failed",
 ): Promise<T> {
   let id: string | null = null;
   try {
@@ -59,7 +64,7 @@ export async function recordJobRun<T>(
   try {
     const result = await fn();
     // Counts only. A note is not a place for a school name or a recipient.
-    await finish("ok", summarize ? summarize(result) : null);
+    await finish(outcomeOf ? outcomeOf(result) : "ok", summarize ? summarize(result) : null);
     return result;
   } catch (e) {
     await finish("failed", null);

@@ -24,6 +24,7 @@ Column meanings:
 | `/api/cron/reminders` | DB contention | 5xx, nothing sent twice | `logWorkerFailure("reminders")` | log | `section5-cycle1-*` |
 | `/api/cron/reminders` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
 | `/api/cron/late-fees` | RPC failure | 5xx, no partial charge | `logWorkerFailure("late-fees")` | log | cycle 3 |
+| `/api/cron/late-fees` | failed for SOME schools | **207**, counts in the body, run recorded `failed` | `worker-partial-failure` + `ops_scheduled_job_runs` | log + heartbeat | `section5-cycle6-partial-sweep*.test.mjs` (S5-15) |
 | `/api/cron/late-fees` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
 | `/api/cron/platform-sync` | AzamPay timeout on status query | order stays claimed, lease expires, retried next run; classified as pending/uncertain | `[platform-reconcile] order failed` with `category` | log | `section5-cycle2-azampay-failure-modes.test.mjs` |
 | `/api/cron/platform-sync` | token cleanup fails | logged; reconciliation proceeds | `logWorkerFailure("platform-sync-cleanup")` | log | source (S2-024) |
@@ -84,6 +85,7 @@ fails the gate):
 | `cron-secret-missing` | `src/lib/cron/auth.ts` | `CRON_SECRET` is unset: the deployment is misconfigured (503) |
 | `cron-secret-weak` | `src/lib/cron/auth.ts` | `CRON_SECRET` is shorter than 32 characters (503) |
 | `cron-unauthorized` | `src/lib/cron/auth.ts` | the bearer credential does not match (401) |
+| `worker-partial-failure` | late-fees route | the sweep ran but failed for some schools (207) |
 
 Stored (not logged) outcome vocabulary, in `platform_order_events` and the settlement tables:
 `provider-transport-uncertain`, `provider-outcome-unknown`, `provider-unreachable`,
