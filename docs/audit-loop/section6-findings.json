@@ -356,5 +356,23 @@
     "evidence_before": "The first draft of the migration re-declared invoices_guard from memory to add a lock for 'an invoice moving into a closed month'. Reading the live definition first showed two things: the move cannot happen at all (invoices_guard raises 42501 'An issued invoice can only be voided' for any change to issued_on, due_on, student, total, currency or number), and the re-declaration would have silently DROPPED that rule, because the version written from memory had none of those checks. Payments likewise have no UPDATE path for received_on. What remains is the INSERT side, which is what the fix addresses.",
     "fix": "invoices_guard is left exactly as it is. The migration records why no UPDATE-side lock exists, so the next reader does not add one for a case that cannot occur.",
     "coverage": "Covered by the existing invoice immutability tests, which would have failed loudly had the draft been applied \u2014 the same way the cycle-17 near-miss with is_guardian_of was caught by reading before writing."
+  },
+  {
+    "id": "S6-28",
+    "severity": "Medium",
+    "cycle": 19,
+    "title": "The payments CSV a bursar totals overstated the money the school held: a refunded receipt shipped at its full positive amount",
+    "evidence_before": "MEASURED by running the export's own SQL through toCsv(), one school, one 40,000 cash receipt on 2026-11-15 and one 20,000 receipt on 2026-11-16 later refunded with a provider reference: the exported file contains both rows, the refunded one at 20000.00 with status reversed, so the amount column sums to 60000 while invoice_balances reports paid = 40000 and the school holds 40000. Nothing on screen disagreed with the database \u2014 only the file did, and the file is the thing a finance officer opens in Excel and totals at the end of term. Every refund the school had ever issued overstated receipts by its full value. The two adjacent suspicions were checked and are NOT findings: receipts.payment_id is UNIQUE so the join cannot fan out, and invoice_balances filters p.status = 'confirmed' so the invoices and balances exports were already correct.",
+    "fix": "Added one column, `amount_net`, rather than rewriting `amount`: the amount still held from that receipt (its value while confirmed, 0 once reversed). Summing that single column reproduces invoice_balances.paid exactly, and `amount` plus `status` stay untouched so the reversal is visible and the clerk can still find the original receipt. My OWN first version of this was wrong and the new test caught it: I made a refunded receipt contribute -20000, which totals 20000 instead of 40000. A refunded receipt contributes NOTHING to money held \u2014 it came in and went back out, it did not arrive negatively. Also pinned the numeric scale, because the case expression emitted `0` where every other money cell said `0.00`.",
+    "coverage": "tests/db/section6-cycle19-export-totals.test.mjs (S6C19-1..4) runs the shipping SQL and toCsv() and cross-checks the total against invoice_balances, so the export and the screen cannot disagree again without a test failing. Sabotaged twice: amount_net reverted to plain amount (reddens S6C19-1 and -3), and amount silently overwritten by the net value (reddens -1, -2 and -4) \u2014 erasing the refund breaks every claim at once."
+  },
+  {
+    "id": "S6-28-note-text-uuid",
+    "severity": "info",
+    "cycle": 19,
+    "title": "Two columns called `id` compare as text-vs-uuid, and the identity check that matters is directional",
+    "evidence_before": "better_auth.\"user\".id is `text`; auth.users.id is `uuid`. `... where b.id = u.id` fails with 42883 \"operator does not exist: text = uuid\" \u2014 this cost the audit several dead ends, because a probe that dies partway through a cleanup looks like a cleanup that failed. Worse, the assertion is DIRECTIONAL and easy to state backwards: tests/db/better-auth.test.mjs counts Better Auth identities that lack a business row (`from better_auth.\"user\" b left join auth.users u on u.id::text=b.id`), which is 0. Running the reverse query finds 9,869 auth.users rows with no Better Auth identity and makes a healthy database look broken \u2014 those are fixture and platform users that never had a login, which is legitimate.",
+    "fix": "Recorded here and in the cycle notes. No code change: the product and its test were already right; the audit's habit of writing the join from memory was not.",
+    "coverage": "The existing better-auth.test.mjs assertion, which was passing throughout."
   }
 ]

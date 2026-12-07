@@ -1,6 +1,6 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 18 cycles complete, 28 findings (3 High, 14 Medium, 7 Low, 4 info), all fixed and
+**Status: OPEN — 19 cycles complete, 30 findings (3 High, 15 Medium, 7 Low, 5 info), all fixed and
 sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
@@ -51,6 +51,8 @@ chart beside it — the system reports success in every case.
 | S6-26 | info | The audit deleted half an identity and broke the database it was measuring | 17 | fixed by the audit, caught by an existing test |
 | S6-27 | High | A payment could commit into a month that was closed while it was in flight | 18 | fixed |
 | S6-27-note | info | The obvious second half of the fix was impossible; the draft would have dropped invoice immutability | 18 | not shipped |
+| S6-28 | Medium | The payments CSV a bursar totals overstated the money held: refunded receipts shipped at full value | 19 | fixed |
+| S6-28-note | info | `better_auth."user".id` is text and `auth.users.id` is uuid; the identity assertion is directional | 19 | recorded |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -82,6 +84,7 @@ Not by reading the code. Each cycle measured something:
 | 16 | Seeded a `growth`-ceiling school with 6,000 invoices and timed the real finance queries as the app role, with and without policies | 7 s for one dashboard card; 99.5% of it was the policy, not the data |
 | 17 | Scanned every export for a caller, then traced each survivor through the page that renders it | Two functions with one name, the wrong one wired up; a dead file that contradicted the schema; no edit-a-pupil screen at all |
 | 18 | Held one transaction open while a second one closed the month, then committed | A payment landed inside a month that closed while it was in flight |
+| 19 | Took the export a bursar downloads, summed it, and compared the total to the ledger | The file said 60,000 where the school held 40,000 |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -223,6 +226,45 @@ Two things this cycle is worth remembering for:
   `current_date` is asking for a backdated entry after 21:00 UTC. Running four
   files *bare*, without that preload, reproduced the red. The preload is the
   harness; the suite was never broken.
+
+### Cycle 19 — the file nobody checks against the screen
+
+Cycle 18 closed the race; this cycle went after the export/import round-trip that
+had never been tested, and the round-trip turned out to be less interesting than
+the **total**.
+
+Four exports exist (students, invoices, payments, balances) and there is no
+importer, so what a round-trip means here is: read the file the way the person
+receiving it would, and check it agrees with the database. Taking the export's
+own SQL, running it through the same `toCsv` the route uses, and parsing the
+result back:
+
+```
+receipt           date        amount    status
+RCT-2026-000001   2026-11-15  40000.00  confirmed
+RCT-2026-000002   2026-11-16  20000.00  reversed
+
+totalling the amount column : 60000
+invoice_balances says paid  : 40000
+```
+
+A refunded receipt was exported at its full positive value, so the file a bursar
+totals at the end of term overstated receipts by every refund the school had
+ever issued. Nothing on screen disagreed with the database — only the file did,
+which is why no screen test would have found it.
+
+Two adjacent suspicions were checked and dismissed, and saying so is part of the
+result: `receipts.payment_id` is UNIQUE, so the payments join cannot fan out and
+duplicate an amount, and `invoice_balances` already filters `p.status =
+'confirmed'`, so the invoices and balances exports were always correct.
+
+The fix adds `amount_net` next to `amount` instead of rewriting it, and my first
+version of it was wrong in a way the new test caught immediately: I made a
+refunded receipt contribute **-20000**, which totals 20000 rather than 40000. A
+refunded receipt contributes nothing to money held — the money came in and went
+back out; it did not arrive negatively. The column now reads "still held from
+this receipt", sums to what `invoice_balances` reports, and leaves `amount` and
+`status` alone so the refund stays visible and traceable.
 
 ## Where the loop stands, and what is still not measured
 

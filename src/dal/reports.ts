@@ -74,8 +74,20 @@ export const EXPORTS: Record<ExportKind, { perm: string[]; headers: string[]; sq
   },
   payments: {
     perm: ["finance.view"],
-    headers: ["receipt_number", "admission_number", "student", "received_on", "method", "reference", "currency", "amount", "status"],
-    sql: `select r.receipt_number, s.admission_number, s.first_name || ' ' || s.last_name as student, p.received_on::text, p.method, p.reference, p.currency, p.amount::text, p.status
+    // S6-28: `amount` is what the receipt says, which is the right value for a
+    // receipt — but a reversed payment was exported at its full POSITIVE amount,
+    // so totalling the column overstated the money held. Measured: one 40,000
+    // receipt plus one 20,000 receipt later refunded produced a file that summed to
+    // 60,000 while invoice_balances said paid = 40,000 and the school held
+    // 40,000. A refunded receipt contributes NOTHING to money held — it came in and
+    // went back out, it did not arrive negatively — so `amount_net` is the amount
+    // still held from that receipt (its value while confirmed, 0 once reversed).
+    // Summing that one column reproduces invoice_balances.paid. `amount` and
+    // `status` stay as they were, so the refund is visible and the clerk can still
+    // find the original receipt.
+    headers: ["receipt_number", "admission_number", "student", "received_on", "method", "reference", "currency", "amount", "amount_net", "status"],
+    sql: `select r.receipt_number, s.admission_number, s.first_name || ' ' || s.last_name as student, p.received_on::text, p.method, p.reference, p.currency, p.amount::text,
+                 (case when p.status = 'confirmed' then p.amount else 0 end)::numeric(14,2)::text as amount_net, p.status
           from public.payments p join public.receipts r on r.school_id = p.school_id and r.payment_id = p.id join public.students s on s.school_id = p.school_id and s.id = p.student_id
           where p.school_id = $1 order by p.received_on, r.receipt_number
           limit ${EXPORT_ROW_CAP}`,
