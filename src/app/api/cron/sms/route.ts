@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {logWorkerFailure} from "@/lib/worker-error";
+import {recordJobRun} from "@/lib/ops/job-run";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { dispatchSmsOutbox, smsDispatchConfigured } from "@/lib/sms/dispatch";
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!smsDispatchConfigured()) return NextResponse.json({ error: "SMS dispatch is not configured" }, { status: 503 });
   try {
-    return NextResponse.json(await dispatchSmsOutbox());
+    return NextResponse.json(await recordJobRun("sms", dispatchSmsOutbox, (r) => `scanned=${r.scanned} accepted=${r.accepted} failed=${r.failed} ambiguous=${r.ambiguous}`));
   } catch (e) {
     logWorkerFailure("sms-dispatch",e);
     return NextResponse.json({ error: "SMS dispatch failed" }, { status: 500 });

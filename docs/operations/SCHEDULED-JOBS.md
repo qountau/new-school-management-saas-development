@@ -52,12 +52,25 @@ Exists, measured:
   bounded category (`database-contention`, `database-unavailable`, `timeout`, `internal-failure`)
   and a SQLSTATE only from an allowlist. No connection string, no SQL, no tenant data.
 - Every worker answers `5xx` when it fails, so the scheduler records a failed invocation.
-- `GET /api/cron/heartbeat` reports, per known job, `last_run_at`, `last_status`, `age_hours` and
-  `stale`. It is unauthenticated by design: a monitor must not hold `CRON_SECRET` to ask when the
+- `GET /api/cron/heartbeat` reports, per **scheduled** job, `last_run_at`, `last_status`,
+  `age_hours` and `stale`. All eight Vercel schedules are covered: `invoices`, `retention`,
+  `r2-cleanup` (read from their own run tables) and `sms`, `reminders`, `platform-sync`,
+  `platform-renewals`, `late-fees` (read from `ops_scheduled_job_runs`, added by S5-11). `dispatch`
+  is a meta-job and has no entry of its own — it is covered through `retention` and `r2-cleanup`,
+  which it triggers. Before S5-11 only three of the eight were reported, so a dead SMS dispatcher,
+  reminder sweep, reconciliation, renewal sweep or late-fee charge produced `status: "ok"`. It is unauthenticated by design: a monitor must not hold `CRON_SECRET` to ask when the
   purge last ran. It reads through `ops_job_heartbeat()`, a `SECURITY DEFINER` reader granted to
   `service_role` alone — `authenticated`, `anon` and `maintenance_service` cannot execute it.
 - A job that has **never** run reads `last_run_at: null` and `stale: true`. Silence is not
   reported as freshness.
+- Each instrumented job wraps its work in `recordJobRun(job, fn)`, which writes the run on its own
+  pooled connection — deliberately *outside* the job's transaction, so a failed job's failure
+  record is not rolled back with the work it was recording. The row is written as `running` before
+  the work starts and finished after, so a crash mid-run shows up as `running` rather than as
+  nothing. A failure to write the record is logged and swallowed: a liveness log that can abort
+  the purge is worse than no log. Rows older than 30 days are pruned on each start.
+- `ops_scheduled_job_runs` holds a job name, two timestamps, a status and a bounded note. It has no
+  tenant column and a test refuses one: a liveness table is not a per-school ledger.
 
 Does **not** exist, and is an owner action (**NEEDS-OWNER**):
 

@@ -80,5 +80,38 @@
     "fix": "tests/db/require-disposable-target.mjs runs before the suites and refuses unless the target is loopback, RFC 1918, ::1, localhost, .local or the CI service name. It fails CLOSED on a missing or unparseable URL, prints only the endpoint family (never host, port, database, user or password), and its opt-out (ALLOW_NON_LOCAL_TEST_DB) requires an exact sentence, not a truthy flag.",
     "sabotage": "S23 guard waves everything through → 4 tests red. S24 sloppy /^172\\./ (172.32 is public) → S5C2-34 red. S25 opt-out accepts any truthy value → S5C2-35 red. Restored → 7/7.",
     "secondary": "Two defects found while wiring it: (a) `npm run test:db` ended in `|| tsx --test tests/unit/*.test.mjs`, so ANY db-suite failure silently became a unit run and the command still exited 0 — the refusal was invisible. The fallback is removed; refusal now exits 1. (b) A static source assertion in section5-cycle2-pool-role-isolation.test.mjs failed whenever DATABASE_URL was set but unreachable, because a connect error in `before` fails the whole file including tests that need no connection; the probe now degrades to a named skip."
+  },
+  {
+    "id": "S5-09",
+    "severity": "Low",
+    "title": "The job branch protection depends on had no timeout",
+    "status": "fixed",
+    "evidence_before": "scripts/../.github/workflows/ci.yml `required-checks` — the aggregator whose context branch protection requires — declared runs-on and needs but no timeout-minutes. Every other job in the workflow has one.",
+    "impact": "A hung runner leaves the required context pending forever. A pending required check blocks every merge with no red check to look at, and the usual reaction to that is to disable the requirement.",
+    "fix": "timeout-minutes: 2 on required-checks.",
+    "sabotage": "S28 removed the timeout → S5C3-4 red. Restored → 9/9. (The test's first version parsed the `on:` block as jobs and invented a phantom 'push' job; fixed to anchor on `jobs:`.)",
+    "scope": "Check G invariants are now pinned by tests (SHA pinning, no pull_request_target, read-only top-level permissions, per-job timeouts, no untrusted event data in run:, no Production credentials in CI). What tests cannot see are repository settings, which are recorded as measured elsewhere: ruleset 28915709 blocks deletion/force-push and requires six contexts, but required_approving_review_count is 0 — independent review is NOT enforced — and strict_required_status_checks_policy is false."
+  },
+  {
+    "id": "S5-10",
+    "severity": "Medium",
+    "title": "The checkout endpoint returned the payment provider's raw message to the browser, and classified order outcomes by searching it",
+    "status": "fixed",
+    "evidence_before": "MEASURED end to end with a probe: the AzamPay client built its error as `new AzamPayError(parsed.message, String(res.status), res.status)` from the provider's own body, and src/app/api/payments/platform/checkout/route.ts returned `{ error: e.message }`. A provider body of 'Account <255712345678> is blocked; ref=SECRET-REF-9f2' reached the HTTP response unchanged. The same route also decided rejected-vs-uncertain with `errMsg.includes(\"Invalid phone\")` and similar, and a second branch returned `resp.message ?? \"Payment rejected\"`.",
+    "impact": "Two distinct harms. Information disclosure: payer MSISDNs, account states and provider reference numbers are shown in a browser on a surface this system did not design to publish them. And correctness: a vendor rewording its messages silently turns a definite rejection into an 'uncertain' order, which keeps the payer's invoice slot reserved indefinitely for a payment that will never arrive.",
+    "fix": "AzamPayError gains providerMessage (bounded to 200 chars, control characters collapsed, 6+ digit runs and UUIDs replaced) for the server log only. The error message is now a fixed statement naming the HTTP status. The route returns fixed messages with a bounded `code`, logs `category: provider-rejected|provider-unsuccessful|provider-error`, and classifies from evidence it owns: `validation-error`, or a 4xx that is not 408/429. 5xx, timeouts and rate limits remain 'uncertain', which is the honest answer.",
+    "sabotage": "S29 provider message back as the error → S5C3-9 red. S30 sanitiser stops scrubbing digits → S5C3-14 red. S31 route echoes e.message → S5C3-11 red. Restored → 7/7.",
+    "invented_fields": "None. AzamPay's documented error codes are NOT VERIFIED (no authoritative fixture in this repository), so the fix classifies by HTTP status and by the client's own categories instead of pretending to know a code list."
+  },
+  {
+    "id": "S5-11",
+    "severity": "Medium",
+    "title": "Five of eight scheduled jobs left no queryable evidence they ran, so the heartbeat reported 'ok' while they were dead",
+    "status": "fixed",
+    "evidence_before": "MEASURED: vercel.json schedules 8 paths; ops_job_heartbeat() unions three run tables that existed for other reasons (retention_runs, storage_cleanup_runs, auto_invoice_runs), and the heartbeat's JOBS table listed 3. sms, reminders, platform-sync, platform-renewals and late-fees had no last-run record at all — their only evidence was domain rows (reminder_log, storage_objects, checkout orders), which is ambiguous between 'did not run' and 'ran and had nothing to do'. Cycle 1 had fixed this same class for the purge (S5-04) and stopped at the tables that happened to exist.",
+    "impact": "Three of the five move money or send messages. A silent stop in late-fees is unbilled revenue; in reminders, a school that never tells a parent about a due date; in platform-sync, a paid subscription whose order never settles. These fail without an error to alert on, which is the one failure mode a log line cannot catch.",
+    "fix": "One table, ops_scheduled_job_runs (job, started_at, completed_at, status, bounded note; no tenant column, pruned at 30 days), two definer functions to start/finish a run, and the reader extended to all eight jobs. Each of the five routes wraps its work in recordJobRun(), which writes on its OWN pooled connection — outside the job's transaction — so a failed job's failure record is not rolled back with the work. A start row is written before the work begins, so a crash reads as `running`, not as absent.",
+    "sabotage": "S32 heartbeat back to 3 jobs → S5C3-16 red. S33 reminders stops recording → S5C3-22 red. S34 wrapper stops taking its own connection → S5C3-23 red. Restored → 9/9 unit; 7/7 db.",
+    "verification_limit": "This makes a stopped job VISIBLE. Nothing pages anyone: no monitor is deployed, which remains NEEDS-OWNER and is stated in docs/operations/SCHEDULED-JOBS.md. Writing the record is also not the same as proving the scheduler calls the job."
   }
 ]

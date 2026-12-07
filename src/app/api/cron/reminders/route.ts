@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {logWorkerFailure} from "@/lib/worker-error";
+import {recordJobRun} from "@/lib/ops/job-run";
 import {withWorkerRole} from "@/lib/worker-db";
 import { bearerMatches } from "@/lib/payments/bearer";
 
@@ -29,9 +30,9 @@ export async function GET(req: NextRequest) {
   if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   try {
-    const r=await withWorkerRole("maintenance_service",db=>
+    const r=await recordJobRun("reminders",()=>withWorkerRole("maintenance_service",db=>
       db.query<{r:unknown}>("select public.run_reminder_generation() as r")
-    );
+    ));
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
     logWorkerFailure("reminders",e);

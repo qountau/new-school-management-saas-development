@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {logWorkerFailure} from "@/lib/worker-error";
+import {recordJobRun} from "@/lib/ops/job-run";
 import { bearerMatches } from "@/lib/payments/bearer";
 import { asPlatformAdmin } from "@/lib/cron/platform-admin";
 
@@ -22,7 +23,9 @@ export async function GET(req: NextRequest) {
   
   try {
     // 🟢 Uses secure platform admin role switch
-    const r = await asPlatformAdmin((c) => c.query<{ r: unknown }>("select public.run_late_fees_all() as r"));
+    const r = await recordJobRun("late-fees", () =>
+      asPlatformAdmin((c) => c.query<{ r: unknown }>("select public.run_late_fees_all() as r")),
+    );
     return NextResponse.json(r.rows[0]?.r ?? {});
   } catch (e) {
     logWorkerFailure("late-fees",e);

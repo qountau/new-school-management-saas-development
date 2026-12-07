@@ -217,6 +217,10 @@ jobs:
     if: always()
     needs: [quality, database, browser, security, build]
     runs-on: ubuntu-latest
+    # Section 5, S5-09: this is the job branch protection depends on. Without a timeout a hung
+    # runner leaves the required context pending forever, which blocks every merge with no
+    # failure to look at. Two minutes is generous for five environment reads.
+    timeout-minutes: 2
     steps:
       - name: Enforce every mandatory independent gate
         env:

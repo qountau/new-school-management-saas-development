@@ -216,18 +216,25 @@ export async function POST(req: NextRequest) {
         accountNumber: azamPhone,
       });
     } catch (azErr) {
-      // P0-E: Distinguish between confirmed rejections and ambiguous errors
-      const errMsg = (azErr as AzamPayError).message || "";
-      const errCode = (azErr as AzamPayError).code || "";
+      // P0-E: Distinguish between confirmed rejections and ambiguous errors.
+      //
+      // FINDING S5-10: this used to search the provider's own message text
+      // (`errMsg.includes("Invalid phone")`). Two things were wrong with that. The text also went
+      // back to the browser verbatim, carrying payer numbers and provider references. And deciding
+      // an order's fate from a vendor's prose means a reworded message silently turns a definite
+      // rejection into an "uncertain" order, which keeps the payer's slot reserved indefinitely.
+      //
+      // The decision is now made from evidence this system controls: the error category the client
+      // assigned, or the HTTP status. A 4xx other than 408/429 is the provider refusing the request;
+      // everything else (transport failure, timeout, 5xx, rate limit) is genuinely unknown, and
+      // "unknown" must keep the order alive for reconciliation rather than guess.
+      const azamErr = azErr instanceof AzamPayError ? azErr : null;
+      const errCode = azamErr?.code || "";
+      const status = azamErr?.statusCode;
 
       const isExplicitRejection =
-        errCode === "INVALID_PHONE" ||
-        errCode === "INSUFFICIENT_FUNDS" ||
-        errCode === "INVALID_AMOUNT" ||
-        errCode === "PROVIDER_UNAVAILABLE" ||
-        errMsg.includes("Invalid phone") ||
-        errMsg.includes("Insufficient funds") ||
-        errMsg.includes("Invalid amount");
+        errCode === "validation-error" ||
+        (typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429);
 
       // PHASE 3: Update order status in separate DB transaction
       await withUser(userId, async (db) => {
@@ -243,7 +250,19 @@ export async function POST(req: NextRequest) {
       });
 
       if (isExplicitRejection) {
-        return NextResponse.json({ ok: false, error: errMsg || "Payment rejected" }, { status: 400 });
+        // A stable, non-disclosing message. The provider's words stay in providerMessage for the
+        // server log and never reach the caller.
+        if (azamErr?.providerMessage) {
+          console.error("[payments] azampay checkout rejected", {
+            category: "provider-rejected",
+            status: azamErr.statusCode ?? null,
+            provider_message: azamErr.providerMessage,
+          });
+        }
+        return NextResponse.json(
+          { ok: false, error: "The payment provider rejected this request.", code: "provider-rejected" },
+          { status: 400 },
+        );
       } else {
         // Return success but with warning - order remains active for reconciliation
         return NextResponse.json({
@@ -265,11 +284,23 @@ export async function POST(req: NextRequest) {
     }
 
     if (!resp.success) {
+      // FINDING S5-10, same class: `resp.message` is the provider's own text. It is a bounded
+      // category for the database and a fixed message for the caller; the vendor string is logged
+      // only after the client's sanitiser has bounded and scrubbed it.
+      if (resp.message) {
+        console.error("[payments] azampay checkout unsuccessful", {
+          category: "provider-unsuccessful",
+          provider_message: String(resp.message).slice(0, 200).replace(/[\r\n\t]+/g, " "),
+        });
+      }
       await withUser(userId, (db) => db.query(
         "select public.record_platform_checkout_attempt($1,'rejected',null,$2,$3::jsonb)",
-        [phase1Result.order_id, resp.message ?? "provider-rejected", JSON.stringify({ provider })],
+        [phase1Result.order_id, "provider-rejected", JSON.stringify({ provider })],
       ));
-      return NextResponse.json({ ok: false, error: resp.message ?? "Payment rejected" }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: "The payment provider rejected this request.", code: "provider-rejected" },
+        { status: 400 },
+      );
     }
 
     // PHASE 3: Record the provider response through the narrow database
@@ -301,7 +332,14 @@ export async function POST(req: NextRequest) {
     });
   } catch (e) {
     if (e instanceof AzamPayError) {
-      return NextResponse.json({ ok: false, error: e.message, code: e.code }, { status: 400 });
+      // Never e.message: it is a vendor string. The code is a bounded category this system owns.
+      console.error("[payments] azampay checkout failed", {
+        category: "provider-error",
+        code: e.code,
+        status: e.statusCode ?? null,
+        provider_message: e.providerMessage ?? null,
+      });
+      return NextResponse.json({ ok: false, error: "The payment provider could not be reached.", code: e.code }, { status: 400 });
     }
     console.error("[platform-checkout] unexpected error", (e as Error).message);
     return NextResponse.json({ ok: false, error: "Internal error" }, { status: 500 });

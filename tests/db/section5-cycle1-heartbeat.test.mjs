@@ -36,7 +36,13 @@ after(async () => {
 
 test("C15-31 the reader returns one row per known job, and nothing else", async () => {
   const rows = (await client.query("select * from public.ops_job_heartbeat() order by job")).rows;
-  assert.deepEqual(rows.map((r) => r.job).sort(), ["invoices", "r2-cleanup", "retention"]);
+  // Cycle 3 (finding S5-11) widened the set from the three jobs that happened to have run tables
+  // to every scheduled job. The contract that matters is unchanged: one row per job, three
+  // columns, no more.
+  assert.deepEqual(rows.map((r) => r.job).sort(), [
+    "invoices", "late-fees", "platform-renewals", "platform-sync",
+    "r2-cleanup", "reminders", "retention", "sms",
+  ]);
   for (const row of rows) {
     // The contract is exactly these three columns; a wider row would be an information leak.
     assert.deepEqual(Object.keys(row).sort(), ["job", "last_run_at", "last_status"]);

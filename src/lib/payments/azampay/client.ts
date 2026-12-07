@@ -46,12 +46,38 @@ import {
 export class AzamPayError extends Error {
   readonly code: string;
   readonly statusCode?: number;
-  constructor(message: string, code = "", statusCode?: number) {
+  /**
+   * The provider's own words, sanitised and bounded, for the server log only.
+   * It must never be put in a response body: it is a vendor's free text and can carry payer
+   * identifiers, account states and reference numbers this system never chose to publish.
+   */
+  readonly providerMessage?: string;
+  constructor(message: string, code = "", statusCode?: number, providerMessage?: string) {
     super(message);
     this.name = "AzamPayError";
     this.code = code;
     this.statusCode = statusCode;
+    if (providerMessage) this.providerMessage = providerMessage;
   }
+}
+
+/**
+ * Bound and scrub a provider's free text before it is kept anywhere.
+ *
+ * Length is the first defence (an error body is attacker-adjacent input and can be megabytes).
+ * The scrub is deliberately not clever: digits are collapsed because a message routinely embeds
+ * the payer's MSISDN, and long hex/uuid-looking tokens are removed because they are reference
+ * numbers. This is a log-safety transform, not a redaction guarantee, so the text is still never
+ * returned to a client.
+ */
+export function sanitizeProviderMessage(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const bounded = raw.slice(0, 200).replace(/[\r\n\t]+/g, " ");
+  const scrubbed = bounded
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<ref>")
+    .replace(/\b\d{6,}\b/g, "<num>")
+    .trim();
+  return scrubbed.length > 0 ? scrubbed : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,16 +226,25 @@ async function apiCall<T>(
       throw new AzamPayError(`Invalid JSON response (HTTP ${res.status})`, "parse-error", res.status);
     }
 
+    // FINDING S5-10: the provider's message used to BE the error message, and the checkout route
+    // returned it verbatim to the browser. The caller now gets a stable code; the provider's
+    // words go to `providerMessage`, bounded and scrubbed, for the log.
     if (!res.ok) {
-      const msg = typeof parsed.message === "string" ? parsed.message : `HTTP ${res.status}`;
-      throw new AzamPayError(msg, String(res.status), res.status);
+      throw new AzamPayError(
+        `AzamPay rejected the request (HTTP ${res.status})`,
+        String(res.status),
+        res.status,
+        sanitizeProviderMessage(parsed.message),
+      );
     }
 
     // AzamPay wraps some responses with { success: false, message: ... }
     if (parsed.success === false) {
       throw new AzamPayError(
-        typeof parsed.message === "string" ? parsed.message : "AzamPay returned success=false",
-        "api-error", res.status,
+        "AzamPay reported an unsuccessful response",
+        "api-error",
+        res.status,
+        sanitizeProviderMessage(parsed.message),
       );
     }
 
