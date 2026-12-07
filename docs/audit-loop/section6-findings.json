@@ -38,5 +38,23 @@
     "fix": "Both bounds now compare against todayIn(ctx.settings.timezone), the same clock the dashboard renders dates with. todayIn gained an optional `at` so the boundary is testable without waiting for 21:00 UTC. The dead helper in timetable/actions.ts is removed.",
     "sabotage": "S55 revert the student bound to the UTC clock → S6C1-17 red.",
     "coverage": "tests/unit/section6-cycle1-timezone.test.mjs, 5 tests: the 21:00Z boundary to the minute, sortable output across four timezones, leap day, a static assertion that both actions use the school clock, and the accept/reject comparison at both times of day."
+  },
+  {
+    "id": "S6-05",
+    "severity": "Low",
+    "cycle": 2,
+    "title": "A navigation label was a raw English string, so it stayed English for Swahili users",
+    "evidence_before": "src/lib/nav.ts declared label: 'Staff Requests' as Key (the file's only cast of that kind). Every other item names a nav.* key. t('Staff Requests') resolves to nothing, so the sidebar and mobile tab bar rendered the literal in both languages while the page itself was translated.",
+    "fix": "Added nav.staffRequests to both dictionaries ('Staff requests' / 'Maombi ya wafanyakazi') and pointed the item at it.",
+    "sabotage": "S57 restore the raw string -> S6C2-2 red. S56 drop the Swahili key -> 3 red."
+  },
+  {
+    "id": "S6-05-note",
+    "severity": "informational",
+    "cycle": 2,
+    "status": "recorded-without-finding",
+    "title": "Navigation/authorization cross-check found no exposure; records one false positive",
+    "evidence": "Compared every NAV item's perm list against its page's requireSchool(perm). One apparent defect — /students offered on students.view but its page calls bare requireSchool(), gating only presentation — is NOT a defect: listStudents() calls requireStudentAccess() -> assertStudentOperation(ctx,'view'), which refuses anyone without students.view or a parent/student link to their own children. The guard sits in the DAL, where it also protects every other caller.",
+    "why_recorded": "\"No requireSchool(perm) on the page\" is not \"no authorization\". The corrected test accepts a DAL-level guard (assertStudentOperation/need) as equivalent and still fails anything gated in neither place. Both dictionaries then measured: 1008 keys each, zero missing, zero empty Swahili, zero nav label copied from English; Swahili growth peaks at 2.33x."
   }
 ]
