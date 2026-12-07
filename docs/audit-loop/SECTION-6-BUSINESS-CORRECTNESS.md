@@ -1,6 +1,6 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 17 cycles complete, 25 findings (2 High, 13 Medium, 8 Low, 2 info), all fixed and
+**Status: OPEN — 17 cycles complete, 26 findings (2 High, 14 Medium, 7 Low, 3 info), all fixed and
 sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
@@ -47,7 +47,8 @@ chart beside it — the system reports success in every case.
 | S6-22 | Medium | Two `enrollStudentAction`s; the rendered dialog imported the weaker one, which ignored the school | 17 | fixed |
 | S6-23 | Low | A second, weaker expense-void server action: a callable endpoint with no button | 17 | fixed |
 | S6-24 | Medium | There is no screen anywhere for editing a pupil's details; the only route to the stale-record guard is unrendered | 17 | **recorded, not fixed** |
-| S6-25 | Low | The cycle-11 fixture leaked a capacity counter, so 9 unrelated tests died in `before()` after enough runs | 17 | fixed (fixture) |
+| S6-25 | Medium | Fixtures leaked capacity counters, orphaned schools and unmappable identities; the suite only passed on its own leftovers | 17 | fixed (fixtures) |
+| S6-26 | info | The audit deleted half an identity and broke the database it was measuring | 17 | fixed by the audit, caught by an existing test |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -137,7 +138,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 825 pass, 0 fail |
+| `npm run test:db` | 828 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
@@ -153,7 +154,9 @@ it was the new suite, not whether it was pre-existing. It is recorded here as an
 one-off rather than counted as clean evidence. If it recurs, the names go in the log before
 anything else is done.
 
-**Update, cycle 17.** A 9-test failure cluster was reproduced and explained (S6-25): the cycle-11
+**Update, cycle 17.** This turned out to be a systematic problem, not a one-off, and the fixture
+work below is the reason two consecutive clean runs are now a meaningful claim rather than a lucky
+one. A 9-test failure cluster was reproduced and explained (S6-25): the cycle-11
 fixture leaked a `school_plan_usage` counter, which is a running total rather than a figure derived
 from the rows, so after enough runs the fixed school hit the `trial` ceiling of 150 and every
 insert in that file's `before()` raised 54000. That is the same *shape* as the 802/6 run — a handful
