@@ -167,3 +167,31 @@ from the rows, so after enough runs the fixed school hit the `trial` ceiling of 
 insert in that file's `before()` raised 54000. That is the same *shape* as the 802/6 run — a handful
 of tests red for reasons unrelated to what they test, green again later — but it is **not proven**
 to be the cause: the failing names from that run were never captured. The note stays.
+
+## Where the loop stands, and what is still not measured
+
+Cycle 17 finished with two consecutive full `test:db` runs at 828/0 and a green gate. That is
+**not** the closing condition. The standing requirement is two consecutive clean CYCLES — a cycle
+being a new line of investigation that finds nothing new — and the clean-cycle count is still 0,
+because cycles 9 through 17 each found something. Cycle 16 found a High (7 s on the finance
+screen), and cycle 17 found four maintainability defects plus three fixture leaks, two of which
+had been quietly reddening unrelated tests for an unknown number of runs.
+
+What that means concretely: the next step is Cycle 18, on a line of investigation nothing has
+covered yet — not a re-run of 16 or 17. The candidates worth measuring, in the order I would take
+them:
+
+1. **Concurrency outside the payment path.** Two fixtures (S2 and S5) prove concurrent claims and
+   quota slots. Nothing has ever run two *browsers* against the same invoice, the same student
+   record, or the same period close at the same instant. S6-10 was a lost update found by
+   sequencing two saves; simultaneous saves are untested.
+2. **Every remaining `limit 1` / "any row" query in the suites and in `src/`.** Cycle 17 found one
+   (platform.test.mjs claiming any pending request). That was a sample, not a survey, and the same
+   pattern in application code would be a correctness defect rather than a flaky test.
+3. **Import/export round-trip.** Exports are capped (S6-06) and scoped (Section 4), but nothing has
+   ever fed an exported file back in, which is what a bursar actually does at term start.
+
+Still NOT VERIFIED, unchanged and not to be claimed otherwise: no browser was used (Playwright
+binaries cannot be downloaded here), no provider was contacted, no Production setting was read, and
+every performance number in this section is from a disposable local database at the `growth`
+plan's ceiling rather than from production traffic.
