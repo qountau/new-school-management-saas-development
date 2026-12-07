@@ -23,6 +23,7 @@ Column meanings:
 | `/api/cron/sms` | job never runs | heartbeat `stale` | `ops_scheduled_job_runs` | heartbeat | `section5-cycle3-heartbeat-coverage.test.mjs`, `section5-cycle3-job-runs.test.mjs` |
 | `/api/cron/reminders` | DB contention | 5xx, nothing sent twice | `logWorkerFailure("reminders")` | log | `section5-cycle1-*` |
 | `/api/cron/reminders` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
+| `/api/cron/reminders` | failed for SOME schools | **207**, counts in the body, run recorded `failed` | `worker-partial-failure` | log + heartbeat | `section5-cycle7-partial-sweep-classes.test.mjs` (S5-16) |
 | `/api/cron/late-fees` | RPC failure | 5xx, no partial charge | `logWorkerFailure("late-fees")` | log | cycle 3 |
 | `/api/cron/late-fees` | failed for SOME schools | **207**, counts in the body, run recorded `failed` | `worker-partial-failure` + `ops_scheduled_job_runs` | log + heartbeat | `section5-cycle6-partial-sweep*.test.mjs` (S5-15) |
 | `/api/cron/late-fees` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
@@ -31,6 +32,7 @@ Column meanings:
 | `/api/cron/platform-sync` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
 | `/api/cron/platform-renewals` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
 | `/api/cron/invoices` | job never runs | heartbeat `stale` | `auto_invoice_runs` | heartbeat | cycle 1 |
+| `/api/cron/invoices` | failed to bill SOME schools | **207**, counts in the body | `worker-partial-failure` + `auto_invoice_runs.status='failed'` | log + heartbeat | S5-16. NOTE the disagreement S5-16 closed: the RPC already wrote `failed` to `auto_invoice_runs` while the route answered 200 |
 | `/api/cron/retention` | purge fails | 5xx; lease released; retried | `retention_runs.status` | heartbeat | cycle 1 |
 | `/api/cron/r2-cleanup` | R2 timeout | 5xx after bounded retries; nothing deleted | `storage_cleanup_runs.status` | heartbeat | cycle 1; R2 numbers in `SECTION-5-OPERATIONS.md` |
 | `/api/cron/dispatch` | child job fails | 502, never 200 | `[cron-dispatch]` failed job list | scheduler records failure | `section5-cycle1-dispatch-behaviour.test.mjs` (S5C1, measured 502) |

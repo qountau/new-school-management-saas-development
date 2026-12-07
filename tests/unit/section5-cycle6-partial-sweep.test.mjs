@@ -43,8 +43,9 @@ test("S5C6-5 a sweep with failed schools does not answer 200", () => {
   // The success path must read the RPC's own failure count...
   assert.match(tryBody, /\.failed|\bfailed\b/,
     "the route never inspects the failed count its RPC returns");
-  // ...and the status must depend on it.
-  assert.match(tryBody, /status:\s*(?:500|502|207)/,
+  // ...and the status must depend on it. Cycle 7 moved the decision into a shared helper
+  // (S5-16) because two other sweeps had the same omission; the property is unchanged.
+  assert.match(tryBody, /status:\s*outcome\.status/,
     "a partial sweep still returns a plain success status");
 });
 

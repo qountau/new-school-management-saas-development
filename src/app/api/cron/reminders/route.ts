@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {logWorkerFailure} from "@/lib/worker-error";
 import {recordJobRun} from "@/lib/ops/job-run";
+import {sweepOutcome, sweepRecordedAsFailed} from "@/lib/ops/sweep-outcome";
 import {withWorkerRole} from "@/lib/worker-db";
 import { bearerMatches } from "@/lib/payments/bearer";
 import {authorizeCron} from "@/lib/cron/auth";
@@ -30,10 +31,24 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   try {
-    const r=await recordJobRun("reminders",()=>withWorkerRole("maintenance_service",db=>
-      db.query<{r:unknown}>("select public.run_reminder_generation() as r")
-    ));
-    return NextResponse.json(r.rows[0]?.r ?? {});
+    const r=await recordJobRun("reminders",
+      ()=>withWorkerRole("maintenance_service",db=>
+        db.query<{r:unknown}>("select public.run_reminder_generation() as r")
+      ),
+      undefined,
+      (res) => sweepRecordedAsFailed(sweepOutcome(res.rows[0]?.r ?? {})) ? "failed" : "ok",
+    );
+    // S5-16: the RPC contains per-school failures and reports how many. Ignoring that made a
+    // partly-failed sweep indistinguishable from a clean one to the scheduler.
+    const tally = (r.rows[0]?.r ?? {}) as Record<string, unknown>;
+    const outcome = sweepOutcome(tally);
+    if (outcome.partial) {
+      console.error("[reminders] sweep completed with failures", {
+        category: "worker-partial-failure",
+        failed_stages: outcome.failed,
+      });
+    }
+    return NextResponse.json({ ...tally, partial: outcome.partial }, { status: outcome.status });
   } catch (e) {
     logWorkerFailure("reminders",e);
     return NextResponse.json({ error: "Reminder generation failed" }, { status: 500 });
