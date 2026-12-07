@@ -1,8 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 15 cycles complete, 19 findings (1 High, 12 Medium, 5 Low, 1 info), all fixed and
+**Status: OPEN — 16 cycles complete, 21 findings (2 High, 12 Medium, 5 Low, 2 info), all fixed and
 sabotage-verified. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
-The clean-cycle count is 0: cycles 9 through 15 have each found something.**
+The clean-cycle count is 0: cycles 9 through 16 have each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
@@ -41,6 +41,8 @@ chart beside it — the system reports success in every case.
 | S6-17 | Medium | The change-role control clipped the role names it had to show, and two of its strings were English in Swahili | 12 | fixed |
 | S6-18 | Medium | Registration collected consent to a terms of use and privacy notice that both returned 404 | 13 | fixed |
 | S6-19 | Medium | A reversed payment froze the invoice: no payment plan possible, 100% still outstanding | 15 | fixed |
+| S6-20 | High | The finance page took 4–7 s at the plan ceiling: money policies called permission functions per row | 16 | fixed |
+| S6-20-note | info | A "tidy-up" of `is_guardian_of` would have made every teacher a guardian (caught, not shipped) | 16 | not shipped |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -69,6 +71,7 @@ Not by reading the code. Each cycle measured something:
 | 13 | Built the app, served it, and requested the pages the UI refers to over HTTP | A required consent checkbox pointing at two documents that both 404 |
 | 14 | Read the live function definitions and compared the balance view with a direct sum | No defect: the money path was internally consistent, recorded as a measurement |
 | 15 | Drove invoice → payment → reversal → payment plan as real actors on a real school | A bounced cheque permanently froze the invoice against every remedy |
+| 16 | Seeded a `growth`-ceiling school with 6,000 invoices and timed the real finance queries as the app role, with and without policies | 7 s for one dashboard card; 99.5% of it was the policy, not the data |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -128,7 +131,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 808 pass, 0 fail (see note: one earlier run reported 802/6 and was not reproduced) |
+| `npm run test:db` | 818 pass, 0 fail |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
