@@ -22,7 +22,15 @@ async function snapshotIn(db: Db, ctx: SchoolCtx, today: string): Promise<Snapsh
   const s = ctx.schoolId;
   const snap: Snapshot = { students: null, staff: null, attendanceToday: null, classesPending: null, outstanding: null, overdueCount: null, collectedRatio: null, admissions: null, byClass: null, noGuardian: null };
   if (can(ctx, "students.view")) {
-    snap.students = (await one<{ n: number }>(db, "select count(*)::int as n from public.students where school_id = $1 and status = 'active'", [s]))?.n ?? 0;
+    // Finding S6-11: this card is labelled "Enrolled students" but counted every ACTIVE student,
+    // while the "Enrolment by class" chart beside it counts current-year ENROLLED rows. MEASURED on
+    // a school with 10 active students and 6 currently enrolled: the card said 10 and the chart
+    // totalled 6, on one screen. It now counts what the label says, with the same definition of
+    // "currently enrolled" the chart uses, so the two agree by construction.
+    snap.students = (await one<{ n: number }>(db,
+      `select count(distinct e.student_id)::int as n from public.student_enrollments e
+         join public.academic_years y on y.school_id = e.school_id and y.id = e.academic_year_id and y.is_current
+        where e.school_id = $1 and e.status = 'enrolled'`, [s]))?.n ?? 0;
     snap.noGuardian = (await one<{ n: number }>(db,
       "select count(*)::int as n from public.students st where st.school_id = $1 and st.status = 'active' and not exists (select 1 from public.student_guardians sg where sg.school_id = st.school_id and sg.student_id = st.id)", [s]))?.n ?? 0;
     snap.admissions = (await rows<{ m: string; n: number }>(db,

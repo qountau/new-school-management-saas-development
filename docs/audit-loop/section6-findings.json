@@ -128,5 +128,17 @@
     "defect_1": "Microsecond vs millisecond precision. timestamptz stores microseconds; a JS Date carries milliseconds. The form round-trips the version through a Date, so exact equality refused EVERY save, including the first uncontended one. Caught because the very first test run failed with no concurrent writer at all. Fixed by comparing date_trunc('milliseconds', ...) on both sides, and pinned by S6C6-2 which deliberately round-trips through a Date.",
     "defect_2": "now() is the TRANSACTION timestamp, so set_updated_at() gave every row in one transaction the same value and updated_at did not advance between two saves in the same transaction — the guard then compared a value against itself. Fixed by switching the shared trigger function to clock_timestamp() (migration 20261203000132); measured that clock_timestamp advances within a transaction and now() does not.",
     "test_bugs_also_found": "(a) A rejected write aborts the surrounding transaction, so a follow-up read failed with 25P02 — the assertion now runs inside a savepoint. (b) String(Date) on two back-to-back writes is identical because both land in the same millisecond, so the 'version advanced' assertion was blind; it now compares the column as text. (c) A test asserted update_student preserves a field it did not submit, but the RPC is a FULL-ROW write by contract and the edit form always posts every field — the assertion was wrong, the RPC right."
+  },
+  {
+    "id": "S6-11",
+    "severity": "Medium",
+    "cycle": 7,
+    "title": "The head teacher's dashboard said 10 enrolled students above a chart that totalled 6",
+    "evidence_before": "MEASURED on a fixture school with 10 active students and 6 currently enrolled: dash.enrolled card = 10 (count of students.status='active'), dash.enrolmentByClass chart total = 6 (current-year student_enrollments.status='enrolled'). Two numbers on one screen, both arithmetically correct against different definitions, neither flagged. An operator comparing them concludes one is broken.",
+    "fix": "The card now counts current-year enrolments with the same join and the same status filter the chart uses, so the two agree by construction rather than by coincidence. count(distinct student_id) is kept as a belt-and-braces measure.",
+    "schema_note": "The duplicate it guards against cannot occur: student_enrollments_one_active is a unique index that refuses a second ENROLLED row for the same student and year. Asserted (23505) rather than simulated — the invariant belongs in the database and it is already there.",
+    "sabotage": "S63 restored the students.status count -> both the db source test and the static test red.",
+    "coverage": "tests/db/section6-cycle7-dashboard-agreement.test.mjs (4) runs the real card and chart SQL against a fixture that separates active / current-enrolled / ever-enrolled; tests/unit/section6-cycle7-dashboard-source.test.mjs (2) proves the shipped DAL runs that query, so the db test cannot keep passing against a copy of the SQL.",
+    "test_bug_fixed": "The first static extraction /snap\\.students = \\(await one[\\s\\S]*?\\)/ stopped at the `)` inside `one<{ n: number }>` and returned the generic parameter. Replaced with a slice to the assignment's `));`."
   }
 ]
