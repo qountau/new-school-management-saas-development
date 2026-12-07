@@ -134,5 +134,16 @@
     "impact": "An operator answering 'if this breaks, who finds out' had to reconstruct the answer. In particular nothing stated, in one place, that no monitor polls the heartbeat, no log sink is configured, no error tracking exists, and no backup-failure signal exists at all.",
     "fix": "docs/operations/ALERT-ROUTING.md: a per-job matrix (18 rows) with signal, destination and the test or probe that measures it; an application-surface matrix; the four NEEDS-OWNER destinations named explicitly; and the bounded category list kept in step with the source by S5C4-13, which fails when the code emits a category the document omits (it caught provider-send-failed on first run).",
     "also": "docs/operations/MIGRATIONS.md — scenario 7 asks for a documented recoverable state. Measured with a probe first (nothing committed, nothing recorded, retry applies, changed file refused), then documented with its limits: no production-scale timing, no automatic pre-migration backup, and the advisory lock is session-scoped so a hard-killed run leaves no marker."
+  },
+  {
+    "id": "S5-14",
+    "severity": "Medium",
+    "title": "The secret that starts an irreversible purge had no strength requirement, while the session secret did",
+    "status": "fixed",
+    "evidence_before": "MEASURED against the source: src/lib/better-auth.ts:22 throws when BETTER_AUTH_SECRET is under 32 characters; every /api/cron/* route read process.env.CRON_SECRET and checked only that it was non-empty. MEASURED at the route level: with CRON_SECRET=\"abc\", a request bearing \"Bearer abc\" passed the auth branch of /api/cron/sms and proceeded to the next check. /api/cron/dispatch with the same secret reaches /api/cron/retention?dry_run=false, the live purge. The comparison itself was not the problem: bearerMatches is constant-time, rejects a differing length, a missing header and a missing Bearer prefix (measured).",
+    "impact": "The failure is an operator setting a short value or a platform defaulting one, with nothing refusing it. The credential authorises deleting data and should be at least as strong as the one that authorises a login session. Eight routes each carried their own copy of the check, so any future floor would have been added to some and not others.",
+    "fix": "src/lib/cron/auth.ts: a shared authorizeCron() with a 32-character floor. Missing or short is 503 with category cron-secret-missing / cron-secret-weak (the deployment is misconfigured — the honest answer, and it fails closed); a wrong secret is 401 cron-unauthorized. Length only: randomness cannot be measured from outside and a complexity rule would reject a strong random token for lacking a digit. All eight routes now call the guard and none reads CRON_SECRET itself.",
+    "sabotage": "S38 removed the floor → 3 tests red. S39 lowered it to 8 → 2 tests red. Restored → 9/9.",
+    "also_found": "The floor immediately failed an existing behavioural suite that used \"s3cret\" (6 chars) as its fixture secret — the finding catching its own test. Fixture raised; the assertions were unchanged."
   }
 ]
