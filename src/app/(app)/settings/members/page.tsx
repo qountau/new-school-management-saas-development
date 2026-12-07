@@ -77,13 +77,13 @@ export default async function MembersPage({ searchParams }: { searchParams: Prom
                           {/* Change Role Dropdown */}
                           <ActionForm action={changeMemberRoleAction} className="flex items-center gap-1.5">
                             <input type="hidden" name="membership_id" value={m.id} />
-                            <select name="role_id" className="input h-8 py-1 text-xs w-32" defaultValue="">
-                              <option value="" disabled>Change role...</option>
+                            <select name="role_id" aria-label={t("mem.changeRole")} className="input h-8 py-1 text-xs w-52" defaultValue="">
+                              <option value="" disabled>{t("mem.changeRole")}</option>
                               {d.roles.map((r) => (
                                 <option key={r.id} value={r.id}>{roleLabel(r.key, r.name)}</option>
                               ))}
                             </select>
-                            <SubmitButton variant="secondary" className="h-8 py-1 px-2 text-xs">Update</SubmitButton>
+                            <SubmitButton variant="secondary" className="h-8 py-1 px-2 text-xs">{t("mem.update")}</SubmitButton>
                           </ActionForm>
 
                           {/* Suspend Button */}

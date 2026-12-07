@@ -240,6 +240,7 @@ export const sw: Record<keyof typeof en, string> = {
   "set.admissionPrefix": "Kianzio cha namba ya uandikishaji", "set.prefixHint": "Herufi kubwa au namba 2–8.", "set.portal": "Tovuti za wanafunzi na wazazi", "set.portalHint": "Wanafunzi wanaweza kuona matokeo, mahudhurio na ratiba yao.",
   "set.studentPortal": "Washa tovuti ya wanafunzi", "set.addCampus": "Ongeza kampasi", "set.main": "Kuu", "set.memberAdded": "Mwanachama ameongezwa",
   "mem.title": "Watumiaji na majukumu", "mem.subtitle": "Nani anaweza kufikia shule hii na anachoweza kufanya.", "mem.members": "Wanachama", "mem.add": "Ongeza mwanachama", "mem.addHint": "Mtu huyo lazima awe na akaunti tayari.",
+  "mem.changeRole": "Badilisha jukumu…", "mem.update": "Sasisha jukumu",
   "mem.roleHint": "Unaweza kutoa majukumu ambayo ruhusa zake unazo wewe mwenyewe pekee.", "mem.roles": "Majukumu", "mem.you": "Wewe", "mem.suspend": "Simamisha", "mem.reactivate": "Rudisha", "mem.rolesTitle": "Majukumu",
   "mem.rolesHint": "Majukumu ya mfumo hayabadilishwi. Tengeneza majukumu maalum kwa kazi nyingine.", "mem.createRole": "Tengeneza jukumu", "mem.createRoleHint": "Chagua ruhusa ambazo jukumu hili linatoa.", "mem.permissions": "Ruhusa",
   "mem.permissionsHint": "Ruhusa zilizofifia ni ambazo huna, kwa hiyo huwezi kuzitoa.", "mem.system": "Mfumo", "mem.custom": "Maalum",

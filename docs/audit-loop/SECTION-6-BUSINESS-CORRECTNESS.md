@@ -1,8 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 11 cycles complete, 16 findings (1 High, 9 Medium, 5 Low, 1 info), all fixed and
+**Status: OPEN — 12 cycles complete, 17 findings (1 High, 10 Medium, 5 Low, 1 info), all fixed and
 sabotage-verified. Cycles 2, 4, 6 and 11 also produced recorded-without-finding measurements.
-The clean-cycle count is 0: cycles 9, 10 and 11 all found something.**
+The clean-cycle count is 0: cycles 9, 10, 11 and 12 all found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
@@ -38,6 +38,7 @@ chart beside it — the system reports success in every case.
 | S6-15 | Medium | A withdrawn pupil stayed on the "Enrolled students" card and the by-class chart | 10 | fixed |
 | S6-16 | High | Row level security made the student list cost 7.6 s at the growth-plan ceiling | 11 | fixed |
 | S6-16-note-insert-returning | info | A visibility set of pupil ids breaks `INSERT … RETURNING`, so admission failed | 11 | fixed |
+| S6-17 | Medium | The change-role control clipped the role names it had to show, and two of its strings were English in Swahili | 12 | fixed |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -62,6 +63,7 @@ Not by reading the code. Each cycle measured something:
 | 9 | Called `report_card()` as a real actor on a two-class school with a genuine tie and a previous-year pupil | Places counted the whole school, every tie lost a place, and last year inflated the cohort |
 | 10 | Withdrew a pupil through the app's own status action, then corrected yesterday's register | The departure left the enrolment open, so counts stayed wrong and history froze |
 | 11 | Seeded a `growth`-plan school at its ceiling (2,000 pupils) and timed the real student-list SQL as the app role, with RLS on | Row level security called a chain of functions once per row: 7.6 s to count the list, 3.5 s for page one |
+| 12 | Compared both dictionaries key by key and measured every pinned-width control against the longest label it renders | A 128px select clipping the role names, and two English strings in the Swahili interface |
 
 ## False positives recorded, because they are the failure mode of this section
 

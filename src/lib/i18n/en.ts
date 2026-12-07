@@ -238,6 +238,7 @@ export const en = {
   "set.admissionPrefix": "Admission number prefix", "set.prefixHint": "2–8 capital letters or numbers.", "set.portal": "Portals", "set.portalHint": "Students can view their own results, attendance and timetable.",
   "set.studentPortal": "Enable the student portal", "set.addCampus": "Add campus", "set.main": "Main", "set.memberAdded": "Member added",
   "mem.title": "Users and roles", "mem.subtitle": "Who can access this school and what they can do.", "mem.members": "Members", "mem.add": "Add member", "mem.addHint": "The person must already have an account.",
+  "mem.changeRole": "Change role…", "mem.update": "Update role",
   "mem.roleHint": "You can only assign roles whose permissions you hold yourself.", "mem.roles": "Roles", "mem.you": "You", "mem.suspend": "Suspend", "mem.reactivate": "Reactivate", "mem.rolesTitle": "Roles",
   "mem.rolesHint": "System roles are fixed. Create custom roles for other jobs.", "mem.createRole": "Create role", "mem.createRoleHint": "Choose the permissions this role grants.", "mem.permissions": "Permissions",
   "mem.permissionsHint": "Greyed permissions are ones you do not hold, so you cannot grant them.", "mem.system": "System", "mem.custom": "Custom",
