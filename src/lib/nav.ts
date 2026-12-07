@@ -56,7 +56,7 @@ export const NAV: NavGroup[] = [
       { href: "/subscription", label: "nav.subscription", icon: "subscription", perm: ["*"] },
       { href: "/support", label: "nav.support", icon: "support", perm: ["*"] },
       { href: "/settings", label: "nav.settings", icon: "settings", perm: ["settings.manage"] },
-      { href: "/settings/staff-requests", label: "Staff Requests" as Key, icon: "members", perm: ["members.manage"] },
+      { href: "/settings/staff-requests", label: "nav.staffRequests", icon: "members", perm: ["members.manage"] },
 
       { href: "/settings/members", label: "nav.members", icon: "members", perm: ["members.manage", "roles.manage"] },
       { href: "/audit", label: "nav.audit", icon: "audit", perm: ["audit.view"] },

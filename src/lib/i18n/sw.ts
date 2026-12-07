@@ -17,6 +17,7 @@ export const sw: Record<keyof typeof en, string> = {
   "nav.academics": "Taaluma", "nav.attendance": "Mahudhurio", "nav.finance": "Fedha", "nav.financeOverview": "Muhtasari", "nav.fees": "Miundo ya ada",
   "nav.invoices": "Ankara", "nav.payments": "Malipo", "nav.onlinePayments": "Malipo ya mtandaoni", "nav.installments": "Malipo ya awamu", "nav.balances": "Madeni ya ada", "nav.expenses": "Matumizi", "nav.staff": "Wafanyakazi",
   "nav.reports": "Ripoti", "nav.administration": "Utawala", "nav.settings": "Mipangilio ya shule", "nav.members": "Watumiaji na majukumu",
+  "nav.staffRequests": "Maombi ya wafanyakazi",
   "nav.audit": "Kumbukumbu za ukaguzi", "nav.exams": "Mitihini", "nav.announcements": "Matangazo", "nav.messages": "Ujumbe", "nav.timetable": "Ratiba", "nav.files": "Nyaraka", "nav.support": "Msaada", "nav.subscription": "Mpango wa huduma", "nav.examinations": "Mitihini", "nav.communication": "Mawasiliano", "nav.documents": "Nyaraka", "nav.platform": "Utawala wa jukwaa",
   "shell.account": "Menyu ya akaunti", "shell.collapse": "Kunja menyu ya pembeni", "shell.expand": "Panua menyu ya pembeni", "shell.currentSchool": "Shule ya sasa",
   "shell.language": "Lugha", "shell.more": "Zaidi", "shell.openMenu": "Fungua menyu", "shell.registerSchool": "Sajili shule nyingine",

@@ -15,6 +15,7 @@ export const en = {
   "nav.academics": "Academics", "nav.attendance": "Attendance", "nav.finance": "Finance", "nav.financeOverview": "Overview", "nav.fees": "Fee structures",
   "nav.invoices": "Invoices", "nav.payments": "Payments", "nav.onlinePayments": "Online payments", "nav.installments": "Installments", "nav.balances": "Outstanding balances", "nav.expenses": "Expenses", "nav.staff": "Staff",
   "nav.reports": "Reports", "nav.administration": "Administration", "nav.settings": "School settings", "nav.members": "Users & roles",
+  "nav.staffRequests": "Staff requests",
   "nav.audit": "Audit log", "nav.exams": "Examinations", "nav.announcements": "Announcements", "nav.messages": "Messages", "nav.timetable": "Timetable", "nav.files": "Documents", "nav.support": "Support", "nav.subscription": "Subscription", "nav.examinations": "Examinations", "nav.communication": "Communication", "nav.documents": "Documents", "nav.platform": "Platform administration",
   "shell.account": "Account menu", "shell.collapse": "Collapse sidebar", "shell.expand": "Expand sidebar", "shell.currentSchool": "Current school",
   "shell.language": "Language", "shell.more": "More", "shell.openMenu": "Open menu", "shell.registerSchool": "Register another school",
