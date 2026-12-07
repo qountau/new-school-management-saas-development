@@ -1,0 +1,42 @@
+[
+  {
+    "id": "S6-01",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "Two real Tanzanian phone formats were silently discarded, leaving guardians and staff with no number",
+    "evidence_before": "MEASURED normalizeTzPhone: '+255 (0) 712 345 678' -> null and '00255712345678' -> null. Both are formats people type and handsets emit. The field is optional and there is no second implementation, so a number in either shape was dropped with no error and no missing-data signal — an SMS never sent to a parent who believes they gave a number.",
+    "fix": "src/lib/format.ts: accept an optional '+' or '00' international prefix, an optional trunk 0 after the country code, '.' as a separator, and keep the 06x/07x mobile ranges. Still one authority: optPhone in src/lib/validation.ts calls it.",
+    "sabotage": "S51 revert to the old rule → 2 red. S52 drop the '00' prefix → 2 red.",
+    "coverage": "tests/unit/section6-cycle1-phone.test.mjs, 5 tests: every typed format, both mobile ranges across all second digits, refusals (Kenya, 05x, 08x, too short/long), idempotence, and formatPhone round-trip."
+  },
+  {
+    "id": "S6-02",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "Impossible calendar dates passed validation and failed in the database as an unattributable error",
+    "evidence_before": "MEASURED dateStr on '2026-02-30', '2026-13-01', '0000-01-01': all accepted (shape-only regex). They reach a `date` column, which raises SQLSTATE 22008, which dbError() does not map — so the user got 'Something went wrong' with no field highlighted, and the form's valid entries were discarded.",
+    "fix": "src/lib/validation.ts: calendar-aware isRealDate (round-trip through Date.UTC, year 1900-2999), applied to dateStr and optDate. Becomes the field-level v.date message every form already renders.",
+    "sabotage": "S53 restore the shape-only regex → 2 red.",
+    "coverage": "tests/unit/section6-cycle1-validation.test.mjs S6C1-6..9, including leap-day acceptance (2028-02-29) and non-leap rejection (2027-02-29, 1900-02-29)."
+  },
+  {
+    "id": "S6-03",
+    "severity": "Low",
+    "cycle": 1,
+    "title": "Required text fields accepted whitespace only, so a student could be saved with a blank name",
+    "evidence_before": "MEASURED text(1,10) on '   ' and '\\t\\n': accepted, because .min() counted the padding. Every list, report and export then renders an empty cell that is valid to the database and useless to a person.",
+    "fix": "src/lib/validation.ts: the minimum counts the TRIMMED length; the maximum still counts the stored length; the value is not rewritten (callers that persist already trim).",
+    "sabotage": "S54 restore .min() on the raw length → 2 red.",
+    "coverage": "tests/unit/section6-cycle1-validation.test.mjs S6C1-10..11."
+  },
+  {
+    "id": "S6-04",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "'Today' for a student's date of birth was the server's UTC date, so today's newborns were refused every evening in Dar es Salaam",
+    "evidence_before": "MEASURED: students/actions.ts bounded date_of_birth against new Date().toISOString().slice(0,10), and exams/actions.ts bounded held_on the same way. The server is UTC; Tanzania is UTC+3, so from 21:00 to 24:00 local the UTC date is still yesterday. A student born that day was rejected as a future date, with the error on a field the user had filled in correctly. timetable/actions.ts carried the same helper with no callers.",
+    "fix": "Both bounds now compare against todayIn(ctx.settings.timezone), the same clock the dashboard renders dates with. todayIn gained an optional `at` so the boundary is testable without waiting for 21:00 UTC. The dead helper in timetable/actions.ts is removed.",
+    "sabotage": "S55 revert the student bound to the UTC clock → S6C1-17 red.",
+    "coverage": "tests/unit/section6-cycle1-timezone.test.mjs, 5 tests: the 21:00Z boundary to the minute, sortable output across four timezones, leap day, a static assertion that both actions use the school clock, and the accept/reject comparison at both times of day."
+  }
+]

@@ -10,10 +10,19 @@ import { randomBytes } from "node:crypto";
 import { one, withUser } from "@/lib/db";
 import { createStudent, updateStudentStatus } from "@/dal/students";
 import { need } from "@/dal/guard";
+import { todayIn } from "@/lib/format";
 import { dateStr, email, optEmail, optPhone, optText, text, uuid } from "@/lib/validation";
 import { hashGuardianInvitationToken } from "@/lib/guardian-invitations";
 
-const today = () => new Date().toISOString().slice(0, 10);
+/**
+ * Today's date in the SCHOOL's timezone, not the server's (Section 6 finding S6-04).
+ *
+ * `new Date().toISOString()` is UTC. Tanzania is UTC+3, so between 21:00 and 24:00 local time the
+ * UTC date is still yesterday — a student born today was rejected as "a future date" during that
+ * window, and the error pointed at a field the user had filled in correctly. Reading the clock in
+ * the same timezone the rest of the app renders dates in removes the window entirely.
+ */
+const today = (tz: string) => todayIn(tz);
 const RELATIONSHIPS = ["mother", "father", "guardian", "grandparent", "sibling", "other"] as const;
 
 const studentSchema = z.object({
@@ -21,7 +30,9 @@ const studentSchema = z.object({
   middle_name: optText(80),
   last_name: text(1, 80),
   gender: z.enum(["female", "male"], { message: "v.required" }),
-  date_of_birth: dateStr.refine((v) => v <= today() && v > "1990-01-01", { message: "v.date" }),
+  // The future-date bound depends on the SCHOOL's clock, so it is applied after parse (below),
+  // where the context that knows the timezone is available.
+  date_of_birth: dateStr.refine((v) => v > "1990-01-01", { message: "v.date" }),
   nationality: optText(60),
   address: optText(300),
   previous_school: optText(200),
@@ -38,6 +49,8 @@ export async function createStudentAction(_p: ActionState, fd: FormData): Promis
     const ctx = await requireSchool("students.create");
     const p = parseForm(studentSchema, fd);
     if (!p.ok) return p.state;
+    if (p.data.date_of_birth > today(ctx.settings.timezone))
+      return { ok: false, errors: { date_of_birth: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
     if (p.data.stream_id && !p.data.class_id)
       return { ok: false, errors: { class_id: "v.required" }, messageKey: "err.fixFields", ts: Date.now() };
     const id = await createStudent(ctx, p.data);

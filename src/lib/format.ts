@@ -55,9 +55,14 @@ export function formatDateTime(value: string | Date | null | undefined, format: 
   return `${formatDate(value, format, lang, tz)} ${time}`;
 }
 
-/** Today's date in the school's timezone as YYYY-MM-DD. */
-export function todayIn(tz = DEFAULT_TZ): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+/**
+ * Today's date in the school's timezone as YYYY-MM-DD.
+ *
+ * `at` exists so the boundary can be tested without waiting for 21:00 UTC. Production callers pass
+ * only the timezone; the clock is not a parameter anyone should thread through the app.
+ */
+export function todayIn(tz = DEFAULT_TZ, at: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 }
 
 /** Tanzanian numbers: +255 712 345 678. Other numbers are returned unchanged. */
@@ -67,11 +72,34 @@ export function formatPhone(value: string | null | undefined): string {
   return m ? `+255 ${m[1]} ${m[2]} ${m[3]}` : value;
 }
 
-/** Normalises 0712345678 / 255712345678 / +255712345678 to +255712345678; null when invalid. */
+/**
+ * Normalises a Tanzanian mobile number to E.164 (`+255XXXXXXXXX`), or null when it is not one.
+ *
+ * Section 6 finding S6-01. The previous rule stripped only spaces, parentheses and hyphens and
+ * then anchored on `\+?255` or `0`. That silently rejected two formats people actually write and
+ * both providers actually emit:
+ *
+ *   `+255 (0) 712 345 678`   the country code and the trunk prefix together — common in forms
+ *   `00255 712 345 678`      the ITU international access prefix — what some phones dial
+ *
+ * "Silently rejected" is the important part: the field is optional, so a guardian saved with a
+ * number in either shape simply had no phone. No error, no missing-data banner — an SMS that is
+ * never sent to a parent who believes they gave a number.
+ *
+ * The accepted grammar, in order: an optional `+` or `00` international prefix, then the country
+ * code 255 with an optional trunk `0` after it, OR a bare trunk `0`; then nine digits beginning
+ * 6 or 7 (the Tanzanian mobile ranges). Separators are ignored anywhere. Anything else is null,
+ * because a plausible-looking wrong number is worse than an empty one.
+ */
 export function normalizeTzPhone(raw: string): string | null {
-  const digits = raw.replace(/[\s()-]/g, "");
-  const m = /^(?:\+?255|0)([67]\d{8})$/.exec(digits);
-  return m ? `+255${m[1]}` : null;
+  const digits = raw.replace(/[\s()\-.]/g, "");
+  // `+255…`, `00255…` or `255…`: an international prefix, with or without the trunk 0 that people
+  // sometimes leave in after the country code.
+  const intl = /^(?:\+|00)?2550?([67]\d{8})$/.exec(digits);
+  if (intl) return `+255${intl[1]}`;
+  // A bare national number: `0XXXXXXXXX`, with the trunk prefix.
+  const local = /^0([67]\d{8})$/.exec(digits);
+  return local ? `+255${local[1]}` : null;
 }
 
 export function fullName(s: { first_name: string; middle_name?: string | null; last_name: string }): string {
