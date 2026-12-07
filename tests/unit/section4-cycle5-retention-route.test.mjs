@@ -27,9 +27,15 @@ test("V2 the default is a dry run", () => {
 });
 
 test("V3 the route refuses when CRON_SECRET is unset, and compares with bearerMatches", () => {
-  assert.match(src, /if\s*\(!secret\)\s*return\s+NextResponse\.json\(\{\s*error:\s*"Cron unavailable"\s*\},\s*\{\s*status:\s*503\s*\}\)/);
-  assert.match(src, /bearerMatches\(req\.headers\.get\("authorization"\),\s*secret\)/);
-  assert.match(src, /status:\s*401/);
+  // Section 5 (S5-14) moved the check into one shared guard so a strength floor could not be
+  // added to eleven routes out of twelve. The properties this test asserts are unchanged: no
+  // secret means 503, a wrong secret means 401, and the comparison is constant-time.
+  assert.match(src, /authorizeCron\(req\)/);
+  assert.match(src, /if\s*\(!auth\.ok\)\s*return\s+NextResponse\.json\(\{\s*error:\s*auth\.error\s*\},\s*\{\s*status:\s*auth\.status\s*\}\)/);
+  const guard = readFileSync("src/lib/cron/auth.ts", "utf8");
+  assert.match(guard, /bearerMatches\(request\.headers\.get\("authorization"\),\s*secret\)/);
+  assert.match(guard, /status:\s*401/);
+  assert.match(guard, /!secret[^\n]*\n?[\s\S]{0,120}status:\s*503/);
 });
 
 test("V4 the route is bounded and Node-runtime only", () => {

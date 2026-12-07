@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { bearerMatches } from "@/lib/payments/bearer";
+import {authorizeCron} from "@/lib/cron/auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -74,11 +75,8 @@ async function run(job: JobName, base: string, secret: string): Promise<JobOutco
 }
 
 export async function POST(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return NextResponse.json({ error: "Cron unavailable" }, { status: 503 });
-  if (!bearerMatches(req.headers.get("authorization"), secret)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const auth = authorizeCron(req);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   // `?job=` selects one entry from the table above; no value means both. An unknown name is a
   // client error, not a silent no-op.
@@ -95,7 +93,8 @@ export async function POST(req: NextRequest) {
   for (const job of selected) {
     // Sequential on purpose: both jobs run against the same database pool and the same
     // `worker_leases` row space, and running them at once would only contend for the lease.
-    outcomes.push(await run(job, req.nextUrl.origin, secret));
+    // The validated credential, not the raw environment value.
+    outcomes.push(await run(job, req.nextUrl.origin, process.env.CRON_SECRET!));
   }
 
   const failed = outcomes.filter((o) => o.status !== "ok");

@@ -113,5 +113,26 @@
     "fix": "One table, ops_scheduled_job_runs (job, started_at, completed_at, status, bounded note; no tenant column, pruned at 30 days), two definer functions to start/finish a run, and the reader extended to all eight jobs. Each of the five routes wraps its work in recordJobRun(), which writes on its OWN pooled connection — outside the job's transaction — so a failed job's failure record is not rolled back with the work. A start row is written before the work begins, so a crash reads as `running`, not as absent.",
     "sabotage": "S32 heartbeat back to 3 jobs → S5C3-16 red. S33 reminders stops recording → S5C3-22 red. S34 wrapper stops taking its own connection → S5C3-23 red. Restored → 9/9 unit; 7/7 db.",
     "verification_limit": "This makes a stopped job VISIBLE. Nothing pages anyone: no monitor is deployed, which remains NEEDS-OWNER and is stated in docs/operations/SCHEDULED-JOBS.md. Writing the record is also not the same as proving the scheduler calls the job."
+  },
+  {
+    "id": "S5-12",
+    "severity": "Medium",
+    "title": "A mail outage turned the password-reset form into an account-existence oracle",
+    "status": "fixed",
+    "evidence_before": "MEASURED from source, three files. src/lib/auth.ts requestPasswordReset catches every error including send failures and returns {accepted:false, delivery:'failed'}. src/app/(auth)/reset/actions.ts did `if (delivery.delivery===\"failed\") return failed(\"err.generic\")`. Better Auth only calls the mailer when the address has an account, so the failure branch was only reachable for registered addresses; unregistered ones got the neutral 'if that email has an account...' message. The two branches are therefore indistinguishable only when SMTP is healthy.",
+    "impact": "Account enumeration on demand: any caller who can induce a mail failure learns which addresses are registered. Worse, the oracle fires precisely during an outage, when an attacker faces the least competition for rate-limited SMTP capacity and nobody is watching. It also breaks the neutrality the success message was already promising.",
+    "fix": "The action awaits requestPasswordReset and always returns the neutral message. The delivery outcome is logged by requestPasswordReset as a bounded category for the operator.",
+    "sabotage": "S35 restored the delivery branch → S5C4-1 and S5C4-2 red. Restored → 4/4.",
+    "not_a_finding": "src/app/platform/actions.ts keeps the same branch for owner activation and must: the caller there is an authenticated platform admin who is authorised to see whether delivery succeeded, and the outcome is recorded through platform_report_owner_activation. Suppressing it would hide a provisioning failure from the only person who can fix it."
+  },
+  {
+    "id": "S5-13",
+    "severity": "Low",
+    "title": "The failure-mode and alert-routing documentation did not exist as a single view",
+    "status": "fixed",
+    "evidence_before": "The exit conditions ask for a per-dependency, per-job failure-mode matrix (expected, actual, test evidence, recovery, alerting). MEASURED: that matrix existed nowhere. SCHEDULED-JOBS.md covered the schedule, BACKUP-AND-RESTORE.md covered restore, payment-reconciliation.md covered settlements, and each named its own gaps. Finding S5-11's five uncovered jobs, S5-12's oracle and the four alert destinations that do not exist were only visible by reading four documents at once.",
+    "impact": "An operator answering 'if this breaks, who finds out' had to reconstruct the answer. In particular nothing stated, in one place, that no monitor polls the heartbeat, no log sink is configured, no error tracking exists, and no backup-failure signal exists at all.",
+    "fix": "docs/operations/ALERT-ROUTING.md: a per-job matrix (18 rows) with signal, destination and the test or probe that measures it; an application-surface matrix; the four NEEDS-OWNER destinations named explicitly; and the bounded category list kept in step with the source by S5C4-13, which fails when the code emits a category the document omits (it caught provider-send-failed on first run).",
+    "also": "docs/operations/MIGRATIONS.md — scenario 7 asks for a documented recoverable state. Measured with a probe first (nothing committed, nothing recorded, retry applies, changed file refused), then documented with its limits: no production-scale timing, no automatic pre-migration backup, and the advisory lock is session-scoped so a hard-killed run leaves no marker."
   }
 ]

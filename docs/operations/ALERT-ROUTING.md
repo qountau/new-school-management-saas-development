@@ -34,6 +34,8 @@ Column meanings:
 | `/api/cron/r2-cleanup` | R2 timeout | 5xx after bounded retries; nothing deleted | `storage_cleanup_runs.status` | heartbeat | cycle 1; R2 numbers in `SECTION-5-OPERATIONS.md` |
 | `/api/cron/dispatch` | child job fails | 502, never 200 | `[cron-dispatch]` failed job list | scheduler records failure | `section5-cycle1-dispatch-behaviour.test.mjs` (S5C1, measured 502) |
 | any schedule | scheduler stopped calling it | heartbeat `stale` for that job | `ops_job_heartbeat()` | **no poller — NEEDS-OWNER** | cycle 1 + 3 |
+| any schedule | `CRON_SECRET` unset or under 32 chars | 503 on every route; nothing runs | `cron-secret-missing` / `cron-secret-weak` | log | `section5-cycle5-cron-secret-strength.test.mjs` |
+| any schedule | wrong credential presented | 401; nothing runs | `cron-unauthorized` | log | same, plus the behaviour suite |
 
 ## Application-surface matrix
 
@@ -79,6 +81,9 @@ fails the gate):
 | `provider-unsuccessful` | checkout route | a 2xx whose body reports `success: false` |
 | `provider-error` | checkout route | transport/parse failure reaching the provider |
 | `provider-send-failed` | `src/lib/sms/dispatch.ts` | a transactional SMS send threw |
+| `cron-secret-missing` | `src/lib/cron/auth.ts` | `CRON_SECRET` is unset: the deployment is misconfigured (503) |
+| `cron-secret-weak` | `src/lib/cron/auth.ts` | `CRON_SECRET` is shorter than 32 characters (503) |
+| `cron-unauthorized` | `src/lib/cron/auth.ts` | the bearer credential does not match (401) |
 
 Stored (not logged) outcome vocabulary, in `platform_order_events` and the settlement tables:
 `provider-transport-uncertain`, `provider-outcome-unknown`, `provider-unreachable`,

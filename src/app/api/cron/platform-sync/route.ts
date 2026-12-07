@@ -13,6 +13,7 @@ import {
   DEFAULT_RUN_BUDGET,
   reconciliationErrorCategory,
 } from "@/lib/payments/platform-reconcile-core";
+import {authorizeCron} from "@/lib/cron/auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -39,9 +40,8 @@ const int = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
  *    lands in the unmatched-payments review queue (docs/finance/LATE_PAYMENT_POLICY.md).
  */
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured" }, { status: 503 });
-  if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = authorizeCron(req);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!platformProviderConfig()) return NextResponse.json({ error: "Platform payment provider is not configured" }, { status: 503 });
 
   const maxOrders = int(process.env.RECONCILE_MAX_ORDERS, DEFAULT_RUN_BUDGET.maxCalls);

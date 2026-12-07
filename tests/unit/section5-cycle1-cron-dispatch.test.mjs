@@ -61,14 +61,17 @@ test("C15-2 the dispatcher exists, is unbuffered and is bounded", () => {
 
 test("C15-3 the dispatcher authenticates once, fails closed, and compares safely", () => {
   const src = dispatchSrc();
-  assert.match(src, /if\s*\(!secret\)\s*return\s+NextResponse\.json\(\{[^}]*\},\s*\{\s*status:\s*503/,
-    "a missing CRON_SECRET must refuse rather than run unauthenticated");
-  assert.match(src, /bearerMatches\(/,
-    "the secret must be compared with the constant-time helper, not ===");
-  assert.ok(
-    !/timingSafeEqual/.test(src.replace(/bearerMatches/g, "")) || /bearerMatches/.test(src),
-    "no hand-rolled comparison",
-  );
+  // Section 5 (S5-14): the check moved into one shared guard so a strength floor could not be
+  // added to some routes and not others. The guarantee is the same and is now asserted on the
+  // guard: a missing secret refuses, a wrong one is 401, the comparison is constant-time.
+  assert.match(src, /authorizeCron\(req\)/,
+    "the dispatcher must authenticate through the shared guard");
+  assert.ok(!/timingSafeEqual/.test(src), "no hand-rolled comparison in the route");
+  const guard = readFileSync("src/lib/cron/auth.ts", "utf8");
+  assert.match(guard, /if\s*\(!secret\)/, "a missing CRON_SECRET must refuse rather than run unauthenticated");
+  assert.match(guard, /bearerMatches\(/, "the secret must be compared with the constant-time helper, not ===");
+  assert.match(guard, /status:\s*503/);
+  assert.match(guard, /status:\s*401/);
 });
 
 test("C15-4 the dispatcher only ever reaches an allowlisted job", async () => {
@@ -110,7 +113,8 @@ test("C15-7 the jobs vercel.json still schedules are all still authenticated", (
   // Adding a dispatcher must not become a reason to loosen the jobs themselves.
   for (const job of ["invoices", "reminders", "sms", "late-fees", "platform-renewals", "platform-sync"]) {
     const src = readFileSync(`src/app/api/cron/${job}/route.ts`, "utf8");
-    assert.match(src, /bearerMatches\(/, `${job} does not check the bearer secret`);
-    assert.match(src, /CRON_SECRET/, `${job} reads no CRON_SECRET`);
+    // S5-14: the bearer check lives in the shared guard, which every route must call.
+    assert.match(src, /authorizeCron\(req\)/, `${job} does not authenticate its request`);
+    assert.match(src, /if\s*\(!auth\.ok\)/, `${job} does not refuse an unauthorised request`);
   }
 });
