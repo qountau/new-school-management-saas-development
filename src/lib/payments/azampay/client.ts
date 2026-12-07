@@ -215,9 +215,12 @@ async function apiCall<T>(
 
     return parsed as T;
   } catch (e) {
+    // FINDING S5-07: the method is the whole safety distinction. A GET polls state and can be
+    // safely repeated; a POST checkout is a mobile-money push, and repeating it delivers a second
+    // USSD/app prompt, i.e. charges the payer twice. The previous code checked only `retries > 0`,
+    // which was correct at the current call sites purely by accident of their default arguments.
     if (e instanceof AzamPayError) {
-      // Retry once on transient network errors for GET requests
-      if (retries > 0 && e.code === "network-error") {
+      if (method === "GET" && retries > 0 && e.code === "network-error") {
         return apiCall<T>(cfg, method, path, body, queryString, retries - 1);
       }
       throw e;
@@ -227,7 +230,9 @@ async function apiCall<T>(
       err.name === "AbortError" ? "Request timed out" : `AzamPay unreachable: ${err.message}`,
       "network-error",
     );
-    if (retries > 0) return apiCall<T>(cfg, method, path, body, queryString, retries - 1);
+    if (method === "GET" && retries > 0) {
+      return apiCall<T>(cfg, method, path, body, queryString, retries - 1);
+    }
     throw wrapped;
   } finally {
     clearTimeout(timer);

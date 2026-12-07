@@ -20,7 +20,7 @@
     "test:concurrency": "tsx --test tests/s8n/*.test.mjs",
     "test:migrations:populated": "node scripts/verify-migration-populated-upgrade.mjs",
     "test": "tsx --test tests/unit/*.test.mjs",
-    "test:db": "tsx --import ./tests/db/session-timezone.mjs --test tests/db/*.test.mjs || tsx --test tests/unit/*.test.mjs",
+    "test:db": "node ./tests/db/require-disposable-target.mjs && tsx --import ./tests/db/session-timezone.mjs --test tests/db/*.test.mjs",
     "test:auth": "tsx --import ./tests/storage/register.mjs --test tests/auth/*.test.mjs",
     "check:rls": "node scripts/check-rls.mjs",
     "audit:rls": "node scripts/audit-rls-writes.mjs",
