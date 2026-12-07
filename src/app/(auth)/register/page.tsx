@@ -15,7 +15,17 @@ export default async function RegisterPage() {
         <TextField name="full_name" label={t("auth.fullName")} required autoComplete="name" />
         <TextField name="email" type="email" label={t("auth.email")} required autoComplete="email" inputMode="email" />
         <TextField name="password" type="password" label={t("auth.password")} required autoComplete="new-password" hint={t("auth.passwordHint")} />
-        <CheckField name="accept" label={t("auth.accept")} />
+        <CheckField
+          name="accept"
+          label={t("auth.accept")}
+          hint={
+            <>
+              <Link href="/terms" className="text-brand underline" prefetch={false}>{t("legal.termsTitle")}</Link>
+              <span className="mx-1" aria-hidden>·</span>
+              <Link href="/privacy" className="text-brand underline" prefetch={false}>{t("legal.privacyTitle")}</Link>
+            </>
+          }
+        />
         <SubmitButton className="mt-2 h-10 w-full">{t("auth.createAccount")}</SubmitButton>
       </ActionForm>
       <p className="mt-6 text-center text-[13.5px] text-muted">
