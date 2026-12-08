@@ -127,10 +127,15 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
    // question from different code paths, so asking both distinguishes them.
    const card = await teacher.goto(`/students/${f.student_id}/report-card`).catch(() => null);
    const cardOk = card ? (await teacher.getByRole("article").count()) > 0 : false;
+   // The card's own content tells us WHICH door answered: the card renders for a school-wide
+   // caller and for a teacher of the class, and if only one of them yields the marks, the other
+   // is being used — which is exactly what the button must predict.
+   const cardText = cardOk ? (await teacher.getByRole("article").innerText()).replace(/\s+/g, " ").slice(0, 200) : "";
    throw new Error(
     `no "view report card" link on /students/${f.student_id} for the teacher.\n` +
     `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n` +
-    `  the card page itself renders an article: ${cardOk}\n  links: ${links}\n  body: ${body}`,
+    `  the card page itself renders an article: ${cardOk}\n  card: ${cardText}\n` +
+    `  links: ${links}\n  body: ${body}`,
    );
   }
  }
