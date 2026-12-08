@@ -186,3 +186,76 @@ that person being handed the child's records.
 
 `tsc` clean · `eslint` clean · unit and DB suites unchanged from cycle 1 (no code changed) ·
 production build serving.
+
+---
+
+## Cycle 3 — no new Critical, High or Medium
+
+Ground: the **cron layer against real data**, and the one account the earlier cycles never drove —
+the guardian-scoped member created by a claimed invitation.
+
+### Every scheduled route, with real writes present
+
+| route | wrong secret | no secret | 15-char secret (S5-C1-01's own scenario) | correct secret |
+|---|---|---|---|---|
+| all seven sweeps | **401** | **401** | **401** | see below |
+
+The 15-character case is worth naming: it was the exact condition that made S5-C1-01 a High, and it
+is now refused on `r2-cleanup` as well as on every other route.
+
+Live runs against a database holding a school, a pupil, an issued invoice and a payment:
+
+```
+invoices         200 {"status":"completed","invoices":0,"partial":false,"duration_ms":3}
+reminders        200 {"queued":0,"skipped":0,"suppressed":0,"partial":false}
+late-fees        200 {"penalties_applied":0,"schools":0,"partial":false}
+platform-renewals 200 {"lapsed":0,"renewals":{"renewals_created":0}}      (S5-C2-01 fix holding)
+platform-sync    503 {"error":"Platform payment provider is not configured"}
+sms              503 {"error":"SMS dispatch is not configured"}
+retention        200 {"success":true,"dry_run":true,"rows_would_affect":108,"steps":[…]}
+```
+
+`dispatch` behaves exactly as S5-01/S5-11 describe: POST-only (**GET → 405**), refuses without a
+secret (**401**), refuses any job outside the static allowlist (`.`, `../etc` → **400 Unknown job,
+allowed: [retention, r2-cleanup]**), and forwards each job's own status.
+
+### The heartbeat is honest, including about what has not run
+
+`ops_job_heartbeat()` reports all eight schedules; seven carry a real `last_run_at` after this
+cycle; **`platform-sync` reads `ran=false`** because its provider is not configured here. That is
+the S5-04 property working: a job that has not run looks unrun rather than healthy.
+
+### The guardian-scoped account (the account no earlier cycle drove)
+
+A member created by claiming an invitation, measured three ways:
+
+| measure | result |
+|---|---|
+| RLS row visibility | sees **one** pupil (`Amina`) of the two in the school, and **one** invoice |
+| SSRF-adjacent boundary | `has_permission(foreign school, 'students.view')` → **false** |
+| permission set | `my_permissions(school)` → **`[]`** |
+
+An empty permission set is the whole story: every `requireSchool(permission)` in the product
+redirects on `!can(ctx, perm)`, so this account cannot reach `/students`, `/finance/*`, `/settings`,
+`/staff`, `/audit`, `/reports` or `/files` by any route — and `/api/export/*` answers **401** because
+it holds neither `reports.export` nor the per-export permission. The guardian sees their child and
+nothing else.
+
+### Two probes that were wrong, and how they were caught
+
+Both are recorded because each nearly became a "pass":
+
+- A **bearer-invitation result** looked like a privilege escalation ("a stranger claiming an
+  invitation can see the pupil"). It is not: the token *is* the credential, and the claim is bounded
+  to one pupil with no staff permission. Measuring the permission set turned a suspected High into a
+  documented design property.
+- A **seeded session row did not authenticate**. Four cookie name variants, a Better-Auth-shaped
+  token and a real revoked token all returned `307` — the tell that the *fixture* was wrong, not the
+  guard. Better Auth signs the cookie (`token.signature`), so a hand-written `better_auth.session`
+  row can never authenticate; the check had to move to the permission set, which is the same gate
+  `requireSchool` consults.
+
+### Gate
+
+`tsc` clean · `eslint` clean · unit 513/513 · DB 867/867 (run at this cycle's start; no code
+changed during cycles 2–3) · production build serving all of the above.

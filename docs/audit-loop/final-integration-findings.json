@@ -1,7 +1,7 @@
 {
   "baseline": "73966dc",
   "section": "final-integration",
-  "cycles": 2,
+  "cycles": 3,
   "register": {
     "total": 79,
     "id_pinned": [
@@ -115,7 +115,8 @@
     "db": "867/867"
   },
   "cycles_without_findings": [
-    2
+    2,
+    3
   ],
   "cycle2": {
     "findings": 0,
@@ -128,5 +129,20 @@
       "language_precedence": "cookie > profile > school default, measured at all three levels",
       "guardian_invitation": "claim scoped to one pupil, one invoice, no permissions; replay refused 23514"
     }
+  },
+  "cycle3": {
+    "findings": 0,
+    "probes": {
+      "cron_auth": "all 7 sweeps 401 on wrong/short/absent secret; 15-char case (S5-C1-01) refused",
+      "cron_live": "invoices/reminders/late-fees/platform-renewals 200 with real data; platform-sync+sms 503 unconfigured",
+      "dispatch": "POST-only (GET 405), 401 without secret, static allowlist rejects ../etc with 400",
+      "heartbeat": "8 jobs reported; platform-sync honestly ran=false",
+      "guardian_scoped": "my_permissions(school)=[]; sees 1 of 2 pupils; foreign has_permission false; exports 401"
+    },
+    "probes_that_were_wrong": [
+      "bearer invitation looked like escalation but is a bounded capability",
+      "a seeded session row cannot authenticate (Better Auth signs the cookie)"
+    ],
+    "verdict": "clean"
   }
 }
