@@ -222,3 +222,178 @@ deliberate phrase `i-understand-this-database-is-disposable` to override. `/api/
 **Provider failure modes (scope item 3)** — apart from S5-C1-02. A storage failure inside
 `executeCleanup` marks the run `failed`, releases the lease and answers 500 with a fixed message; the
 AzamPay/BEEM timeouts are bounded by the same SDK/HTTP configuration.
+
+---
+
+## Cycle 2 — 2 findings, fixed and sabotage-verified
+
+### Method
+
+Same server, this time exercising the workers cycle 1 only sent requests at: the renewal sweep,
+the SMS dispatcher, and the two already-quiet sweeps (`invoices`, `reminders`, `late-fees`).
+
+**A note on method that mattered.** Each worker was first asked to do its job with the provider
+unconfigured, which is the state a misconfigured deployment is in. `invoices`, `reminders`,
+`late-fees` answered `200` with real tallies; `sms` answered `503 SMS dispatch is not configured`.
+One answered a bare `500`.
+
+---
+
+### S5-C2-01 — High — the renewal worker could never run its first statement
+
+**How it was found.**
+
+```
+$ curl -H 'Authorization: Bearer <CRON_SECRET>' http://127.0.0.1:3099/api/cron/platform-renewals
+{"error":"Renewal run failed"}   [500]
+$ tail -1 /tmp/s5c2.log
+[worker] execution failed { worker: 'platform-renewals', category: 'internal-failure' }
+```
+
+Every other sweep says *why*. This one said nothing, so the next step was to run its two statements
+by hand, in the exact order and roles the route uses.
+
+**Measured.** `asPlatformAdmin()` resolves the automation actor under `maintenance_service`, then
+`reset role` and `set local role authenticated` with the actor's identity claim, then calls:
+
+```
+mark_lapsed_subscriptions_past_due()   as the APPLICATION role
+run_subscription_renewals()            as maintenance_service
+```
+
+```
+1 actor:      OK {"user_id":"00000000-0000-4000-8000-000000000102"}
+2 app role:   OK
+3 claim:      OK
+4 mark_lapsed: ERR 42501 permission denied for function mark_lapsed_subscriptions_past_due
+```
+
+That is a *grant* refusal, not the function's own `Platform administrator access required` — which
+is how the two are told apart. Confirmed from the catalogue:
+
+```
+has_function_privilege('authenticated',       'mark_lapsed_subscriptions_past_due(date)') = false
+has_function_privilege('maintenance_service', 'mark_lapsed_subscriptions_past_due(date)') = true
+```
+
+**The misreading.** `20261203000050` (finding S2-013) fixed `run_subscription_renewals` and, in its
+own comment, recorded the other call as:
+
+```
+select public.mark_lapsed_subscriptions_past_due()   -- reachable
+```
+
+It was not. `20261203000038` had revoked it from `public, anon, authenticated` and granted it to
+`maintenance_service` only — and the route calls it as `authenticated`. The comment was an
+assumption that was never executed, and the route's catch-all `500` made it invisible.
+
+**Consequence.** No school has ever renewed automatically, and no lapsed subscription has ever been
+marked past due by the scheduled sweep. This is the S2-013 defect one layer over, with its own
+misreading preserved in the migration that fixed the other half.
+
+**First fix attempt, and why it was wrong.** I granted execute to `authenticated`. The route then
+worked (200, `lapsed` counted) — but the full DB gate went red in three places, and they were right:
+
+```
+not ok 74  R12-01 worker roles hold the least privilege they need
+not ok 80  subscription state can only be advanced by the platform, never by a tenant
+not ok 64  acceptance: subscription isolation
+```
+
+`mark_lapsed_subscriptions_past_due` was on the worker-lockdown list deliberately. Finding S1-017
+made the tenant read path read-only *precisely because* any tenant member could otherwise advance
+the platform's dunning clock at a moment of their choosing. The `is_platform_admin()` check inside
+the function kept it safe, but the architecture is worker-isolation, and weakening a listed control
+to make a route work is the wrong direction. **Measured permission was not a licence to change the
+contract.**
+
+**Correct fix.** The route moves to the worker role for *both* statements, which is the shape
+S2-013 already established one line below for `run_subscription_renewals`:
+
+```ts
+const lapsed = await asWorker("maintenance_service", (db) =>
+  db.query("select public.mark_lapsed_subscriptions_past_due() as n"));
+const renewals = await asWorker("maintenance_service", (db) =>
+  db.query("select public.run_subscription_renewals() as r"));
+```
+
+No grant changed. `authenticated` and `anon` remain unable to reach it; `asm_service` and
+`settlement_service` remain unable to reach it (measured). The `503 platform-actor-unavailable`
+distinction stays, since a deployment with no automation actor is still not a failed run.
+
+**Measured after:**
+```
+$ curl ... /api/cron/platform-renewals
+{"lapsed":0,"renewals":{"failed":0,"ran_at":"...","skipped":0,"renewals_created":0}} [200]
+```
+
+**Sabotage — both directions.**
+- Call moved back to the application role: the route answers `500` again and the test that asserts
+  both statements run under the worker role goes red.
+- Grant temporarily handed to `authenticated` (the wrong fix): the lockdown suite goes red and the
+  new "stays unreachable from the application role" assertion catches it.
+
+**Regression tests.** `tests/db/section5-cycle2-renewal-sweep.test.mjs` (6): both statements
+reachable from the worker role the route uses; a plain authenticated identity is refused from the
+app role (no grant) *and* from the worker role (the function's own `is_platform_admin()` refusal);
+`authenticated`/`anon` remain unable to reach it, so the lockdown cannot be weakened back; the
+sweep runs end to end as the route runs it; the route runs both statements under `asWorker`; and a
+deployment state is `503` while a genuine failure keeps its `500`.
+
+---
+
+### Items that produced no finding in cycle 2
+
+**SMS dispatch fails safe (scope item 3).** With Beem configured but unreachable, three queued
+messages went to `ambiguous` with `provider-outcome-unknown` and `delivery_started_at` set — never
+silently `failed`, never re-sent. The provider is hard-coded to `apisms.beem.africa` with a 15 s
+abort, so a substituted `BEEM_BASE_URL` is not a thing; the sandbox reaching it at all is not
+guaranteed, and that is recorded as a limit on this probe, not a result.
+
+**A worker killed mid-dispatch parks the outbox correctly.** Seeded rows were forced into
+`processing` with a 45-minute-old claim and then recovered by the next run. All five boundaries
+measured:
+
+| state | outcome |
+|---|---|
+| killed before the provider call, attempts 1 or 2 | `queued` again, no error (safe to retry) |
+| killed after the provider call began | `ambiguous`, `worker interrupted after provider attempt began` (never re-sent — a double SMS is worse than none) |
+| killed before the provider call, at the attempt cap (3) | `failed`, `attempt cap reached` |
+| killed after the provider call began, at the cap | still `ambiguous` |
+
+The first run of this probe appeared to break the distinction (all three rows `ambiguous`); the
+isolated re-run showed that was rows already at the attempt cap, not the recovery logic. Recorded
+because the first reading was wrong and the correction is the point.
+
+### S5-C2-02 — Low — a heartbeat regression test failed because the feature had been used
+
+**How it was found.** The full DB gate after cycle 2 went red on
+`S5C3-26 a job that has never written a run reads as absent, not fresh`:
+
+```
++ 2026-12-08T09:21:35.235Z      (actual)   - null (expected)
+```
+
+The test asserted that the real job name `sms` has `last_run_at = null`, and it did not — because
+it held five `ok` rows. Nothing had gone wrong with the product; the SMS worker had simply been
+invoked, by my own cycle-1 probing on the same database (`ops_scheduled_job_runs` showed a single
+afternoon of runs for `sms`, `platform-renewals`, `invoices`, `reminders`, `late-fees`).
+
+**Why it matters.** This test is red for anyone who has ever run the cron by hand against their
+test database, and red on any environment that schedules it. It uses the journal it is testing.
+
+**Fix.** The test works in its own names and its own transaction: a test-only job name must be
+absent from the heartbeat, the real schedules must still be enumerated (so the assertion cannot
+pass by the reader being broken), and it rolls back. The file's `before` hook comment now says why
+it cleans only its own rows.
+
+**Sabotage.** Emptying `ops_scheduled_job_runs` for the real jobs makes the original assertion pass,
+which is the point: the old test measured the fixture, not the property. The replacement fails if
+the heartbeat stops enumerating schedules at all.
+
+---
+
+**The other sweeps run (scope items 1 and 3).** `invoices` 200 with a tally, `reminders` 200 with
+counts, `late-fees` 200, `retention` live 200 with per-step row counts, and all of them refuse a
+wrong or missing secret before doing any of it. The six sweep routes are GET-only, so a POST is
+`405` — the dispatcher could not reach them even if its table changed.

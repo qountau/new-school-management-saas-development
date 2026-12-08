@@ -16,14 +16,23 @@ export async function GET(req: NextRequest) {
   
   try {
     const r = await recordJobRun("platform-renewals", () => asPlatformAdmin(async (c, asWorker) => {
-      // Persist the dunning transition here, with platform authority — tenants can
-      // only read their subscription state (check_school_subscription is read-only).
-      const lapsed = await c.query<{ n: number }>("select public.mark_lapsed_subscriptions_past_due() as n");
-      // S2-013: run_subscription_renewals() is a WORKER contract. It used to be
-      // called in the application role, where maintenance_service (the role this
-      // route assumes) has no grant — so the sweep raised 42501 on every scheduled
-      // run and no school ever renewed. Call it under the worker role, keeping the
-      // automation actor's identity claim so is_platform_admin() still holds.
+      // S5-C2-01: BOTH statements are worker contracts, and both must run under the worker
+      // role while carrying the automation actor's identity claim.
+      //
+      // mark_lapsed_subscriptions_past_due() was being called in the APPLICATION role, where
+      // it is deliberately not granted (the worker lockdown suite requires that every worker
+      // RPC be unreachable from `authenticated`, so that a compromised app user cannot advance
+      // the platform's dunning clock). It therefore raised 42501 on every scheduled run and
+      // the route answered a bare 500: no subscription was ever marked past due by the sweep.
+      // 20261203000050 fixed run_subscription_renewals for exactly this reason and recorded
+      // this call as "reachable" without running it.
+      //
+      // The grant stays where the lockdown expects it (maintenance_service only); the route
+      // moves to the worker role, which is the shape S2-013 already established for the
+      // renewal statement one line below.
+      const lapsed = await asWorker("maintenance_service", (db) =>
+        db.query<{ n: number }>("select public.mark_lapsed_subscriptions_past_due() as n"),
+      );
       const renewals = await asWorker("maintenance_service", (db) =>
         db.query<{ r: unknown }>("select public.run_subscription_renewals() as r"),
       );
@@ -32,6 +41,23 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(r);
   } catch (e) {
     logWorkerFailure("platform-renewals",e);
+    // S5-C2-01: a missing platform administrator is a DEPLOYMENT state, not a failed run, and an
+    // operator acts on it differently -- this is the distinction every other scheduled route
+    // already makes ("SMS dispatch is not configured" 503). Before this, a sweep that could not
+    // even start its first statement answered a bare 500 on every scheduled run for weeks and
+    // nobody could tell that from "the renewal job is broken".
+    const code = (e as { code?: string }).code;
+    const sqlstate = code ?? (e as { cause?: { code?: string } }).cause?.code;
+    const notConfigured =
+      (e instanceof Error && /platform administrator is configured/i.test(e.message)) ||
+      sqlstate === "42501" ||
+      sqlstate === "42703";
+    if (notConfigured) {
+      return NextResponse.json(
+        { error: "Renewal sweep is not available in this deployment", category: "platform-actor-unavailable" },
+        { status: 503 },
+      );
+    }
     return NextResponse.json({ error: "Renewal run failed" }, { status: 500 });
   }
 }

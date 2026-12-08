@@ -30,7 +30,7 @@ Column meanings:
 | `/api/cron/platform-sync` | AzamPay timeout on status query | order stays claimed, lease expires, retried next run; classified as pending/uncertain | `[platform-reconcile] order failed` with `category` | log | `section5-cycle2-azampay-failure-modes.test.mjs` |
 | `/api/cron/platform-sync` | token cleanup fails | logged; reconciliation proceeds | `logWorkerFailure("platform-sync-cleanup")` | log | source (S2-024) |
 | `/api/cron/platform-sync` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
-| `/api/cron/platform-renewals` | job never runs | heartbeat `stale` | run log | heartbeat | cycle 3 |
+| `/api/cron/platform-renewals` | job never runs | heartbeat `stale`; or **503** `platform-actor-unavailable` on every run | run log | heartbeat | cycle 3; S5-C2-01 |
 | `/api/cron/invoices` | job never runs | heartbeat `stale` | `auto_invoice_runs` | heartbeat | cycle 1 |
 | `/api/cron/invoices` | failed to bill SOME schools | **207**, counts in the body | `worker-partial-failure` + `auto_invoice_runs.status='failed'` | log + heartbeat | S5-16. NOTE the disagreement S5-16 closed: the RPC already wrote `failed` to `auto_invoice_runs` while the route answered 200 |
 | `/api/cron/retention` | purge fails | 5xx; lease released; retried | `retention_runs.status` | heartbeat | cycle 1 |
@@ -88,6 +88,7 @@ fails the gate):
 | `cron-secret-weak` | `src/lib/cron/auth.ts` | `CRON_SECRET` is shorter than 32 characters (503) |
 | `cron-unauthorized` | `src/lib/cron/auth.ts` | the bearer credential does not match (401) |
 | `worker-partial-failure` | late-fees route | the sweep ran but failed for some schools (207) |
+| `platform-actor-unavailable` | platform-renewals route | the deployment has no platform automation actor, or the sweep's statements are not reachable from the roles the route uses (503). S5-C2-01: this used to be a bare 500, indistinguishable from a failed run, which is how a sweep that could never start stayed invisible |
 
 Stored (not logged) outcome vocabulary, in `platform_order_events` and the settlement tables:
 `provider-transport-uncertain`, `provider-outcome-unknown`, `provider-unreachable`,

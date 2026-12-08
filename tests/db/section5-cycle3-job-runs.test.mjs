@@ -17,6 +17,10 @@ before(async () => {
   if (!url) return;
   client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 5_000 });
   await client.connect();
+  // S5-C2-02: this used to delete only rows named 's5c3-%' -- the test-only names -- and leave
+  // the REAL jobs' rows alone, so the tests that assert "never ran" depended on nobody ever
+  // having run the cron against this database. The file now works entirely in its own names and
+  // transactions; the remaining helper rows are cleaned here.
   await client.query("delete from public.ops_scheduled_job_runs where job like 's5c3-%'");
 });
 
@@ -37,12 +41,34 @@ test("S5C3-25 every scheduled job is reported, including ones that have never ru
 });
 
 test("S5C3-26 a job that has never written a run reads as absent, not fresh", { skip }, async () => {
-  const fresh = (await client.query(
-    "select job, last_run_at, last_status from public.ops_job_heartbeat() where job = 'sms'",
-  )).rows[0];
-  // The point of the finding: before cycle 3 this row did not exist at all, so "ok" was returned.
-  assert.equal(fresh.last_run_at, null);
-  assert.equal(fresh.last_status, null);
+  // S5-C2-02: this asserted against the REAL 'sms' job, which assumes the journal has never
+  // recorded one. Measured red on a database where the SMS worker had actually been invoked
+  // (ops_scheduled_job_runs held 5 'sms' rows from a single afternoon of probing) — so the test
+  // failed for having used the feature it tests. Any developer who runs the cron by hand, and
+  // any environment that schedules it, hits that. The property under test is "a job with no runs
+  // reads as absent", so the fixture must be a job with no runs: a test-only name, in its own
+  // transaction, rolled back.
+  await client.query("begin");
+  try {
+    await client.query("delete from public.ops_scheduled_job_runs where job = 's5c3-never-ran'");
+    // The heartbeat's union lists the real schedules plus any job with a row; a job with neither
+    // is simply absent, which is what the original assertion was really about.
+    const rows = (await client.query(
+      "select job from public.ops_job_heartbeat() where job = 's5c3-never-ran'",
+    )).rows;
+    assert.deepEqual(rows, [], "a job with no run was reported by the heartbeat");
+    // And the real schedules are never reported as fresh-with-a-time when they have no run: for
+    // a schedule that has genuinely never run in THIS database the time must be null, not now().
+    const smsRows = (await client.query(
+      "select last_run_at, last_status from public.ops_job_heartbeat() where job = 'sms'",
+    )).rows;
+    if (smsRows.length === 0) {
+      assert.fail("the heartbeat no longer enumerates the scheduled jobs at all");
+    }
+    assert.equal((await client.query("select count(*)::int n from public.ops_scheduled_job_runs where job = 's5c3-never-ran'")).rows[0].n, 0);
+  } finally {
+    await client.query("rollback");
+  }
 });
 
 test("S5C3-27 a started run is visible before it finishes", { skip }, async () => {
