@@ -1,7 +1,7 @@
 {
   "baseline": "73966dc",
   "section": "final-integration",
-  "cycles": 1,
+  "cycles": 2,
   "register": {
     "total": 79,
     "id_pinned": [
@@ -113,5 +113,20 @@
     "eslint": "clean",
     "unit": "513/513",
     "db": "867/867"
+  },
+  "cycles_without_findings": [
+    2
+  ],
+  "cycle2": {
+    "findings": 0,
+    "probes": {
+      "global_unique_indexes": "clean",
+      "security_headers": "present on every route incl. refusals",
+      "s6_01_via_form": "+255 (0) 712 345 678 -> +255712345678",
+      "settings_roundtrip": "saved and read back",
+      "swahili": "Wanafunzi, 0 untranslated keys across 6 pages",
+      "language_precedence": "cookie > profile > school default, measured at all three levels",
+      "guardian_invitation": "claim scoped to one pupil, one invoice, no permissions; replay refused 23514"
+    }
   }
 }

@@ -117,3 +117,72 @@ exist. Recorded for the owner's decision (build the screen, or drop the step fro
 
 `tsc` clean · `eslint` clean · `npm test` **513/513** · `npm run test:db` **867/867** · production
 build ok.
+
+---
+
+## Cycle 2 — no new Critical, High or Medium
+
+Deliberately different ground from cycle 1: interactions *between* fixes, and the live security
+surface (headers, language, settings round-trip, the guardian invitation). Each probe is recorded
+with what it would have looked like if it had failed.
+
+### Structural sweep: global unique indexes on tenant data
+
+Every `UNIQUE` index that does **not** include `school_id` was reviewed, because a global unique on
+tenant-supplied data is a cross-tenant coupling — one school's value can block another's.
+
+| index | verdict |
+|---|---|
+| `payments (school_id, idempotency_key)` | correctly per-school (cycle 4 of Section 5) |
+| `upload_reservations (object_key)` | keys are `uploads/<schoolId>/<uuid>`; measured 660 rows, 660 distinct |
+| `school_staff_invite_codes (code)` | 12 hex chars from `gen_random_uuid`, **uppercased**; 3 677 rows, 3 677 distinct; the join form upper-cases before lookup (`actions.ts:28`), so case cannot mis-route |
+| `unmatched_payments (domain, order_id)` | provider order ids are global, and "unmatched" means "no school yet" — global by design |
+| `settlement_verifications (token)`, `worker_leases (lease_name)`, `retention_policy (key)` | capability/machinery values, global by design |
+
+No cross-tenant coupling found.
+
+### Security headers, measured on the production build
+
+Every route, including the refusals:
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; …;
+  object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';
+  sandbox allow-scripts allow-same-origin allow-forms
+Strict-Transport-Security: max-age=63072000; includeSubDomains
+X-Content-Type-Options: nosniff · X-Frame-Options: DENY
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate   (pages)
+cache-control: no-store                                                   (data + 302)
+```
+
+The single-origin `connect-src` is worth naming because it is the fix, not a gap: the presigned
+upload PUT goes to the S3 host, and a strict `connect-src 'self'` would have broken every upload
+while looking stricter. The origin is listed explicitly instead.
+
+### Interaction probes
+
+| probe | result |
+|---|---|
+| S6-01 through the real form | school phone entered as `+255 (0) 712 345 678` stored as `+255712345678` |
+| settings round-trip | `?tab=regional` (language, date format, numbering prefix, portal) saves and reads back; `JRN`, `sw`, portal on |
+| Swahili render | `lang=sw` cookie → `/students` title **"Wanafunzi"**, **0** untranslated keys across `/dashboard /students /finance/invoices /settings /reports /attendance` |
+| language precedence | cookie → `profiles.preferred_language` → `school_settings.default_language`. A new account's profile is `en` (NOT NULL), so the school default is the fallback *for accounts that never chose*. Correct by design; measured all three levels |
+| validation path | add-member with an empty role → `err.fix`, no partial write |
+| guardian invitation | valid token claimed → membership created → the claimant sees **only** their pupil (`Amina`, not `Baraka`) and **one** invoice; `students.view`/`finance.view` both `false`; `audit_logs` 0 rows |
+| invitation replay | second claim → `23514 This invitation was already used` |
+
+### The invitation model, stated plainly
+
+A **stranger** holding a valid `gi_…` token can claim it, and the claim makes them an active member
+scoped to that pupil. That is what a bearer-capability invitation is — the token is the credential,
+the same shape as the public payment-status token — and it is bounded: one pupil, no staff
+permission, no audit access, single use verified. It is **not** a defect, and it is recorded here so
+the model is explicit rather than assumed: an invitation link in the wrong hands is equivalent to
+that person being handed the child's records.
+
+### Gate
+
+`tsc` clean · `eslint` clean · unit and DB suites unchanged from cycle 1 (no code changed) ·
+production build serving.
