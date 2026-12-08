@@ -20,7 +20,12 @@
  *     1. bands are closed [min, max] and may not even share an endpoint, so the
  *        stored data has no gaps the school did not intend; and
  *     2. the lookup picks the band with the highest min the percentage has reached,
- *        so 79.5 belongs to B — the band a headmaster would say it belongs to.
+ *        so 79.5 belongs to B — the band a headmaster would say it belongs to. The
+ *        consequence, stated because it is a decision and not an accident: a pupil
+ *        must REACH a band's lower bound to earn it. Under A 80-100 / B 70-79 / C 0-69,
+ *        69.5 earns C, because 70 has not been reached. Measured in
+ *        tests/audit/sweep-3-grading-edges.mjs along with the SQL function, which
+ *        grades the same way.
  */
 
 export type GradeBand = { name: string; min: number; max: number; description?: string | null };
