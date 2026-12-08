@@ -44,7 +44,7 @@ chart beside it — the system reports success in every case.
 | S6-18 | Medium | Registration collected consent to a terms of use and privacy notice that both returned 404 | 13 | fixed |
 | S6-19 | Medium | A reversed payment froze the invoice: no payment plan possible, 100% still outstanding | 15 | fixed |
 | S6-20 | High | The finance page took 4–7 s at the plan ceiling: money policies called permission functions per row | 16 | fixed |
-| S6-20-note | info | A "tidy-up" of `is_guardian_of` would have made every teacher a guardian (caught, not shipped) | 16 | not shipped |
+| S6-20-note-no-guardian-tidyup | info | A "tidy-up" of `is_guardian_of` would have made every teacher a guardian (caught, not shipped) | 16 | not shipped |
 | S6-21 | Low | A dead constants file offered a payment method the database rejects, and a region list six years stale | 17 | fixed |
 | S6-22 | Medium | Two `enrollStudentAction`s; the rendered dialog imported the weaker one, which ignored the school | 17 | fixed |
 | S6-23 | Low | A second, weaker expense-void server action: a callable endpoint with no button | 17 | fixed |
@@ -52,11 +52,18 @@ chart beside it — the system reports success in every case.
 | S6-25 | Medium | Fixtures leaked capacity counters, orphaned schools and unmappable identities; the suite only passed on its own leftovers | 17 | fixed (fixtures) |
 | S6-26 | info | The audit deleted half an identity and broke the database it was measuring | 17 | fixed by the audit, caught by an existing test |
 | S6-27 | High | A payment could commit into a month that was closed while it was in flight | 18 | fixed |
-| S6-27-note | info | The obvious second half of the fix was impossible; the draft would have dropped invoice immutability | 18 | not shipped |
+| S6-27-note-no-date-moves | info | The obvious second half of the fix was impossible; the draft would have dropped invoice immutability | 18 | not shipped |
 | S6-28 | Medium | The payments CSV a bursar totals overstated the money held: refunded receipts shipped at full value | 19 | fixed |
-| S6-28-note | info | `better_auth."user".id` is text and `auth.users.id` is uuid; the identity assertion is directional | 19 | recorded |
+| S6-28-note-text-uuid | info | `better_auth."user".id` is text and `auth.users.id` is uuid; the identity assertion is directional | 19 | recorded |
 | S6-29 | info | Suspected divergent overdue predicate between the parent card and the school dashboard | 20 | not a defect — measured, all agree |
 | S6-30 | info | Void refuses a fully refunded invoice; the correction it points at demonstrably clears it | 21 | not a defect — measured both halves |
+| S6-05-note | info | Navigation/authorization cross-check found no exposure; records one false positive | 2 | recorded |
+| S6-07-note | info | PWA offline shell verified by driving the shipped service worker: no finding | 4 | recorded |
+| S6-10-note | info | Two defects introduced by my own fix, both caught by the test rather than shipped | 6 | recorded |
+| S6-12-confirmed-ok | info | Attendance invariants that were already sound, confirmed by measurement | 8 | recorded |
+| S6-13-latent | Low | report_card() has no caller in the application | 9 | fixed |
+| S6-10-note-timetable | info | Timetable teacher/class/room overlap protection confirmed by measurement, not by reading | 10 | recorded |
+| S6-19-note-void-policy | info | void_invoice refuses an invoice whose only payment was reversed — recorded as a policy question, not fixed | 15 | recorded |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
