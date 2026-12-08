@@ -126,6 +126,9 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
    const body = full.length > 320 ? `…${full.slice(-320)}` : full;
    const links = (await teacher.getByRole("link").allInnerTexts()).map((s) => s.trim()).filter(Boolean).join(" | ");
    const paragraphs = await teacher.locator("article, main, p").count();
+   // The markup, not the text: an element that renders empty is invisible to innerText but
+   // obvious in the HTML (a skeleton, a null, or a tag cut short by a streamed error).
+   const mainHtml = (await teacher.locator("main").first().innerHTML().catch(() => "")).replace(/\s+/g, " ").slice(-700);
    // Is the CLAIM the problem, or only the button? The card and the button answer the same
    // question from different code paths, so asking both distinguishes them.
    // Did the page settle? The shell is streamed first and the content replaces the Suspense
@@ -143,9 +146,9 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
    const cardText = cardOk ? (await teacher.getByRole("article").innerText()).replace(/\s+/g, " ").slice(0, 200) : "";
    throw new Error(
     `no "view report card" link on /students/${f.student_id} for the teacher.\n` +
-    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n` +
+    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n  settled: ${settled}\n` +
     `  the card page itself renders an article: ${cardOk}\n  card: ${cardText}\n` +
-    `  links: ${links}\n  body: ${body}`,
+    `  links: ${links}\n  body: ${body}\n  main-tail: ${mainHtml}`,
    );
   }
  }
