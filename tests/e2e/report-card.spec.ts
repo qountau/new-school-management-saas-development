@@ -114,7 +114,20 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
  // The button follows the claim, not the permission: on a pupil in their class it is offered,
  // on a pupil in a class they do not teach it is not, even though they hold results.view.
  await teacher.goto(`/students/${f.student_id}`);
- await expect(teacher.getByRole("link",{name:/view report card/i})).toBeVisible();
+ {
+  // If this fails, say WHAT the page was. "element(s) not found" does not distinguish a hidden
+  // button from a refused page, a server error, or a language change — and each has a different
+  // cause. The refusal copy is the discriminator: the card page renders it when it declines.
+  const link = teacher.getByRole("link",{name:/view report card/i});
+  if (!(await link.isVisible().catch(() => false))) {
+   const body = (await teacher.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 500);
+   const paragraphs = await teacher.locator("article, main, p").count();
+   throw new Error(
+    `no "view report card" link on /students/${f.student_id} for the teacher.\n` +
+    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n  body: ${body}`,
+   );
+  }
+ }
  await teacher.goto(`/students/${outsider.id}`);
  await expect(teacher.getByRole("link",{name:/view report card/i})).toHaveCount(0);
  await teacher.close();
