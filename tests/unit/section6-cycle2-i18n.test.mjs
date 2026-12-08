@@ -31,9 +31,11 @@ test("S6C2-5 both dictionaries have exactly the same keys", () => {
   // untranslated placeholder and button); +25 in cycle 13 (legal.* — the terms of use and privacy
   // notice that registration asks consent to, which did not exist); +1 in the Section 2 owner
   // decisions (err.gatewayOrderOpen — the refusal when a pupil already has an open payment
-  // request for a different amount, so the wrong link is never shown). Raise this number only
-  // together with the keys that justify it.
-  assert.equal(ek.length, 1047, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
+  // request for a different amount, so the wrong link is never shown). +29 in FI-02 (rc.* — the
+  // report card: its title, print and back actions, pupil/period labels, the column headings, the
+  // overall figures, the cohort and tie-rule sentences, and the two refusal messages). Raise this
+  // number only together with the keys that justify it.
+  assert.equal(ek.length, 1076, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
 });
 
 test("S6C2-6 no Swahili value is empty or still English", () => {

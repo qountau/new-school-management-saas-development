@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText, UserPlus, Pencil } from "lucide-react";
+import { FileText, UserPlus, Pencil, ScrollText } from "lucide-react";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ActionDialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/Form";
 import { Avatar, EmptyState, Metric, Section, Tabs } from "@/components/ui/Blocks";
 import { getStudent, studentAttendance, studentDocuments, studentGuardians, studentHistory, STUDENT_STATUSES } from "@/dal/students";
 import { studentResults } from "@/dal/exams";
+import { canOpenReportCard } from "@/dal/report-cards";
 import { filesForStudent } from "@/dal/files";
 import { studentFinance } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
@@ -43,6 +44,9 @@ export default async function StudentProfile({ params, searchParams }: { params:
     documents: can(ctx, "documents.view"),
     history: can(ctx, "students.view"),
   };
+  // FI-02: shown only when the caller can actually open this pupil's card — a school-wide results
+  // remit, the pupil's own family, or a teacher assigned to the pupil's class.
+  const canViewReportCard = await canOpenReportCard(ctx, id, isFamily);
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") && allowed[sp.tab as Tab] ? (sp.tab as Tab) : "overview";
   const name = fullName(student);
@@ -63,6 +67,11 @@ export default async function StudentProfile({ params, searchParams }: { params:
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canViewReportCard && (
+            <Link href={`/students/${id}/report-card`} className="btn btn-secondary no-print">
+              <ScrollText className="size-4" aria-hidden /> {t("rc.view")}
+            </Link>
+          )}
           {can(ctx, "students.update") && !student.class_id && <EnrollDialog studentId={id} years={years} classes={classes} />}
           {can(ctx, "finance.record_payment") && <Link href={`/finance/payments/new?student=${id}`} className="btn btn-primary">{t("dash.recordPayment")}</Link>}
           {can(ctx, "students.archive") && (

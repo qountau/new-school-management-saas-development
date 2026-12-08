@@ -58,7 +58,18 @@ const CLEAN = [
  * stop these tests measuring the thing they were written for. They sit in their own class, which is
  * also the class-scoping case in its own right.
  */
-/** Call report_card as the real actor, so RLS and the RPC's own check both apply. */
+/**
+ * Call report_card as the real actor, so RLS and the RPC's own check both apply.
+ *
+ * FI-02 note: this fixture's actor holds `results.view` alone, and since
+ * 20261206000001_report_card_boundary.sql the school-wide door also requires a school-wide results
+ * remit (`academics.manage`, `students.update` or `members.manage`) on top of it. `results.view` on
+ * its own is what a teacher holds, and a teacher may only read pupils in their assigned classes, so
+ * this actor was — under the old guard — a reader of every pupil in any school. The role below is
+ * granted exactly that remit, so these tests keep measuring ranking, ties and cohort scoping rather
+ * than being answered by a permission refusal. The teacher-vs-remit boundary itself is proved in
+ * report-card-boundary.test.mjs.
+ */
 async function card(studentId) {
   const c = await pool.connect();
   try {
@@ -88,7 +99,8 @@ before(async () => {
   await pool.query(`insert into public.roles (id,school_id,key,name) values ($1,$2,'s6_rank','Ranking')`, [ROLE, SCHOOL]);
   await pool.query(
     `insert into public.role_permissions (school_id,role_id,permission_id)
-     select $1,$2,p.id from public.permissions p where p.key in ('results.view','results.enter_marks','results.approve')`,
+     select $1,$2,p.id from public.permissions p
+      where p.key in ('results.view','results.enter_marks','results.approve','academics.manage')`,
     [SCHOOL, ROLE]);
   const mem = (await pool.query(`insert into public.school_memberships (school_id,user_id,status) values ($1,$2,'active') returning id`, [SCHOOL, USER])).rows[0].id;
   await pool.query(`insert into public.membership_roles (school_id,membership_id,role_id) values ($1,$2,$3)`, [SCHOOL, mem, ROLE]);

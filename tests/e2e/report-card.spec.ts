@@ -1,0 +1,116 @@
+import {expect,test} from "@playwright/test";
+import {E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_ROLE_PASSWORD,E2E_ROLE_USERS} from "./fixture";
+import {login,query,schoolFixture} from "./helpers";
+
+// FI-02 / Section 7 — the report card in a real browser.
+//
+// Walks the path the brief describes: open the student profile, click "View report card", see the
+// marks, print. Also walks the paths it warns about: a teacher opening a pupil outside their
+// classes, and a parent editing the URL to another family's child.
+
+/**
+ * A parent only reaches a pupil page after claiming the school's single-use invitation (an
+ * unclaimed parent is redirected to /join), so this spec cannot assume another spec ran first.
+ * The token is single-use: it is spent only when the guardian is still unlinked.
+ */
+async function signInAsParent(page:import("@playwright/test").Page){
+ await login(page,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD);
+ const [guardian]=await query<{user_id:string|null}>(`select g.user_id from public.guardians g
+   join public.schools s on s.id=g.school_id
+   where s.name='Browser Acceptance School' and g.email=$1`,[E2E_PARENT_EMAIL]);
+ if(guardian?.user_id)return;
+ await page.goto(`/claim?token=${E2E_GUARDIAN_TOKEN}`);
+ await page.getByRole("button",{name:/link child/i}).click();
+ await expect(page).toHaveURL(/\/dashboard/,{timeout:30_000});
+}
+
+test("owner opens the report card from the student profile, sees the marks, and print hides the shell",async({browser})=>{
+ const f=await schoolFixture();
+ const page=await browser.newPage();
+ await login(page,E2E_EMAIL,E2E_PASSWORD);
+ await page.goto(`/students/${f.student_id}`);
+
+ // The button is on the profile and names the feature, not a permission.
+ const view=page.getByRole("link",{name:/view report card/i});
+ await expect(view).toBeVisible();
+ await view.click();
+ await expect(page).toHaveURL(new RegExp(`/students/${f.student_id}/report-card`));
+
+ // The card shows the pupil, the class, the period and the mark that was seeded for them.
+ await expect(page.getByRole("article")).toContainText("Claim Child");
+ await expect(page.getByRole("article")).toContainText("E2E Standard 1");
+ await expect(page.getByRole("article")).toContainText("E2E 2026");
+ await expect(page.getByRole("article")).toContainText("E2E Term 1");
+ const table=page.getByRole("table");
+ await expect(table).toContainText("E2E Mathematics");
+ await expect(table).toContainText("68");
+ // Two pupils were assessed in this class, so the position is out of two and the cohort is stated.
+ await expect(table).toContainText("1/2");
+ await expect(page.getByRole("article")).toContainText("2 pupils were assessed");
+
+ // Printing: the shell's sidebar and top bar are marked no-print, and the stylesheet hides them.
+ await page.emulateMedia({media:"print"});
+ await expect(page.locator("aside.sidebar")).toBeHidden();
+ await expect(page.locator("header.no-print").first()).toBeHidden();
+ await expect(page.getByRole("button",{name:/print report card/i})).toBeHidden();
+ // The document itself survives the print stylesheet.
+ await expect(page.getByRole("article")).toBeVisible();
+ await expect(page.getByRole("table")).toContainText("E2E Mathematics");
+ await page.emulateMedia({media:"screen"});
+ await page.close();
+});
+
+test("a parent sees their child's card and cannot reach another family's child by editing the URL",async({browser})=>{
+ const f=await schoolFixture();
+ // A second family in the same school: a pupil who is not this parent's child.
+ const [stranger]=await query<{id:string}>(`insert into public.students(school_id,first_name,last_name,gender,date_of_birth)
+   values($1,'Other','Family','male','2018-04-04') returning id`,[f.school_id]);
+ await query("insert into public.student_enrollments(school_id,student_id,academic_year_id,class_id,stream_id) values($1,$2,$3,$4,$5)",
+   [f.school_id,stranger.id,f.year_id,f.class_id,f.stream_id]);
+
+ const page=await browser.newPage();
+ await signInAsParent(page);
+ await page.goto(`/students/${f.student_id}`);
+ await page.getByRole("link",{name:/view report card/i}).click();
+ await expect(page.getByRole("article")).toContainText("Claim Child");
+ await expect(page.getByRole("article")).toContainText("E2E Mathematics");
+
+ // Tampering: same school, another family's child. The database refuses before the page renders,
+ // and the page does not confirm the pupil exists.
+ await page.goto(`/students/${stranger.id}/report-card`);
+ await expect(page.getByRole("article")).toHaveCount(0);
+ await expect(page.getByText("E2E Mathematics")).toHaveCount(0);
+ await expect(page.getByText(/not found/i)).toBeVisible();
+ await page.close();
+});
+
+test("a teacher reaches only the pupils in assigned classes and is refused the rest",async({browser})=>{
+ const f=await schoolFixture();
+ // A pupil in a class the teacher is not assigned to.
+ const klass=(await query<{id:string}>(`insert into public.classes(school_id,name,level_group,level_order) values($1,'E2E Standard 2','primary',2) returning id`,[f.school_id]))[0].id;
+ const [outsider]=await query<{id:string}>(`insert into public.students(school_id,first_name,last_name,gender,date_of_birth)
+   values($1,'Outside','Class','female','2018-05-05') returning id`,[f.school_id]);
+ await query("insert into public.student_enrollments(school_id,student_id,academic_year_id,class_id) values($1,$2,$3,$4)",[f.school_id,outsider.id,f.year_id,klass]);
+
+ const teacher=await browser.newPage();
+ await login(teacher,E2E_ROLE_USERS.teacher,E2E_ROLE_PASSWORD);
+
+ // Their own class: the card renders, including marks for a pupil they are not the class teacher of
+ // but do teach (the assignment covers the class).
+ await teacher.goto(`/students/${f.student_id}/report-card`);
+ await expect(teacher.getByRole("article")).toContainText("Claim Child");
+ await expect(teacher.getByRole("article")).toContainText("E2E Mathematics");
+
+ // Another class: refused, and nothing from the card is on the page.
+ await teacher.goto(`/students/${outsider.id}/report-card`);
+ await expect(teacher.getByRole("article")).toHaveCount(0);
+ await expect(teacher.getByText("E2E Mathematics")).toHaveCount(0);
+
+ // The button follows the claim, not the permission: on a pupil in their class it is offered,
+ // on a pupil in a class they do not teach it is not, even though they hold results.view.
+ await teacher.goto(`/students/${f.student_id}`);
+ await expect(teacher.getByRole("link",{name:/view report card/i})).toBeVisible();
+ await teacher.goto(`/students/${outsider.id}/report-card`);
+ await expect(teacher.getByRole("link",{name:/view report card/i})).toHaveCount(0);
+ await teacher.close();
+});

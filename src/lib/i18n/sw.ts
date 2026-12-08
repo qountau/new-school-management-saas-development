@@ -165,6 +165,18 @@ export const sw: Record<keyof typeof en, string> = {
   "exam.saveMarks": "Hifadhi alama", "exam.marksSaved": "Alama zimehifadhiwa", "exam.marksRejected": "Baadhi ya alama zimekataliwa. Angalia hali ya mtihani na kiwango cha alama.",
   "exam.noMarks": "Hakuna alama zilizoingizwa.", "exam.noStudents": "Hakuna wanafunzi wanaosoma somo hili", "exam.noStudentsHint": "Wanafunzi waliosajiliwa katika darasa linalofundisha somo hili pekee ndio wanaoorodheshwa.",
   "exam.readOnlyTitle": "Alama zimefungwa", "exam.readOnlyHint": "Mtihani huu si tena rasimu, kwa hiyo alama zake hazibadilishwi.", "exam.marks": "Alama", "exam.rank": "Nafasi",
+
+  // report card (FI-02)
+  "rc.title": "Kadi ya matokeo", "rc.view": "Ona kadi ya matokeo", "rc.print": "Chapisha kadi ya matokeo", "rc.backToStudent": "Rudi kwa mwanafunzi",
+  "rc.period": "Kipindi cha matokeo", "rc.pupil": "Mwanafunzi", "rc.admission": "Namba ya usajili", "rc.class": "Darasa", "rc.issued": "Imetolewa",
+  "rc.subject": "Somo", "rc.marksObtained": "Alama", "rc.outOf": "kati ya", "rc.percent": "Asilimia", "rc.position": "Nafasi",
+  "rc.overall": "Jumla", "rc.total": "Jumla ya alama", "rc.percentage": "Asilimia ya jumla", "rc.rank": "Nafasi darasani", "rc.of": "kati ya",
+  "rc.cohort": "Wanafunzi {n} walipimwa. Walio na asilimia sawa wana nafasi moja.",
+  "rc.noCohort": "Hakuna darasa lililopatikana kwa kipindi hiki, kwa hiyo nafasi haionyeshwi.",
+  "rc.noMarks": "Hakuna alama zilizopitishwa kwa kipindi hiki", "rc.noMarksHint": "Alama zinaonekana kwenye kadi matokeo yanapopitishwa rasmi.",
+  "rc.remark": "Maoni ya mwalimu", "rc.noRemark": "Shule haijaandika maoni kwa kipindi hiki.",
+  "rc.forbidden": "Huwezi kuona kadi hii ya matokeo", "rc.forbiddenHint": "Mwanafunzi huyu si mtoto wako, na hayuko katika darasa ulilopewa.",
+  "rc.notFound": "Kadi ya matokeo haipatikani", "rc.notFoundHint": "Mwanafunzi huyu hayuko shuleni kwako, au kiungo si sahihi.",
   "exam.entered": "Zimeingizwa", "exam.average": "Wastani", "exam.high": "Ya juu zaidi", "exam.low": "Ya chini zaidi", "exam.enterMarks": "Ingiza alama",
   "exam.noSubjects": "Bado hakuna masomo", "exam.noSubjectsHint": "Ongeza masomo na kuyaunganisha na madarasa kwanza.", "exam.subjectSummary": "Masomo",
   "exam.subjectSummaryHint": "Alama za sasa kwa kila somo katika mtihani huu.", "exam.advance": "Endelea", "exam.advanceTitle": "Badilisha hali ya mtihani",

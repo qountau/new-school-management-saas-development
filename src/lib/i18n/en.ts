@@ -170,6 +170,18 @@ export const en = {
   "exam.to.published": "Publish to parents and students", "exam.status.draft": "Draft", "exam.status.pending": "Pending approval", "exam.status.approved": "Approved",
   "exam.status.published": "Published", "stu.resultsPublishedOnly": "Only published results are shown.", "stu.noResults": "No published results yet",
   "stu.noResultsHint": "Results appear here once the school publishes an examination.", "dash.examsDraft": "Exams open for marks entry",
+
+  // report card (FI-02)
+  "rc.title": "Report card", "rc.view": "View report card", "rc.print": "Print report card", "rc.backToStudent": "Back to student",
+  "rc.period": "Reporting period", "rc.pupil": "Pupil", "rc.admission": "Admission no.", "rc.class": "Class", "rc.issued": "Issued",
+  "rc.subject": "Subject", "rc.marksObtained": "Marks", "rc.outOf": "out of", "rc.percent": "Percent", "rc.position": "Position",
+  "rc.overall": "Overall", "rc.total": "Total", "rc.percentage": "Overall percentage", "rc.rank": "Position in class", "rc.of": "of",
+  "rc.cohort": "{n} pupils were assessed. Pupils with equal percentages share a position.",
+  "rc.noCohort": "No class cohort was found for this period, so no position is shown.",
+  "rc.noMarks": "No published marks for this period", "rc.noMarksHint": "Marks appear on the report card once an examination is published.",
+  "rc.remark": "Teacher's remark", "rc.noRemark": "The school has not recorded a remark for this period.",
+  "rc.forbidden": "You cannot view this report card", "rc.forbiddenHint": "This pupil is not one of your children, and not in a class you are assigned to.",
+  "rc.notFound": "Report card not found", "rc.notFoundHint": "This pupil is not in your school, or the link is wrong.",
   "dash.examsPending": "Exams awaiting approval", "dash.examsPublished": "{n} exam(s) published",
 
   // communication (Batch 10)

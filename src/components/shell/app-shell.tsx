@@ -222,7 +222,7 @@ export function AppShell(props: Props) {
     <div className="flex min-h-dvh">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">{t("shell.skip")}</a>
 
-      <aside className={`sidebar sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-surface lg:flex ${collapsed ? "w-[72px]" : "w-[248px]"}`}>
+      <aside className={`sidebar no-print sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-surface lg:flex ${collapsed ? "w-[72px]" : "w-[248px]"}`}>
         <SidebarBody props={props} collapsed={collapsed} />
         <button type="button" onClick={toggle} className="absolute -right-3 top-[22px] grid size-6 place-items-center rounded-full border border-line bg-surface text-muted shadow-sm hover:text-ink" aria-label={collapsed ? t("shell.expand") : t("shell.collapse")}>
           {collapsed ? <ChevronsRight className="size-3.5" aria-hidden /> : <ChevronsLeft className="size-3.5" aria-hidden />}
@@ -240,7 +240,7 @@ export function AppShell(props: Props) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-canvas/90 px-4 backdrop-blur sm:h-16 sm:px-6">
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-canvas/90 px-4 backdrop-blur sm:h-16 sm:px-6">
           <button type="button" onClick={() => setDrawer(true)} className="btn btn-ghost btn-icon -ml-2 lg:hidden" aria-label={t("shell.openMenu")}><Menu className="size-5" aria-hidden /></button>
           <div className="min-w-0 flex-1"><Breadcrumbs /></div>
           
