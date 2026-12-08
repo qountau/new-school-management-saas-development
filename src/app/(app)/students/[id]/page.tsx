@@ -26,11 +26,12 @@ const TABS = ["overview", "attendance", "results", "fees", "guardians", "documen
 type Tab = (typeof TABS)[number];
 
 export default async function StudentProfile({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
+  // TEMPORARY diagnostic (removed once the CI-only truncation is located): each marker that
+  // reaches the server log tells us the last step this page completed.
+  console.log("[students/[id]] ENTER");
   const ctx = await requireSchool();
   const t = await getT();
   const { id } = await params;
-  // TEMPORARY diagnostic (removed once the CI-only truncation is located): each marker that
-  // reaches the server log tells us the last step this page completed.
   const trace = (step: string) => console.log(`[students/[id]] ${step} (${id})`);
   const student = (await getStudent(ctx, id)) ?? notFound();
 

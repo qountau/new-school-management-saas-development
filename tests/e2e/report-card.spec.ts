@@ -128,6 +128,13 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
    const paragraphs = await teacher.locator("article, main, p").count();
    // Is the CLAIM the problem, or only the button? The card and the button answer the same
    // question from different code paths, so asking both distinguishes them.
+   // Did the page settle? The shell is streamed first and the content replaces the Suspense
+   // fallback; a request that never settles leaves exactly the body above. Ask, and wait.
+   const settled = await teacher.waitForFunction(
+    () => !document.querySelector('[aria-busy="true"]'),
+    undefined,
+    { timeout: 15_000 },
+   ).then(() => true).catch(() => false);
    const card = await teacher.goto(`/students/${f.student_id}/report-card`).catch(() => null);
    const cardOk = card ? (await teacher.getByRole("article").count()) > 0 : false;
    // The card's own content tells us WHICH door answered: the card renders for a school-wide
