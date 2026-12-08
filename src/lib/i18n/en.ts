@@ -175,6 +175,8 @@ export const en = {
   "rc.title": "Report card", "rc.view": "View report card", "rc.print": "Print report card", "rc.backToStudent": "Back to student",
   "rc.period": "Reporting period", "rc.pupil": "Pupil", "rc.admission": "Admission no.", "rc.class": "Class", "rc.issued": "Issued",
   "rc.subject": "Subject", "rc.marksObtained": "Marks", "rc.outOf": "out of", "rc.percent": "Percent", "rc.position": "Position",
+  "rc.grade": "Grade", "nav.gradingScale": "Grading scale",
+  "gs.hubHint": "Set the letters your report cards print. Bands may not overlap and must cover 0 to 100.",
   "rc.overall": "Overall", "rc.total": "Total", "rc.percentage": "Overall percentage", "rc.rank": "Position in class", "rc.of": "of",
   "rc.cohort": "{n} pupils were assessed. Pupils with equal percentages share a position.",
   "rc.noCohort": "No class cohort was found for this period, so no position is shown.",
@@ -182,6 +184,27 @@ export const en = {
   "rc.remark": "Teacher's remark", "rc.noRemark": "The school has not recorded a remark for this period.",
   "rc.forbidden": "You cannot view this report card", "rc.forbiddenHint": "This pupil is not one of your children, and not in a class you are assigned to.",
   "rc.notFound": "Report card not found", "rc.notFoundHint": "This pupil is not in your school, or the link is wrong.",
+
+  // grading scales (V2)
+  "gs.title": "Grading scale", "gs.subtitle": "Turn percentages into the letters parents see on a report card.",
+  "gs.band": "Grade", "gs.min": "From (%)", "gs.max": "To (%)", "gs.description": "Meaning",
+  "gs.descriptionHint": "Shown to the teacher, not printed on the card.", "gs.addBand": "Add a band", "gs.removeBand": "Remove",
+  "gs.save": "Save grading scale", "gs.empty": "No grading scale yet",
+  "gs.emptyHint": "Add at least one band. Without a scale, report cards show percentages and no letter grade.",
+  "gs.rules": "Each band covers a range no other band covers, and together they must cover 0% to 100%. A mark of 79.5% belongs to the band whose lowest value it has reached, so 70-79 still grades a 79.5% as B.",
+  "gs.preview": "Check", "gs.previewHint": "Type a percentage to see which grade it earns.",
+  "gs.noScale": "No grading scale is set for this school.",
+  "gs.bandCount": "Bands", "gs.incomplete": "Bands must cover 0 to 100 with no gaps.",
+
+  // teacher remarks (V2)
+  "rm.title": "Teacher's remark", "rm.subtitle": "Written for {term} of {year}.",
+  "rm.none": "No remark for this period yet", "rm.noneHint": "A remark appears on the report card and in the parent's portal.",
+  "rm.write": "Write a remark", "rm.edit": "Edit the remark", "rm.save": "Save remark", "rm.remark": "Remark",
+  "rm.remarkHint": "Up to 1000 characters. It is shown to the family on the report card, and every edit is recorded in the audit log.",
+  "rm.lastEdit": "Last edited by {who}", "rm.noPeriod": "No current term is set",
+  "rm.noPeriodHint": "A remark belongs to a term. Ask an administrator to set the current academic year and term.",
+  "rm.readOnly": "You can read this remark but not change it.",
+  "rm.staffOnly": "Only someone who teaches this pupil can write a remark.",
   "dash.examsPending": "Exams awaiting approval", "dash.examsPublished": "{n} exam(s) published",
 
   // communication (Batch 10)

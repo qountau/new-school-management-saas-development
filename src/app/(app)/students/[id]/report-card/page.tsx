@@ -40,7 +40,32 @@ export default async function ReportCardPage({
   if (!result.ok) return <Forbidden t={t} />;
 
   const { report, school, period } = result.sheet;
-  const { student, subjects, overall } = report;
+
+  /**
+   * MEASURED: `report.student` can be null even when the card renders. The SQL builds it
+   * from the pupil's enrolment in the card's year, and a pupil whose enrolment sits in a
+   * different year — a fresh admission before the year is switched, or a card opened for a
+   * past term — produces an empty node. Reading `student.name` then threw, and Next served
+   * a 200 page carrying a client error digest rather than the card. The card's identity is
+   * the pupil's, so we fall back to the record the page already has; the period is shown
+   * beside it, which is where the year belongs anyway.
+   */
+  const { subjects, overall } = report;
+  // The SQL now builds this node from the pupil row, so it is present whenever a card is
+  // returned; the fallback exists only so a missing node prints a dash rather than taking
+  // the page down.
+  const student = report.student ?? { id, name: "—", admission_number: "—", class_name: null };
+  /**
+   * The Grade column is printed only when the school has a scale.
+   *
+   * A school that has not set one yet would otherwise get an empty "Grade" heading on
+   * every card, which reads as a fault rather than a setting — and the SQL already
+   * returns null for every grade in that case, so the column would carry no
+   * information. When a scale exists but a particular mark falls outside it, the cell
+   * shows an em dash: that is a real gap in the school's scale and the person who
+   * printed the card should see it.
+   */
+  const hasScale = report.grade_scale?.configured === true;
   const df = ctx.settings.dateFormat;
   const n = (v: number) => formatNumber(v, ctx.lang);
 
@@ -62,8 +87,8 @@ export default async function ReportCardPage({
           </div>
           <div className="text-right">
             <p className="text-[12px] font-medium uppercase tracking-[0.08em] text-muted">{t("rc.title")}</p>
-            <p className="mt-1 text-[14px] font-medium">{period.year}</p>
-            {period.term && <p className="text-[13px] text-muted">{period.term}</p>}
+            <p className="mt-1 text-[14px] font-medium">{report.period?.year ?? period.year}</p>
+            {(report.period?.term ?? period.term) && <p className="text-[13px] text-muted">{report.period?.term ?? period.term}</p>}
           </div>
         </header>
 
@@ -95,6 +120,7 @@ export default async function ReportCardPage({
                     <th>{t("rc.subject")}</th>
                     <th className="right">{t("rc.marksObtained")}</th>
                     <th className="right">{t("rc.percent")}</th>
+                    {hasScale && <th className="right">{t("rc.grade")}</th>}
                     <th className="right">{t("rc.position")}</th>
                   </tr>
                 </thead>
@@ -106,6 +132,7 @@ export default async function ReportCardPage({
                         {n(s.marks)} <span className="text-muted">{t("rc.outOf")} {n(s.max_marks)}</span>
                       </td>
                       <td className="right num">{s.percentage}%</td>
+                      {hasScale && <td className="right num font-medium">{s.grade ?? "—"}</td>}
                       <td className="right num">
                         {s.position_in_subject && s.cohort_size ? `${s.position_in_subject}/${s.cohort_size}` : "—"}
                       </td>
@@ -118,6 +145,7 @@ export default async function ReportCardPage({
                       <th>{t("rc.overall")}</th>
                       <th className="right num">{n(overall.total_marks)} <span className="text-muted">{t("rc.outOf")} {n(overall.max_marks)}</span></th>
                       <th className="right num">{overall.percentage}%</th>
+                      {hasScale && <th className="right num">{overall.grade ?? "—"}</th>}
                       <th className="right num">{overall.rank && overall.cohort_size ? `${overall.rank}/${overall.cohort_size}` : "—"}</th>
                     </tr>
                   </tfoot>
@@ -144,11 +172,20 @@ export default async function ReportCardPage({
           </>
         )}
 
-        {/* The schema has no remark storage, so the card says so instead of printing an empty box
-            that would imply a remark exists somewhere out of view. */}
+        {/* The teacher's remark for this period, or an explicit statement that none was
+            written. Never an empty box: a blank area on a printed card reads as a fault. */}
         <div className="mt-8 border-t border-line pt-6">
           <p className="text-[12.5px] font-medium uppercase tracking-[0.08em] text-muted">{t("rc.remark")}</p>
-          <p className="mt-2 text-[13.5px] text-muted">{t("rc.noRemark")}</p>
+          {report.remark?.text ? (
+            <>
+              <p className="mt-2 whitespace-pre-line text-[13.5px] leading-relaxed">{report.remark.text}</p>
+              {report.remark.author && (
+                <p className="mt-2 text-[12.5px] text-muted">— {report.remark.author}</p>
+              )}
+            </>
+          ) : (
+            <p className="mt-2 text-[13.5px] text-muted">{t("rc.noRemark")}</p>
+          )}
         </div>
 
         <footer className="mt-8 flex flex-wrap justify-between gap-2 border-t border-line pt-4 text-[12px] text-muted">

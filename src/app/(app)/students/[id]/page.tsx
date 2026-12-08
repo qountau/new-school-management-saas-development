@@ -8,6 +8,9 @@ import { Avatar, EmptyState, Metric, Section, Tabs } from "@/components/ui/Block
 import { getStudent, studentAttendance, studentDocuments, studentGuardians, studentHistory, STUDENT_STATUSES } from "@/dal/students";
 import { studentResults } from "@/dal/exams";
 import { canOpenReportCard } from "@/dal/report-cards";
+import { canWriteRemark, currentReportPeriod, reportRemark } from "@/dal/grading";
+import { RemarkCard } from "./remark-card";
+import { saveTeacherRemarkAction } from "@/app/(app)/settings/academics/grading/actions";
 import { filesForStudent } from "@/dal/files";
 import { studentFinance } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
@@ -47,6 +50,18 @@ export default async function StudentProfile({ params, searchParams }: { params:
   // FI-02: shown only when the caller can actually open this pupil's card — a school-wide results
   // remit, the pupil's own family, or a teacher assigned to the pupil's class.
   const canViewReportCard = await canOpenReportCard(ctx, id, isFamily);
+
+  /**
+   * The remark card (V2). It is offered only to a caller who can actually write one for
+   * THIS pupil, and it always writes against the current term: a remark belongs to a
+   * period, so there is no "unspecified" remark to save. A caller who may read but not
+   * write still sees the remark, because it is part of the pupil's record.
+   */
+  const [canWriteRemarkForPupil, remarkPeriod] = await Promise.all([canWriteRemark(ctx, id), currentReportPeriod(ctx)]);
+  const existingRemark = remarkPeriod
+    ? await reportRemark(ctx, id, remarkPeriod.yearId, remarkPeriod.termId)
+    : null;
+  const showRemark = canWriteRemarkForPupil || (existingRemark !== null && can(ctx, "results.manage_remarks"));
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") && allowed[sp.tab as Tab] ? (sp.tab as Tab) : "overview";
   const name = fullName(student);
@@ -123,6 +138,28 @@ export default async function StudentProfile({ params, searchParams }: { params:
           {fin && <Metric label={t("fin.balance")} value={money(String(outstanding))} tone={fin.invoices.some((i) => i.payment_status === "overdue") ? "danger" : "default"} sub={fin.invoices.some((i) => i.payment_status === "overdue") ? t("status.overdue") : undefined} />}
           {primary && <div className="panel px-5 py-4"><p className="text-[12.5px] font-medium text-muted">{t("stu.primaryGuardian")}</p><p className="mt-1 font-medium">{primary.full_name}</p><p className="num text-[13px] text-muted">{formatPhone(primary.phone)}</p></div>}
         </div>
+        {showRemark && (
+          <div className="lg:col-span-3">
+            {remarkPeriod ? (
+              <RemarkCard
+                action={saveTeacherRemarkAction}
+                studentId={id}
+                academicYearId={remarkPeriod.yearId}
+                termId={remarkPeriod.termId}
+                yearName={remarkPeriod.yearName}
+                termName={remarkPeriod.termName}
+                initial={existingRemark?.text ?? ""}
+                author={existingRemark?.author ?? null}
+                canWrite={canWriteRemarkForPupil}
+              />
+            ) : (
+              <div className="panel p-5">
+                <h2 className="text-[15px] font-medium">{t("rm.title")}</h2>
+                <p className="mt-2 text-[13px] text-muted"><strong>{t("rm.noPeriod")}</strong> — {t("rm.noPeriodHint")}</p>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }

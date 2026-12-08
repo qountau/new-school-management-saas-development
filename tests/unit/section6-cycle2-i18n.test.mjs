@@ -33,9 +33,13 @@ test("S6C2-5 both dictionaries have exactly the same keys", () => {
   // decisions (err.gatewayOrderOpen — the refusal when a pupil already has an open payment
   // request for a different amount, so the wrong link is never shown). +29 in FI-02 (rc.* — the
   // report card: its title, print and back actions, pupil/period labels, the column headings, the
-  // overall figures, the cohort and tie-rule sentences, and the two refusal messages). Raise this
-  // number only together with the keys that justify it.
-  assert.equal(ek.length, 1076, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
+  // overall figures, the cohort and tie-rule sentences, and the two refusal messages).
+  // +32 in V2 (grading scales and teacher remarks): 14 gs.* for the scale editor (title,
+  // subtitle, band columns, add/remove, the refusal sentences, the saved confirmation), 14
+  // rm.* for the remark card (heading, hint, placeholder, edit/save/cancel, the "no term"
+  // explanation, the refused and saved states), rc.grade for the new column, nav.gradingScale
+  // for the menu entry, and gs.hubHint for the two places the feature is linked from.
+  assert.equal(ek.length, 1111, `dictionary size changed to ${ek.length}; update this baseline deliberately`);
 });
 
 test("S6C2-6 no Swahili value is empty or still English", () => {

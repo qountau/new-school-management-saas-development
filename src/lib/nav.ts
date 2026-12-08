@@ -22,6 +22,8 @@ export const NAV: NavGroup[] = [
   { label: "nav.academics", items: [
     { href: "/academics", label: "nav.academics", icon: "academics", perm: ["academics.view"] },
     { href: "/timetable", label: "nav.timetable", icon: "timetable", perm: ["academics.view"] },
+    // Only the grading remit sees this, which is what keeps it out of a teacher's nav.
+    { href: "/settings/academics/grading", label: "nav.gradingScale" as Key, icon: "academics", perm: ["academics.manage_grading"] },
   ] },
   { label: "nav.attendance", items: [{ href: "/attendance", label: "nav.attendance", icon: "attendance", perm: ["attendance.view", "attendance.record"] }] },
   {

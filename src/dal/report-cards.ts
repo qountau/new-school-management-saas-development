@@ -44,6 +44,12 @@ export type ReportCardSubject = {
   marks: number;
   max_marks: number;
   percentage: number;
+  /**
+   * The letter this line earns under the school's scale (V2), or null when the school has
+   * no scale or the percentage falls outside every band. Null is honest: the card shows an
+   * em dash rather than inventing a grade.
+   */
+  grade: string | null;
   /** Place within the pupil's own class, 1 + pupils strictly better. Ties share a place. */
   position_in_subject: number | null;
   cohort_size: number | null;
@@ -52,13 +58,37 @@ export type ReportCardOverall = {
   total_marks: number;
   max_marks: number;
   percentage: number;
+  grade: string | null;
   rank: number | null;
   cohort_size: number | null;
 } | null;
+
+/** The teacher's remark for this pupil, year and term (V2), or null when none was written. */
+export type ReportCardRemark = {
+  text: string;
+  updated_at: string;
+  /**
+   * The signing staff member's name, or "Staff member" when the author is not an active
+   * staff member of this school — a remark must never be attributed to a parent by name.
+   */
+  author: string | null;
+};
+
 export type ReportCard = {
-  student: { id: string; name: string; admission_number: string; class_name: string | null };
+  /**
+   * The pupil's identity. Built by SQL from the pupil row itself (not from a join on the
+   * year's enrolment), so it is present whenever a card is returned. It is typed nullable
+   * because the card renders a JSON document, and a null here must print a dash rather
+   * than throw — a MEASURED crash when this was typed non-null and the join found nothing.
+   */
+  student: { id: string; name: string; admission_number: string; class_name: string | null } | null;
   subjects: ReportCardSubject[];
   overall: ReportCardOverall;
+  remark: ReportCardRemark | null;
+  /** The period the figures and the remark were computed for, named by the database. */
+  period: { year: string | null; term: string | null };
+  /** Whether a scale exists at all, and the bands themselves, so the page can label the column. */
+  grade_scale: { configured: boolean; bands: { name: string; min: number; max: number; description: string | null }[] };
 };
 
 export type ReportCardSheet = {
