@@ -304,9 +304,32 @@ describe("V2 remarks: a teacher writes only for their own pupils", () => {
   });
 
   test("a teacher cannot attribute a remark to a colleague", async () => {
-    // created_by must be the caller. Without this a teacher could sign the headmaster's name.
+    // MEASURED: the first version of this test planted the row on Bob, whom the teacher does
+    // NOT teach, so the class predicate refused it and `created_by = auth.uid()` was never
+    // exercised — the sabotage harness dropped that clause and this test still passed.
+    // The attribution arm is only testable where the row is otherwise legitimate: the
+    // teacher IS entitled to this pupil, and the only thing wrong is whose name is on it.
     await refused(U.teacher, `insert into public.student_report_remarks(school_id,student_id,academic_year_id,term_id,remark,created_by)
-      values($1,$2,$3,$4,'Planted',$5)`, [F.school, F.bob, F.year, F.term, U.head]);
+      values($1,$2,$3,$4,'Planted',$5)`, [F.school, F.alice, F.year, F.term, U.head]);
+
+    // An UPDATE cannot move the signature either: rewriting the existing row so it reads as
+    // the headmaster's is the same forgery one step later. (An upsert would raise 23505
+    // here — the DO UPDATE arm is itself gated by the same with-check — which is why the
+    // test states the UPDATE directly rather than going through the save path.)
+    // The UPDATE policy only pins the permission and the pupil, so without the author
+    // trigger this statement rewrote the signature. MEASURED: it was allowed before the
+    // trigger, and the report card printed the headmaster's name over the teacher's words.
+    await refused(U.teacher, "update public.student_report_remarks set updated_by = $3 where school_id = $1 and student_id = $2",
+      [F.school, F.alice, U.head]);
+    // The original author cannot be reassigned either — MEASURED: this UPDATE was ALLOWED
+    // before the author trigger existed, and the report card then showed the headmaster as
+    // the person who first wrote the sentence. It is asserted with a populated column,
+    // because setting a uuid column to NULL is not an UPDATE the policy has to refuse.
+    const stored = (await c.query("select created_by, updated_by, remark from public.student_report_remarks where student_id=$1", [F.alice])).rows[0];
+    await refused(U.teacher, "update public.student_report_remarks set created_by = $3, updated_by = $3 where school_id = $1 and student_id = $2",
+      [F.school, F.alice, U.head]);
+    const after = (await c.query("select created_by, updated_by, remark from public.student_report_remarks where student_id=$1", [F.alice])).rows[0];
+    assert.deepEqual(after, stored, "a refused forgery must leave the row byte-identical");
   });
 
   test("a remark cannot be filed against a term that belongs to another year", async () => {
@@ -408,6 +431,12 @@ describe("V2 the owner keeps every permission, and remarks block a purge", () =>
     await c.query("insert into auth.users(id,email) values($1,$2)", [newOwner, `freshowner.${tag}@v2.test`]);
     const school = (await as(U.platform, "select public.platform_create_school($1,$2,$3,'primary','Iringa') id",
       [newOwner, `V2 owned ${tag}`, `v2own-${tag}`])).rows[0].id;
+    // MEASURED: asserting only on the permission COUNT let a sabotage pass — when the
+    // provisioner failed outright, my_permissions() returned an empty array (0), a null card,
+    // and an assertion error that had nothing to do with the defect under test. So the
+    // provisioning itself is asserted first, then the grants.
+    const roleKeys = (await as(newOwner, "select public.my_role_keys($1) r", [school])).rows[0].r;
+    assert.deepEqual(roleKeys, ["school_owner"], `a new school's owner should hold school_owner; got ${JSON.stringify(roleKeys)}`);
     const total = (await c.query("select count(*)::int n from public.permissions")).rows[0].n;
     const held = (await as(newOwner, "select cardinality(public.my_permissions($1)) n", [school])).rows[0].n;
     assert.equal(held, total, `the owner of a new school holds ${held} of ${total} permissions`);

@@ -394,6 +394,48 @@ create trigger student_report_remarks_period before insert or update on public.s
 revoke all on function public.enforce_report_remark_period() from public;
 
 -- ---------------------------------------------------------------------------
+-- 7b. An edited remark keeps its author, and the editor signs as themselves.
+--
+-- MEASURED with the sabotage harness: the INSERT policy pins
+-- `created_by = auth.uid()`, but the UPDATE policy did not pin `updated_by`. A teacher
+-- who is entitled to the pupil could therefore UPDATE the row and set `updated_by` to
+-- the headmaster's id, and the report card — which prints the author from `updated_by` —
+-- would say the headmaster wrote it. That is the same forgery the insert arm exists to
+-- prevent, one statement later.
+--
+-- This trigger CAN work where the earlier 6b one could not: 6b tried to catch a row the
+-- policy had filtered out, so it never fired. This one only runs for rows the caller is
+-- already entitled to update, which is exactly the set where the signature matters.
+--
+-- `created_by` is immutable: who first wrote the sentence does not change when someone
+-- else corrects it. `updated_by` must be the caller when there is a caller at all
+-- (auth.uid() is null only for a maintenance session, which has no signature to record).
+-- ---------------------------------------------------------------------------
+create or replace function public.keep_report_remark_author()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_caller uuid := auth.uid();
+begin
+  -- The original author is fixed at the moment the row is created.
+  new.created_by := old.created_by;
+
+  if v_caller is not null and new.updated_by is distinct from v_caller then
+    raise exception 'A remark is signed by the person saving it' using errcode = '42501';
+  end if;
+
+  return new;
+end $$;
+
+create trigger student_report_remarks_author before update on public.student_report_remarks
+  for each row execute function public.keep_report_remark_author();
+
+revoke all on function public.keep_report_remark_author() from public;
+
+-- ---------------------------------------------------------------------------
 -- 8. New schools, and new roles in old schools, get the grants too
 --
 -- create_default_roles() builds the role set at provisioning time. Adding the two

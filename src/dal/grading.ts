@@ -134,7 +134,9 @@ export async function currentReportPeriod(ctx: SchoolCtx): Promise<{ yearId: str
  * update, which is what the person pressing Save meant.
  *
  * `created_by` is set on insert only, so the audit trail keeps who first wrote it even
- * after a headmaster edits it; `updated_by` moves with every edit.
+ * after a headmaster edits it; `updated_by` moves with every edit. The database enforces
+ * both halves of that (trigger `student_report_remarks_author`): an editor cannot repoint
+ * the signature at a colleague, and cannot reassign the original author.
  */
 export async function saveRemark(
   ctx: SchoolCtx,
