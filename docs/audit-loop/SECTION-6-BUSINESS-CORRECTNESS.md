@@ -1,7 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: CLOSED — 21 cycles, 32 findings (3 High, 15 Medium, 7 Low, 7 info). Closed on the two-clean-cycle
-rule: cycles 20 and 21 produced no High, Medium or Low finding. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
+**Status: CLOSED — 21 cycles, 41 records: 31 findings (4 High, 17 Medium, 7 Low) plus 10 informational
+records of things measured and found not to be defects. Closed on the two-clean-cycle rule: cycles 20 and
+21 each opened a new line of investigation and produced no High, Medium or Low finding. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
@@ -320,9 +321,12 @@ let a void erase the fact that money once moved on that invoice.
 
 ## Closing statement
 
-Section 6 ran 21 cycles. It found **3 High, 15 Medium, 7 Low and 7 informational**
-issues; every finding is fixed except where explicitly recorded as a decision for
-the owner (S6-24, the missing edit-a-pupil screen). Every fix is pinned by a test
+Section 6 ran 21 cycles and produced 41 records: **31 findings (4 High, 17 Medium,
+7 Low)** and 10 informational entries recording what was measured and found *not*
+to be a defect — those matter as much as the findings, because they are the
+difference between "we looked" and "we assumed". Every finding is fixed except
+where explicitly recorded as a decision for the owner (S6-24, the missing
+edit-a-pupil screen). Every fix is pinned by a test
 that was then sabotaged to confirm it fails without the fix.
 
 What this section actually bought, in one line each:

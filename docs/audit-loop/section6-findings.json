@@ -50,7 +50,7 @@
   },
   {
     "id": "S6-05-note",
-    "severity": "informational",
+    "severity": "info",
     "cycle": 2,
     "status": "recorded-without-finding",
     "title": "Navigation/authorization cross-check found no exposure; records one false positive",
@@ -83,7 +83,7 @@
   },
   {
     "id": "S6-07-note",
-    "severity": "informational",
+    "severity": "info",
     "cycle": 4,
     "title": "PWA offline shell verified by driving the shipped service worker: no finding",
     "status": "recorded-without-finding",
@@ -121,7 +121,7 @@
   },
   {
     "id": "S6-10-note",
-    "severity": "informational",
+    "severity": "info",
     "cycle": 6,
     "title": "Two defects introduced by my own fix, both caught by the test rather than shipped",
     "status": "fixed",
