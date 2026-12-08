@@ -159,7 +159,23 @@ jobs:
           SQL
       - run: npx playwright install --with-deps chromium
       - name: Production-built browser acceptance
-        run: npm run test:e2e
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          # Capture the server's stdout/stderr too: when a page crashes, the stack and the
+          # React digest appear only here, and the browser test can see nothing but its
+          # fallback UI. `tee` keeps it for the artifact as well.
+          npm run test:e2e 2>&1 | tee test-results/browser-run.log
+      # The job log is not always retrievable (the results receiver answers EOF), so publish the
+      # part that identifies a crash — including the server's React digest — as annotations.
+      - name: Report the server side of a failure
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "⨯|Error:|digest|Forbidden|42501" test-results/browser-run.log \
+            | tail -40 > test-results/browser-server.log || true
+          node scripts/ci-annotate-log.mjs test-results/browser-server.log "Browser server"
       - name: Preserve browser failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
