@@ -374,5 +374,14 @@
     "evidence_before": "better_auth.\"user\".id is `text`; auth.users.id is `uuid`. `... where b.id = u.id` fails with 42883 \"operator does not exist: text = uuid\" \u2014 this cost the audit several dead ends, because a probe that dies partway through a cleanup looks like a cleanup that failed. Worse, the assertion is DIRECTIONAL and easy to state backwards: tests/db/better-auth.test.mjs counts Better Auth identities that lack a business row (`from better_auth.\"user\" b left join auth.users u on u.id::text=b.id`), which is 0. Running the reverse query finds 9,869 auth.users rows with no Better Auth identity and makes a healthy database look broken \u2014 those are fixture and platform users that never had a login, which is legitimate.",
     "fix": "Recorded here and in the cycle notes. No code change: the product and its test were already right; the audit's habit of writing the join from memory was not.",
     "coverage": "The existing better-auth.test.mjs assertion, which was passing throughout."
+  },
+  {
+    "id": "S6-29",
+    "severity": "info",
+    "cycle": 20,
+    "title": "The parent's dashboard card and the school dashboard agree with the ledger; suspected divergent overdue predicate is not a defect",
+    "evidence_before": "The guardian card sums invoice_balances.balance where payment_status = 'overdue', while the school dashboard sums balance where status = 'issued' and separately counts rows. Suspicious on its face: 'overdue' classified by the view and an 'outstanding' total that includes not-yet-due money. MEASURED with the discriminating fixture (one 100,000 invoice due 2026-10-31, 60,000 paid on 2026-11-15, so the invoice is 40,000 overdue and not fully settled): invoice payment_status = overdue, balance = 40000.00, the guardian card's overdue figure = 40000.00, school dashboard outstanding = 40000.00. All three agree, and a partially-paid overdue invoice is classified overdue (not partially_paid) because payment_status checks the due date before it checks whether anything was paid.",
+    "fix": "None. Also verified in passing that the dashboard's (count(*) filter (where payment_status = 'overdue')) counts invoices, which matches its label t('dash.overdueInvoices', { n }), and that nothing displayed consumes the collectedRatio/invoiced/collected fields \u2014 so there is no place where 'collected' could mean a different thing from the ledger.",
+    "coverage": "No new test: this cycle's result is a negative, and the agreement it measured is already pinned by the existing dashboard-agreement tests. Recorded so the next cycle does not repeat the enquiry."
   }
 ]

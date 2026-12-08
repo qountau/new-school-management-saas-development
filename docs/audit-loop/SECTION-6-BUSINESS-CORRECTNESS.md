@@ -1,6 +1,6 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 19 cycles complete, 30 findings (3 High, 15 Medium, 7 Low, 5 info), all fixed and
+**Status: OPEN — 20 cycles complete, 31 findings (3 High, 15 Medium, 7 Low, 6 info), all fixed and
 sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
@@ -53,6 +53,7 @@ chart beside it — the system reports success in every case.
 | S6-27-note | info | The obvious second half of the fix was impossible; the draft would have dropped invoice immutability | 18 | not shipped |
 | S6-28 | Medium | The payments CSV a bursar totals overstated the money held: refunded receipts shipped at full value | 19 | fixed |
 | S6-28-note | info | `better_auth."user".id` is text and `auth.users.id` is uuid; the identity assertion is directional | 19 | recorded |
+| S6-29 | info | Suspected divergent overdue predicate between the parent card and the school dashboard | 20 | not a defect — measured, all agree |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -85,6 +86,7 @@ Not by reading the code. Each cycle measured something:
 | 17 | Scanned every export for a caller, then traced each survivor through the page that renders it | Two functions with one name, the wrong one wired up; a dead file that contradicted the schema; no edit-a-pupil screen at all |
 | 18 | Held one transaction open while a second one closed the month, then committed | A payment landed inside a month that closed while it was in flight |
 | 19 | Took the export a bursar downloads, summed it, and compared the total to the ledger | The file said 60,000 where the school held 40,000 |
+| 20 | Compared what two dashboards report for the same invoice against the ledger | Nothing — the suspected divergence did not exist |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -265,6 +267,28 @@ refunded receipt contributes nothing to money held — the money came in and wen
 back out; it did not arrive negatively. The column now reads "still held from
 this receipt", sums to what `invoice_balances` reports, and leaves `amount` and
 `status` alone so the refund stays visible and traceable.
+
+### Cycle 20 — a clean cycle, on purpose
+
+After two cycles that each turned up a real defect, this one was aimed at a
+suspicion I could not settle by reading: the parent's dashboard card sums
+`invoice_balances.balance where payment_status = 'overdue'`, while the school
+dashboard sums `balance where status = 'issued'` and counts rows with a different
+filter. Two different predicates describing the same money is exactly the shape
+of a finding.
+
+It is not one, and the measurement is the point. With one 100,000 invoice due
+31 October and 60,000 paid on 15 November — overdue as a whole, not settled, and
+carrying a remainder — the invoice's `payment_status` is `overdue`, the parent
+card reports 40,000.00, and the school dashboard reports 40,000.00 outstanding.
+All three agree. (`payment_status` checks the due date before it looks at whether
+anything was paid, which is why a partly-paid overdue invoice is `overdue` rather
+than `partially_paid` — correct, but worth knowing before reading the view.)
+Also confirmed that the dashboard's `(count(*) filter (where payment_status =
+'overdue'))` counts invoices, matching the label it feeds, and that nothing
+rendered consumes the `collectedRatio`/`invoiced`/`collected` fields at all.
+
+**One clean cycle. The counter is at 1 of 2.**
 
 ## Where the loop stands, and what is still not measured
 
