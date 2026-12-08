@@ -173,8 +173,9 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -E "⨯|Error:|digest|Forbidden|42501" test-results/browser-run.log \
-            | tail -40 > test-results/browser-server.log || true
+          # Keep the request lines too: they name the page that failed.
+          grep -E "⨯|Error|digest|POST |GET |fetch failed|42501" test-results/browser-run.log \
+            | tail -60 > test-results/browser-server.log || true
           node scripts/ci-annotate-log.mjs test-results/browser-server.log "Browser server"
       - name: Preserve browser failure evidence
         if: failure()
