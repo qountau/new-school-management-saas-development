@@ -41,15 +41,17 @@ const errors = [];
 const seenDigests = new Set();
 lines.forEach((line, i) => {
   if (/⨯|^Error:|\bError:|\bTypeError\b|\bRangeError\b/.test(line)) {
-    errors.push({ line, after: lines.slice(i + 1, i + 4) });
+    errors.push({ line, after: lines.slice(i + 1, i + 10) });
   } else if (/POST |GET |fetch failed/i.test(line)) {
     posts.push(line);
   }
 });
 
 const out = [];
-for (const { line, after } of errors.slice(0, 4)) {
-  out.push(line.trim());
+for (const { line, after } of errors.slice(0, 3)) {
+  out.push(line.trim().replace(/^[·.]+\s*/, ""));
+  // The first frames identify WHERE the refusal was thrown; skip the rest.
+  for (const frame of after.filter((a) => /^\s+at \S/.test(a)).slice(0, 2)) out.push(frame.trim());
   const digest = after.map((a) => /digest:\s*'?(\d+)'?/.exec(a)).find(Boolean);
   if (digest && !seenDigests.has(digest[1])) {
     seenDigests.add(digest[1]);
