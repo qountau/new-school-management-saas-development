@@ -39,8 +39,9 @@ Every finding in this ledger is one of three things, and the difference matters:
 - **Recorded without a finding** — a check that ran and found nothing worth changing. They are
   kept so the coverage is visible rather than implied.
 
-One further state exists and is not a pass: **needs-owner** (`S4-06`, §5.6) and
-**documented-latent** (`FI-02`).
+One further state exists and is not a pass: **documented-latent** (`FI-02`). `S4-06` is no longer
+one of them — the owner has decided (see §5.6), and the decision splits into a half that is built
+and passing and a half that is not built.
 
 Each round also carried a **sabotage test**: break the fix on purpose and require the test to go
 red. 15 of the Section 6 records name an explicit sabotage; the three sweeps below carry their
@@ -181,9 +182,21 @@ This ledger would be dishonest without this section.
    could name what it saw.
 5. **`master` is not updated.** The work is on `arena/d5b46d4e-new-school-management-saas-dev`;
    merging to `master` is a user-side action (see §6).
-6. **One owner decision is open** — `S4-06`: a teacher holding `students.view` can read every
-   pupil in the school. That is the product's intended visibility model, so it is recorded as
-   *needs-owner* rather than fixed silently.
+6. **`S4-06` is decided, and only half of it is built.** The owner's decision: a headmaster and
+   admin may see every pupil; a **teacher only the pupils of their assigned classes**; a
+   **bursar/accountant only pupils with financial records**; and a bursar who also teaches sees
+   only their assigned classes.
+   - *Teacher half — built and passing.* `20261203000095_teacher_sees_only_their_students.sql`
+     and `visible_student_scope()` narrow a `teaching_only` membership to
+     `teaches_student()`; `section6-cycle11-visibility-policy-cost.test.mjs` 9/9 covers the
+     teacher, the leadership-who-also-teaches case, the guardian, the outsider and the
+     no-membership case, and `C2-8` proves the export helper agrees with the policy row by row.
+   - *Accountant half — NOT BUILT.* MEASURED on a disposable database: a bursar reads a pupil
+     with no invoice, no fee record and no guardian. `visible_student_scope()` only narrows
+     `teaching_only`; every other holder of `students.view` keeps `all_students = true`.
+     Recommendation: its own change, its own measured before/after and sabotage case, because
+     that function is the tenant boundary for every pupil and finance read. **This is the one
+     thing to build before a school with a bursar onboards.**
 7. **`FI-02` is documented-latent** — the release journey names a report-card step the product
    does not have.
 8. **Not measured at all:** non-`uuid` argument fuzzing, storage backend behaviour under the
@@ -197,7 +210,15 @@ This ledger would be dishonest without this section.
   where they disagreed earlier, the local run was right about the code and wrong about the
   environment: three database tests passed here only because this sandbox had a database, extra
   rows, and a `C` collation.
-- **Decide `S4-06`** — whether staff-wide pupil visibility is the intended model.
+- ~~Decide `S4-06`~~ — decided by the owner; see §5.6. The accountant half is the open work.
+
+## 6a. Report card, remarks, grading scales, signatures
+
+Signed off separately, because "the whole project is green" is a weaker statement than "this
+surface was attacked in both directions": see `V1-REPORT-CARD-REMARKS-GRADING-SIGNOFF.md` —
+**COMPLETE and SECURE**, with its own gate table (boundary 19/19, grading and remarks 50/50,
+ranking 10/10, scale arithmetic 10/10, signature sabotage 14/14, grading sabotage 8/8) and its own
+list of what the signature does not claim.
 
 ## 7. Files in this ledger
 
