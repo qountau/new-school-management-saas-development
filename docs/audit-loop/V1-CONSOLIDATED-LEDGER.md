@@ -127,7 +127,7 @@ closing sweep, not by a section round.
 | --- | --- |
 | `npm run typecheck` | pass |
 | `npm run lint` | pass |
-| `npm test` (unit) | 523 / 523 |
+| `npm test` (unit) | 527 / 527 |
 | `npm run test:db` | 936 / 936 |
 | `npm run test:auth` | 36 / 36 |
 | `npm run test:storage` | 26 / 26 |
@@ -138,6 +138,13 @@ closing sweep, not by a section round.
 | `npm run build` | pass |
 
 All gates were re-run **after** the Sweep 2 migration and the Sweep 3 changes landed, not before.
+CI run `48163824399` confirms all of them on the pushed head, plus 31/31 browser acceptance.
+
+One defect found while closing the CI loop is worth naming here because it was in the product and
+not in a test: the pupil profile called `studentGuardians()` and `studentDocuments()` unguarded,
+and those readers deny by throwing, so **every role without `guardians.manage`** (teacher,
+receptionist, accountant) got a crash screen instead of the pupil's page. Fixed at the call sites
+and pinned by `tests/unit/section7-student-page-guards.test.mjs`.
 
 ## 5. What is not proven
 
@@ -152,8 +159,26 @@ This ledger would be dishonest without this section.
 3. **No concurrency audit.** Every sweep runs in a single session inside one transaction. Two
    callers racing the same row, or the same money, is covered only where an explicit test exists
    (`test:concurrency`), not by the sweeps.
-4. **No live-CI run for this head.** The last GitHub Actions run for this branch predates these
-   commits; every gate above was run locally in this sandbox.
+4. **CI is green on this head — but only after seven red runs, and the first five found real
+   problems in the evidence rather than in the product.** Run `48163824399` passed all six jobs
+   (Security, Quality, Database, Build, Browser acceptance 31/31, Required checks). What the
+   red runs taught, all of it recorded in the commits:
+
+   | what looked like a product failure | what it was |
+   | --- | --- |
+   | Security: credential scan | a fixture contained a literal Neon URL; built at run time now |
+   | Database: C15-35 "the read helper committed its caller's transaction" | the test read a table it never seeded and blamed the helper; it seeds tagged rows now, sabotage-verified |
+   | Database: S6C18-1..3 "the production server did not start" | the job never built the app before the HTTP-facing suite |
+   | Database: C13-5 "the retention job deleted audit rows" | a GLOBAL count compared across a table that every suite writes to (append-only audit trigger on `schools`) |
+   | Database: S6C3-3 "the truncated prefix is not in the declared order" | the assertion compared the database's collation order with JavaScript's `.sort()` |
+   | Quality: S5C1-03 "a local database stays frictionless" | the test demanded a database on `127.0.0.1:55432`, which exists on a developer machine and nowhere else — and my first "fix" matched `/REFUSED/`, which `ECONNREFUSED` also matches |
+   | Browser: "no view report card link" | three separate causes in sequence: the profile called `studentGuardians()`/`studentDocuments()` unguarded (they deny by THROWING, so every role without `guardians.manage` got the crash screen — a genuine defect, now fixed and pinned by a test); a remark lookup could take the page down; and finally the assertion itself did not wait for the streamed page |
+
+   **The honest lesson is about the tests, not the code.** Every database failure above was a test
+   measuring the machine (another suite's rows, the runner's collation, a developer's port) and
+   reporting it as a product defect. The one real product defect — a pupil profile that crashed
+   for every non-privileged role — was hidden behind them, and was only found once the browser job
+   could name what it saw.
 5. **`master` is not updated.** The work is on `arena/d5b46d4e-new-school-management-saas-dev`;
    merging to `master` is a user-side action (see §6).
 6. **One owner decision is open** — `S4-06`: a teacher holding `students.view` can read every
@@ -168,8 +193,10 @@ This ledger would be dishonest without this section.
 
 - **Merge to `master`.** The branch is pushed; the merge was blocked on credentials in this
   sandbox and is a one-line action on your side.
-- **Let CI run** on the new head, then compare its result with the local gate table above. If CI
-  disagrees with any row, the local database is the suspect, not the code.
+- **CI has run and is green** on `52ac9bb` (run `48163824399`). The local table and CI now agree;
+  where they disagreed earlier, the local run was right about the code and wrong about the
+  environment: three database tests passed here only because this sandbox had a database, extra
+  rows, and a `C` collation.
 - **Decide `S4-06`** — whether staff-wide pupil visibility is the intended model.
 
 ## 7. Files in this ledger
