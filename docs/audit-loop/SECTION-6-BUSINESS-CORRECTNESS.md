@@ -1,7 +1,7 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: OPEN — 20 cycles complete, 31 findings (3 High, 15 Medium, 7 Low, 6 info), all fixed and
-sabotage-verified except S6-24, which is recorded for the owner rather than fixed. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
+**Status: CLOSED — 21 cycles, 32 findings (3 High, 15 Medium, 7 Low, 7 info). Closed on the two-clean-cycle
+rule: cycles 20 and 21 produced no High, Medium or Low finding. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
@@ -54,6 +54,7 @@ chart beside it — the system reports success in every case.
 | S6-28 | Medium | The payments CSV a bursar totals overstated the money held: refunded receipts shipped at full value | 19 | fixed |
 | S6-28-note | info | `better_auth."user".id` is text and `auth.users.id` is uuid; the identity assertion is directional | 19 | recorded |
 | S6-29 | info | Suspected divergent overdue predicate between the parent card and the school dashboard | 20 | not a defect — measured, all agree |
+| S6-30 | info | Void refuses a fully refunded invoice; the correction it points at demonstrably clears it | 21 | not a defect — measured both halves |
 
 **Nine further medium/low defects were introduced by my own fixes and caught by the tests before
 shipping** — recorded in S6-10's note, because a fix that breaks something is the same class of
@@ -87,6 +88,7 @@ Not by reading the code. Each cycle measured something:
 | 18 | Held one transaction open while a second one closed the month, then committed | A payment landed inside a month that closed while it was in flight |
 | 19 | Took the export a bursar downloads, summed it, and compared the total to the ledger | The file said 60,000 where the school held 40,000 |
 | 20 | Compared what two dashboards report for the same invoice against the ledger | Nothing — the suspected divergence did not exist |
+| 21 | Followed money that leaves without passing through the payment ledger (void / credit) | Nothing — the refusal is right and its documented workaround works |
 
 ## False positives recorded, because they are the failure mode of this section
 
@@ -146,7 +148,7 @@ Cycle 11 produced two, both caught by measuring rather than reasoning:
 | Target | Result at cycle 11 |
 |---|---|
 | `npm test` (unit) | 504 pass, 0 fail |
-| `npm run test:db` | 833 pass, 0 fail — **run B on top of run A's leftovers**, `/tmp/c18-A.log`, `/tmp/c18-B.log` |
+| `npm run test:db` | 837 pass, 0 fail — closing pair `/tmp/close-A.log`, `/tmp/close-B.log`, B on top of A's leftovers |
 | `npm run test:auth` / `test:storage` | 36 / 26 pass |
 | `npm run test:migrations` | 39 prerequisite/base + 119 upgrade |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes, 8 invariants |
@@ -289,6 +291,60 @@ Also confirmed that the dashboard's `(count(*) filter (where payment_status =
 rendered consumes the `collectedRatio`/`invoiced`/`collected` fields at all.
 
 **One clean cycle. The counter is at 1 of 2.**
+
+### Cycle 21 — the last doubt, settled
+
+The backlog carried a claim I had never tested: that `void_invoice` blocks
+invoices whose payments were reversed, treating refunded money as payment
+history. Measured: an 80,000 invoice, 30,000 paid, refunded, shows `paid = 0`
+and `balance = 80,000`, and `void_invoice` still refuses with "The invoice has
+payment history. Reverse or adjust it instead of voiding."
+
+That refusal is deliberate, not incidental — a bare `exists` over the
+allocations, with a comment saying any allocation means money once moved. So the
+question that decides whether it is a defect is whether the alternative the
+message names actually works. It does: `adjust_invoice(correction, decrease,
+80,000)` is accepted, and the invoice lands at `amount_due = 0.00`, `balance =
+0.00`, `paid`, with the school's outstanding and overdue count both zero.
+
+My first measurement of that said the workaround failed — `outstanding =
+80000.00` right after the credit. It was my own error: I read the dashboard on a
+different connection before committing. Re-measured after the commit, it is zero.
+Worth writing down, because "the fix doesn't work" is exactly the kind of
+conclusion that is easy to reach from a probe that is itself broken.
+
+Recorded, not changed. Making `void_invoice` ignore refunded allocations would
+let a void erase the fact that money once moved on that invoice.
+
+---
+
+## Closing statement
+
+Section 6 ran 21 cycles. It found **3 High, 15 Medium, 7 Low and 7 informational**
+issues; every finding is fixed except where explicitly recorded as a decision for
+the owner (S6-24, the missing edit-a-pupil screen). Every fix is pinned by a test
+that was then sabotaged to confirm it fails without the fix.
+
+What this section actually bought, in one line each:
+
+- **Two ways money could escape the period lock** (S6-21/S6-22) and **one way a
+  payment could land in a month closed while it was in flight** (S6-27) — the
+  ledger's central promise, that a closed month is closed.
+- **A CSV that overstated receipts by every refund ever issued** (S6-28) — the
+  number a bursar totals at the end of term was wrong while every screen was
+  right.
+- **A refund path that quietly re-credited parked surplus** (S6-19-class), and a
+  dashboard that had to agree with the invoice, not with itself.
+- A long tail of Medium findings where the rule existed but one caller walked
+  around it: fee generation, quota counters, reminders, report-card ranking.
+
+Cycle 20 and cycle 21 were both clean on a new line of investigation, which is
+this section's closing condition. The honest reading of that is not "the product
+is correct" — it is that **the last two things worth suspecting, on this method,
+did not reproduce**, and the method is on the record above so the next section
+can pick up where the measurements stop.
+
+**Two clean cycles. Section 6 is closed.**
 
 ## Where the loop stands, and what is still not measured
 
