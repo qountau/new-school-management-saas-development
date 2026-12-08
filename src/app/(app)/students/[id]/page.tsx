@@ -43,7 +43,9 @@ export default async function StudentProfile({ params, searchParams }: { params:
     attendance: can(ctx, "attendance.view") || isFamily,
     results: can(ctx, "results.view") || isFamily,
     fees: can(ctx, "finance.view") || ctx.roles.includes("parent"),
-    guardians: can(ctx, "students.view"),
+    // `studentGuardians` requires guardians.manage. Offering the tab to anyone with
+    // students.view put a working tab in front of a caller the DAL then refuses.
+    guardians: can(ctx, "guardians.manage"),
     documents: can(ctx, "documents.view"),
     history: can(ctx, "students.view"),
   };
@@ -112,7 +114,12 @@ export default async function StudentProfile({ params, searchParams }: { params:
   async function Overview() {
     const att = allowed.attendance ? await studentAttendance(ctx, id) : null;
     const fin = allowed.fees ? await studentFinance(ctx, id) : null;
-    const guardians = can(ctx, "students.view") ? await studentGuardians(ctx, id) : [];
+    // Ask the SAME question the DAL asks. `studentGuardians` enforces `guardians.manage`, not
+    // `students.view`, and it DENIES by throwing — so the old guard let a teacher (who may view
+    // the pupil but not their guardians' contact details) through, and the whole page became the
+    // crash boundary. MEASURED: teacher permissions include students.view but not
+    // guardians.manage; every pupil profile rendered "Something went wrong" for a teacher.
+    const guardians = can(ctx, "guardians.manage") ? await studentGuardians(ctx, id) : [];
     const total = att?.summary.reduce((s, r) => s + r.n, 0) ?? 0;
     const attended = att?.summary.filter((r) => r.status === "present" || r.status === "late").reduce((s, r) => s + r.n, 0) ?? 0;
     const outstanding = fin?.invoices.filter((i) => i.payment_status !== "void").reduce((s, i) => s + Number(i.balance), 0) ?? 0;
@@ -346,6 +353,11 @@ export default async function StudentProfile({ params, searchParams }: { params:
   }
 
   async function DocumentsTab() {
+    // Same rule as above: both readers require `documents.view` and throw without it. The tab is
+    // hidden from a caller who lacks the permission, but the mode transition can still land on
+    // it (a pasted `?tab=documents`, or a permission revoked between renders), and that must be
+    // an empty section, never a crash.
+    if (!can(ctx, "documents.view")) return <EmptyState title={t("stu.noDocs")} description={t("files.noneHint")} />;
     const docs = await studentDocuments(ctx, id);
     const files = await filesForStudent(ctx, id);
     return (

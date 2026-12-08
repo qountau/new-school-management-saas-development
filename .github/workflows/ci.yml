@@ -117,7 +117,18 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          npm run test:auth 2>&1 | node scripts/ci-annotate-tests.mjs
+          mkdir -p test-results
+          npm run test:auth 2>&1 | tee test-results/auth-tests.log | node scripts/ci-annotate-tests.mjs
+      # Upload the raw TAP when the auth suite fails: the annotation carries the assertion
+      # message, the artifact carries everything around it.
+      - name: Preserve auth failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: auth-failure-evidence-${{ github.run_id }}
+          path: test-results/auth-tests.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Storage suite
         shell: bash
         run: |
