@@ -40,8 +40,7 @@ Every finding in this ledger is one of three things, and the difference matters:
   kept so the coverage is visible rather than implied.
 
 One further state exists and is not a pass: **documented-latent** (`FI-02`). `S4-06` is no longer
-one of them — the owner has decided (see §5.6), and the decision splits into a half that is built
-and passing and a half that is not built.
+one of them — both halves are built and passing (see §5.6).
 
 Each round also carried a **sabotage test**: break the fix on purpose and require the test to go
 red. 15 of the Section 6 records name an explicit sabotage; the three sweeps below carry their
@@ -191,12 +190,31 @@ This ledger would be dishonest without this section.
      `teaches_student()`; `section6-cycle11-visibility-policy-cost.test.mjs` 9/9 covers the
      teacher, the leadership-who-also-teaches case, the guardian, the outsider and the
      no-membership case, and `C2-8` proves the export helper agrees with the policy row by row.
-   - *Accountant half — NOT BUILT.* MEASURED on a disposable database: a bursar reads a pupil
-     with no invoice, no fee record and no guardian. `visible_student_scope()` only narrows
-     `teaching_only`; every other holder of `students.view` keeps `all_students = true`.
-     Recommendation: its own change, its own measured before/after and sabotage case, because
-     that function is the tenant boundary for every pupil and finance read. **This is the one
-     thing to build before a school with a bursar onboards.**
+   - *Accountant half — built and passing.* `20261209000001_bursar_sees_only_billed_students.sql`
+     adds a `bursar_scoped` flag to `visible_student_scope()` and `finance_scope()`, both
+     enumerating one shared ledger predicate (`bursar_ledger()`: invoices, payments, fee lines,
+     scholarships). MEASURED before/after as the app role on a three-pupil school: the bursar went
+     from 3 pupils to 2 while every money row kept its payer name (invoices 2 = named 2,
+     payments 1 = named 1), the headmaster and the owner were untouched, and a populated upgrade
+     moved only the bursar (2 -> 1 pupils, export 2 -> 1 rows). `section6-cycle20-bursar-scope`
+     14/14 covers the sabotage case (a pupil with no financial record is invisible, i.e. the pupil
+     page's `notFound()`), the 404/API agreement, the voided-invoice and scholarship edge cases,
+     the named-join invariant, the finance dashboard totals, the CSV export, the role-not-
+     permission guard, the bursar-who-teaches case, the guardian/child/teacher non-regression and
+     a no-ledger school.
+     Two defects were found and fixed while building it, both by writing the test first:
+     a first draft reused `is_teaching_only`'s role list, so a bursar who also taught matched no
+     branch and saw the whole school; and the bursar branch first enumerated per row instead of
+     joining. Narrowing the pupils without also narrowing `finance_scope()` would have blanked
+     every payer name on every finance screen — that is why both bodies changed together.
+   - *The finance surfaces* the owner named were each checked: invoice generation is a SECURITY
+     DEFINER RPC with no pupil picker; both payment pickers already require
+     `having sum(balance) > 0`; the CSV export calls `may_view_student` and follows the policy;
+     unmatched payments already `left join` the pupil; the dashboard's "no invoice" tile counts
+     over the caller's visible pupils, so it stays consistent with the rows beneath it.
+     The whole DB suite was run on a database with and without the migration: 950/950 pass with
+     it, and the same failure set appears in both when the runtime/auth URLs point at another
+     database — an environment artifact, not a regression.
 7. **`FI-02` is documented-latent** — the release journey names a report-card step the product
    does not have.
 8. **Not measured at all:** non-`uuid` argument fuzzing, storage backend behaviour under the
@@ -210,7 +228,7 @@ This ledger would be dishonest without this section.
   where they disagreed earlier, the local run was right about the code and wrong about the
   environment: three database tests passed here only because this sandbox had a database, extra
   rows, and a `C` collation.
-- ~~Decide `S4-06`~~ — decided by the owner; see §5.6. The accountant half is the open work.
+- ~~Decide `S4-06`~~ — decided by the owner; see §5.6. Both halves are now built and passing.
 
 ## 6a. Report card, remarks, grading scales, signatures
 
