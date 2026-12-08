@@ -66,10 +66,12 @@ export default async function StudentProfile({ params, searchParams }: { params:
   // If the lookup fails, the remark card is not offered and the failure is logged with its stack,
   // which is also the only place a server-side cause can be seen from a browser test.
   let canWriteRemarkForPupil = false;
+  let remarkPeriod: Awaited<ReturnType<typeof currentReportPeriod>> = null;
   let existingRemark: Awaited<ReturnType<typeof reportRemark>> = null;
   try {
     const [writable, period] = await Promise.all([canWriteRemark(ctx, id), currentReportPeriod(ctx)]);
     canWriteRemarkForPupil = writable;
+    remarkPeriod = period;
     existingRemark = period ? await reportRemark(ctx, id, period.yearId, period.termId) : null;
   } catch (error) {
     console.error(`[students/[id]] remark lookup failed for ${id}`, error);
