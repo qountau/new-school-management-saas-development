@@ -1,10 +1,10 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
 **Status: CLOSED — 21 cycles, 41 records: 28 findings (4 High, 17 Medium, 7 Low) plus 13 informational
-records of what was measured and found NOT to be a defect. Closed on the two-clean-cycle rule: cycles 20 and
-21 each opened a new line of investigation and produced no High, Medium or Low finding.
-21 each opened a new line of investigation and produced no High, Medium or Low finding. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
-The clean-cycle count is 0: cycles 9 through 17 have each found something.**
+records of what was measured and found NOT to be a defect. Closed on the two-clean-cycle rule: cycles 20
+and 21 each opened a new line of investigation and produced no High, Medium or Low finding. Earlier clean
+cycles (2, 4, 6, 11 and 14) were single clean cycles and never two in a row, which is why they did not close
+the section; cycles 9 through 17 each found something.**
 
 Baseline: `0b09398` (the commit that closed Section 5), branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this machine
