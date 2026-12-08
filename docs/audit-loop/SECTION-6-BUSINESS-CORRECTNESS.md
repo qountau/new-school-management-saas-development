@@ -1,7 +1,8 @@
 # Section 6 — Business Correctness, UX, Performance and Maintainability
 
-**Status: CLOSED — 21 cycles, 41 records: 31 findings (4 High, 17 Medium, 7 Low) plus 10 informational
-records of things measured and found not to be defects. Closed on the two-clean-cycle rule: cycles 20 and
+**Status: CLOSED — 21 cycles, 41 records: 28 findings (4 High, 17 Medium, 7 Low) plus 13 informational
+records of what was measured and found NOT to be a defect. Closed on the two-clean-cycle rule: cycles 20 and
+21 each opened a new line of investigation and produced no High, Medium or Low finding.
 21 each opened a new line of investigation and produced no High, Medium or Low finding. Cycles 2, 4, 6, 11 and 14 also produced recorded-without-finding measurements.
 The clean-cycle count is 0: cycles 9 through 17 have each found something.**
 
@@ -321,8 +322,8 @@ let a void erase the fact that money once moved on that invoice.
 
 ## Closing statement
 
-Section 6 ran 21 cycles and produced 41 records: **31 findings (4 High, 17 Medium,
-7 Low)** and 10 informational entries recording what was measured and found *not*
+Section 6 ran 21 cycles and produced 41 records: **28 findings (4 High, 17 Medium,
+7 Low)** and 13 informational entries recording what was measured and found *not*
 to be a defect — those matter as much as the findings, because they are the
 difference between "we looked" and "we assumed". Every finding is fixed except
 where explicitly recorded as a decision for the owner (S6-24, the missing
