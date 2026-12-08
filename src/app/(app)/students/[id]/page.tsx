@@ -59,10 +59,21 @@ export default async function StudentProfile({ params, searchParams }: { params:
    * period, so there is no "unspecified" remark to save. A caller who may read but not
    * write still sees the remark, because it is part of the pupil's record.
    */
-  const [canWriteRemarkForPupil, remarkPeriod] = await Promise.all([canWriteRemark(ctx, id), currentReportPeriod(ctx)]);
-  const existingRemark = remarkPeriod
-    ? await reportRemark(ctx, id, remarkPeriod.yearId, remarkPeriod.termId)
-    : null;
+  // MEASURED (CI browser acceptance): with the remark lookups inline, the pupil profile streamed
+  // its shell and then stopped — no pupil header, no tabs, no report-card button, and no error
+  // boundary either, because the failure happens on the server during render. A remark is an
+  // ancillary part of this page; it must never be able to remove the pupil's own record from it.
+  // If the lookup fails, the remark card is not offered and the failure is logged with its stack,
+  // which is also the only place a server-side cause can be seen from a browser test.
+  let canWriteRemarkForPupil = false;
+  let existingRemark: Awaited<ReturnType<typeof reportRemark>> = null;
+  try {
+    const [writable, period] = await Promise.all([canWriteRemark(ctx, id), currentReportPeriod(ctx)]);
+    canWriteRemarkForPupil = writable;
+    existingRemark = period ? await reportRemark(ctx, id, period.yearId, period.termId) : null;
+  } catch (error) {
+    console.error(`[students/[id]] remark lookup failed for ${id}`, error);
+  }
   const showRemark = canWriteRemarkForPupil || (existingRemark !== null && can(ctx, "results.manage_remarks"));
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") && allowed[sp.tab as Tab] ? (sp.tab as Tab) : "overview";
