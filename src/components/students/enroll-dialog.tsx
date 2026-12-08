@@ -2,7 +2,7 @@
 
 import { ActionDialog } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/Form";
-import { enrollStudentAction } from "@/app/(app)/students/actions";
+import { enrollStudentAction } from "@/app/(app)/students/[id]/actions";
 
 export function EnrollDialog({
   studentId,

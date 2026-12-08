@@ -22,6 +22,8 @@ export const NAV: NavGroup[] = [
   { label: "nav.academics", items: [
     { href: "/academics", label: "nav.academics", icon: "academics", perm: ["academics.view"] },
     { href: "/timetable", label: "nav.timetable", icon: "timetable", perm: ["academics.view"] },
+    // Only the grading remit sees this, which is what keeps it out of a teacher's nav.
+    { href: "/settings/academics/grading", label: "nav.gradingScale" as Key, icon: "academics", perm: ["academics.manage_grading"] },
   ] },
   { label: "nav.attendance", items: [{ href: "/attendance", label: "nav.attendance", icon: "attendance", perm: ["attendance.view", "attendance.record"] }] },
   {
@@ -56,7 +58,7 @@ export const NAV: NavGroup[] = [
       { href: "/subscription", label: "nav.subscription", icon: "subscription", perm: ["*"] },
       { href: "/support", label: "nav.support", icon: "support", perm: ["*"] },
       { href: "/settings", label: "nav.settings", icon: "settings", perm: ["settings.manage"] },
-      { href: "/settings/staff-requests", label: "Staff Requests" as Key, icon: "members", perm: ["members.manage"] },
+      { href: "/settings/staff-requests", label: "nav.staffRequests", icon: "members", perm: ["members.manage"] },
 
       { href: "/settings/members", label: "nav.members", icon: "members", perm: ["members.manage", "roles.manage"] },
       { href: "/audit", label: "nav.audit", icon: "audit", perm: ["audit.view"] },

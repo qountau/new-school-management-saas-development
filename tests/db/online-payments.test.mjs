@@ -53,6 +53,33 @@ async function verifiedSettle(user, orderId, amount, transid, currency) {
   const tok = (await asSettlement("select public.issue_settlement_token($1,$2,$3,$4,$5,$6,'school_fee') t", [S, orderId, amount, cur, transid, transid])).rows[0].t;
   return (await as(user, "select public.settle_verified_gateway_order($1) r", [tok])).rows[0].r;
 }
+// A pupil with a billed balance and NO live checkout, so the cap can be exercised.
+const noCheckoutPupil = async (amount) => {
+  const p = (await as(U.owner, "insert into public.students (school_id,first_name,last_name,gender,date_of_birth) values ($1,$2,'Cap','male','2018-05-05') returning id",
+    [S, `Cap${id().slice(0, 6)}`])).rows[0].id;
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, p, year, cls]);
+  const fs = (await as(U.bursar, "insert into public.fee_structures (school_id,academic_year_id,class_id,name) values ($1,$2,$3,$4) returning id",
+    [S, year, cls, `cap-${id().slice(0, 6)}`])).rows[0].id;
+  const cat = (await root("select id from public.fee_categories where school_id=$1 limit 1", [S])).rows[0].id;
+  await as(U.bursar, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,billing_cycle,effective_from) values ($1,$2,$3,$4,'one_time','2026-01-01')",
+    [S, fs, cat, String(amount)]);
+  // The engine only bills students ENROLLED in the fee structure's year.
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4) on conflict do nothing", [S, p, year, cls]);
+  const n = (await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date) n", [S, fs, term, p, "2026-10-01", 1, 30, "2026-10-01"])).rows[0].n;
+  if (!n) throw new Error("fixture: no invoice generated for the cap pupil (fee structure not matched?)");
+  return p;
+};
+// A real invoice for the fixture pupil, so one case cannot be handed another's order.
+const freshInvoice = async (amount) => {
+  const fs = (await as(U.bursar, "insert into public.fee_structures (school_id,academic_year_id,class_id,name) values ($1,$2,$3,$4) returning id",
+    [S, year, cls, `case-${id().slice(0, 6)}`])).rows[0].id;
+  const cat = (await root("select id from public.fee_categories where school_id=$1 limit 1", [S])).rows[0].id;
+  await as(U.bursar, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,billing_cycle,effective_from) values ($1,$2,$3,$4,'one_time','2026-01-01')",
+    [S, fs, cat, String(amount)]);
+  const n = (await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date) n", [S, fs, term, st, "2026-10-01", 1, 30, "2026-10-01"])).rows[0].n;
+  if (!n) throw new Error("fixture: no invoice generated for the fixture pupil");
+  return (await root("select id from public.invoices where school_id=$1 and student_id=$2 and fee_structure_id=$3", [S, st, fs])).rows[0].id;
+};
 const newUser = async (n) => {
   const uid = id();
   await root("insert into auth.users (id, email) values ($1,$2)", [uid, `${n}.${tag}@test.local`]);
@@ -94,8 +121,16 @@ describe("online payments stay OFF until explicitly enabled", () => {
 
   test("with the flag on, an order is created through the balance check", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    // The cap is checked against a pupil with no live checkout: S2-C2-01 hands back an
+    // existing open order before the cap is ever consulted.
+    const capPupil = await noCheckoutPupil(100000);
+    // The invoice engine bills EVERY fee structure that matches, so ask the database
+    // what is actually owed instead of assuming the structure just created is the
+    // only one (measured: 200,000 owed, so 100,001 legitimately passed the cap).
+    const owed = Number((await root("select coalesce(sum(balance),0)::text b from public.invoice_balances where school_id=$1 and student_id=$2 and status='issued'", [S, capPupil])).rows[0].b);
+    assert.ok(owed > 0, "the cap pupil owes something");
     await denied(as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255712345678',null)", [S, st, invoiceId, 100001]), /exceeds the outstanding balance/);
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255712345678',null)", [S, capPupil, null, owed + 1]), /exceeds the outstanding balance/);
     const r = (await as(U.bursar,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer Name','+255712345678',null) r", [S, st, invoiceId, 100000])).rows[0].r;
     assert.match(r.order_id, /^pay\d{6}-[0-9a-f]{8}$/);
@@ -106,8 +141,11 @@ describe("online payments stay OFF until explicitly enabled", () => {
 
   test("amount mismatch on settle is rejected; no payment is created", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    // One live checkout per debt (S2-C2-01): this case needs a fresh invoice of its own,
+    // otherwise it is handed the 100,000 order created just above.
+    const inv = await freshInvoice(50000);
     const r = (await as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 50000])).rows[0].r;
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, inv, 50000])).rows[0].r;
     // a token for a different amount cannot even be issued
     await denied(verifiedSettle(U.bursar, r.order_id, 49999, "TXN1"), /amount does not match/);
     // and direct settlement is no longer callable by application users
@@ -118,8 +156,9 @@ describe("online payments stay OFF until explicitly enabled", () => {
 
   test("duplicate webhook settlement is idempotent: one payment, same id", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    const inv = await freshInvoice(25000);
     const r = (await as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 25000])).rows[0].r;
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, inv, 25000])).rows[0].r;
     const first = await verifiedSettle(U.bursar, r.order_id, 25000, "TXN-DUP-1");
     assert.equal(first.status, "paid");
     const second = await verifiedSettle(U.bursar, r.order_id, 25000, "TXN-DUP-1");
@@ -147,8 +186,9 @@ describe("gateway credentials are not readable by finance.record_payment", () =>
 describe("settlement falls back to another active member when the initiator is gone", () => {
   test("bursar removed after order creation; webhook settles as owner", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    const inv = await freshInvoice(5000);
     const r = (await as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 5000])).rows[0].r;
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, inv, 5000])).rows[0].r;
     const bursarMid = (await root("select id from public.school_memberships where school_id=$1 and user_id=$2", [S, U.bursar])).rows[0].id;
     await as(U.owner, "select public.set_membership_status($1,'removed')", [bursarMid]);
     // platform-admin identity settles after the bursar was removed (verified token still required)
@@ -164,8 +204,9 @@ describe("settlement falls back to another active member when the initiator is g
 describe("P1-8 school fees: a late success after local cancellation goes to the review queue", () => {
   test("cancelled order + real charge => unmatched_payments, NO payment/receipt, order stays cancelled", async () => {
     await root("update public.system_settings set value='on' where key='online_payments_enabled'");
+    const inv = await freshInvoice(7000);
     const r = (await as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 7000])).rows[0].r;
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, inv, 7000])).rows[0].r;
     await as(U.bursar, "select public.cancel_gateway_order($1,$2,'staff-cancelled')", [S, r.order_id]);
     await denied(as(U.bursar, "select public.cancel_gateway_order($1,$2,'again')", [S, r.order_id]), /not open/);
     const before = (await root("select count(*)::int n from public.payments where school_id=$1 and student_id=$2", [S, st])).rows[0].n;
@@ -186,8 +227,9 @@ describe("P1-8 school fees: a late success after local cancellation goes to the 
     assert.equal((await as(U.bursar, "select public.resolve_unmatched_payment($1,'refund_required','Refund to payer via AzamPay') r", [uid])).rows[0].r.status, "refund_required");
   });
   test("a token with the wrong currency is never issued for a school-fee order", async () => {
+    const inv = await freshInvoice(3000);
     const r = (await as(U.bursar,
-      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, invoiceId, 3000])).rows[0].r;
+      "select public.create_gateway_order($1,$2,$3,$4,'Buyer',null,null) r", [S, st, inv, 3000])).rows[0].r;
     await denied(verifiedSettle(U.bursar, r.order_id, 3000, "TXN-CUR", "USD"), /currency does not match/);
   });
 });

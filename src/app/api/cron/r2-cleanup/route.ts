@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from "next/server";
 import type { PoolClient } from "pg";
 import { pool } from "@/db";
-import { bearerMatches } from "@/lib/payments/bearer";
+import { authorizeCron } from "@/lib/cron/auth";
 import {logWorkerFailure} from "@/lib/worker-error";
 import { executeCleanup,type CleanupCounts,type CleanupDependencies } from "@/lib/storage/cleanup-runner";
 import { parseGraceHours,MIN_CLEANUP_GRACE_HOURS,MAX_CLEANUP_GRACE_HOURS } from "@/lib/storage/cleanup-core";
@@ -29,7 +29,13 @@ function dependencies(client:PoolClient,grace:number,dryRun:boolean):CleanupDepe
  remove:(key)=>storage.remove(key),
 };}
 
-async function handle(req:NextRequest){const secret=process.env.CRON_SECRET;if(!secret)return NextResponse.json({error:"Cron unavailable"},{status:503});if(!bearerMatches(req.headers.get("authorization"),secret))return NextResponse.json({error:"Unauthorized"},{status:401});
+async function handle(req:NextRequest){
+ // S5-14 fixed this for the other nine routes but not for this one: it kept its own two-line
+ // auth, which never checked the secret's LENGTH, so CRON_SECRET=guessable15char authenticated a
+ // live delete sweep. Measured: with a 15-character secret this route reached storage, took the
+ // worker lease and opened a cleanup run row. Every scheduled route now shares one guard, which
+ // treats a short secret as a misconfiguration (503, fail closed) rather than as a credential.
+ const auth=authorizeCron(req);if(!auth.ok)return NextResponse.json({error:auth.error},{status:auth.status});
  // A dry run is the default, and a LIVE sweep must be a POST — the same contract as
  // /api/cron/retention (C5-01), which this route never received when that defect was fixed.
  // MEASURED (C12-01, cycle 12): GET /api/cron/r2-cleanup with no query string recorded
@@ -38,6 +44,9 @@ async function handle(req:NextRequest){const secret=process.env.CRON_SECRET;if(!
  // DEFAULT path was a destructive delete that a retry repeats. A GET can now only report.
  const isPost=req.method==="POST";const wantsLive=req.nextUrl.searchParams.get("dry_run")==="false";
  const dryRun=!(wantsLive&&isPost);const grace=parseGraceHours(req.nextUrl.searchParams.get("grace_hours"));if(grace===null)return NextResponse.json({error:`grace_hours must be between ${MIN_CLEANUP_GRACE_HOURS} and ${MAX_CLEANUP_GRACE_HOURS}`},{status:400});
- const client=await pool.connect();try{const result=await executeCleanup(dependencies(client,grace,dryRun),dryRun,grace);if(result.skipped)return NextResponse.json({success:true,skipped:true,reason:"cleanup-already-running"});const c=result.counts;return NextResponse.json({success:c.failures===0,dry_run:dryRun,objects_scanned:c.scanned,references_found:c.references,orphans_found:c.orphans,[dryRun?"objects_would_delete":"objects_deleted"]:dryRun?c.orphans:c.deleted,failures:c.failures,deletion_retries:dryRun?0:c.deletionRetries,retryable_deletions_found:dryRun?c.deletionRetries:undefined,grace_period_hours:grace,has_more:result.hasMore,run_id:result.runId,...(wantsLive&&!isPost?{ignored:"dry_run=false is only honoured on POST"}:{})},{status:c.failures?207:200});}
+ const client=await pool.connect();try{const result=await executeCleanup(dependencies(client,grace,dryRun),dryRun,grace);if(result.skipped)return NextResponse.json({success:true,skipped:true,reason:"cleanup-already-running"});const c=result.counts;return NextResponse.json({success:c.failures===0,dry_run:dryRun,objects_scanned:c.scanned,references_found:c.references,orphans_found:c.orphans,[dryRun?"objects_would_delete":"objects_deleted"]:dryRun?c.orphans:c.deleted,failures:c.failures,deletion_retries:dryRun?0:c.deletionRetries,retryable_deletions_found:dryRun?c.deletionRetries:undefined,grace_period_hours:grace,has_more:result.hasMore,run_id:result.runId,
+ // S5-C1-02: an honest report when the time budget stopped the sweep early. The remaining
+ // work stays queued; saying nothing here is how a permanently-degraded job looked healthy.
+ out_of_time:result.outOfTime,...(wantsLive&&!isPost?{ignored:"dry_run=false is only honoured on POST"}:{})},{status:c.failures?207:200});}
  catch(e){logWorkerFailure("r2-cleanup",e);return NextResponse.json({error:"Cleanup failed"},{status:500});}finally{client.release();}}
 export async function GET(req:NextRequest){return handle(req);}export async function POST(req:NextRequest){return handle(req);}

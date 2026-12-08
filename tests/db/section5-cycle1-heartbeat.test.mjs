@@ -36,7 +36,13 @@ after(async () => {
 
 test("C15-31 the reader returns one row per known job, and nothing else", async () => {
   const rows = (await client.query("select * from public.ops_job_heartbeat() order by job")).rows;
-  assert.deepEqual(rows.map((r) => r.job).sort(), ["invoices", "r2-cleanup", "retention"]);
+  // Cycle 3 (finding S5-11) widened the set from the three jobs that happened to have run tables
+  // to every scheduled job. The contract that matters is unchanged: one row per job, three
+  // columns, no more.
+  assert.deepEqual(rows.map((r) => r.job).sort(), [
+    "invoices", "late-fees", "platform-renewals", "platform-sync",
+    "r2-cleanup", "reminders", "retention", "sms",
+  ]);
   for (const row of rows) {
     // The contract is exactly these three columns; a wider row would be an information leak.
     assert.deepEqual(Object.keys(row).sort(), ["job", "last_run_at", "last_status"]);
@@ -69,24 +75,53 @@ test("C15-32 a job with no run evidence reads as null and is stale", async () =>
   }
 });
 
+/** Two rows carrying this run's tag, inserted through `conn` so the caller can delete them. */
+async function sentinel(conn, tag) {
+  await conn.query(`insert into public.storage_cleanup_runs (dry_run, grace_hours, status, completed_at)
+    values (true, ${Number(tag)}, 'completed', now() - interval '1 hour'),
+           (true, ${Number(tag)}, 'completed', now() - interval '2 hour')`);
+}
+
 test("C15-35 the reader never commits a transaction its caller opened", async () => {
   // MEASURED defect in the helper's first version: it ran `begin read only … commit`, and a
   // `commit` inside a caller's open transaction ends the CALLER's transaction. A test that had
   // deleted run rows inside its own transaction had that delete committed by the helper.
   const { latestRuns } = await import("../../src/lib/ops/latest-runs.ts");
   const conn = await pool.connect();
+  // grace_hours is constrained to 24..720, so the tag lives inside that range. It is declared
+  // outside the try block because the assertion after the rollback still needs it.
+  const tag = `${300 + (Date.now() % 400)}`;
   try {
     await conn.query("begin");
-    await conn.query("delete from public.storage_cleanup_runs");
+    // MEASURED, in CI: this test read a table it never seeded, so it passed on a database that
+    // happened to hold rows from an earlier run and failed on a fresh one ("the read helper
+    // committed its caller's transaction" was the wrong diagnosis — the table was simply empty,
+    // so `survivors > 0` could not hold however correct the helper was). The rows are seeded
+    // here, inside the same transaction, which is also the only version that tests the claim:
+    // the helper must neither commit this delete nor lose these rows.
+    // Two sentinel rows, tagged with a value unique to THIS run, so the assertion at the end is
+    // about these rows rather than about "the table happened to be non-empty". MEASURED: a fixed
+    // tag collided with rows an earlier sabotaged run had committed, and the test then blamed the
+    // helper for leftovers it had not caused.
+    await sentinel(conn, tag);
     const inside = await latestRuns(conn, ["r2-cleanup"]);
-    assert.equal(inside["r2-cleanup"].last_run_at, null, "the helper did not see the caller's own view");
+    // The helper must see the caller's uncommitted view: the rows it just inserted are the newest,
+    // so a reader that opened its own transaction would report a time from before them.
+    assert.ok(inside["r2-cleanup"].last_run_at !== null,
+      "the helper did not see the caller's own uncommitted rows");
     // If the helper committed, this rollback is a no-op and the rows are gone for good.
     await conn.query("rollback");
   } finally {
     conn.release();
   }
-  const survivors = (await client.query("select count(*)::int n from public.storage_cleanup_runs")).rows[0].n;
-  assert.ok(survivors > 0, "the read helper committed its caller's transaction");
+  // MEASURED: the first version asserted "the table still has any row at all", which passed on a
+  // database that other runs had left populated and failed on an empty one — a fixture-dependent
+  // test that reported the wrong cause ("committed its caller's transaction") for a table that was
+  // simply empty. The sentinels are what this test created, so their survival is the claim.
+  const survivors = (await client.query(
+    "select count(*)::int n from public.storage_cleanup_runs where grace_hours = $1", [Number(tag)])).rows[0].n;
+  assert.equal(survivors, 0, "the read helper committed its caller's rollback");
+  await client.query("delete from public.storage_cleanup_runs where grace_hours = $1", [Number(tag)]);
 });
 
 test("C15-33 the purge and application roles cannot execute the reader directly", async () => {

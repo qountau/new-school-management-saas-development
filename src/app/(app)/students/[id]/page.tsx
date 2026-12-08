@@ -1,12 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText, UserPlus, Pencil } from "lucide-react";
+import { FileText, UserPlus, Pencil, ScrollText } from "lucide-react";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ActionDialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/Form";
 import { Avatar, EmptyState, Metric, Section, Tabs } from "@/components/ui/Blocks";
 import { getStudent, studentAttendance, studentDocuments, studentGuardians, studentHistory, STUDENT_STATUSES } from "@/dal/students";
 import { studentResults } from "@/dal/exams";
+import { canOpenReportCard } from "@/dal/report-cards";
+import { canWriteRemark, currentReportPeriod, reportRemark } from "@/dal/grading";
+import { RemarkCard } from "./remark-card";
+import { saveTeacherRemarkAction } from "@/app/(app)/settings/academics/grading/actions";
 import { filesForStudent } from "@/dal/files";
 import { studentFinance } from "@/dal/finance";
 import { can, getT, requireSchool } from "@/lib/context";
@@ -39,10 +43,40 @@ export default async function StudentProfile({ params, searchParams }: { params:
     attendance: can(ctx, "attendance.view") || isFamily,
     results: can(ctx, "results.view") || isFamily,
     fees: can(ctx, "finance.view") || ctx.roles.includes("parent"),
-    guardians: can(ctx, "students.view"),
+    // `studentGuardians` requires guardians.manage. Offering the tab to anyone with
+    // students.view put a working tab in front of a caller the DAL then refuses.
+    guardians: can(ctx, "guardians.manage"),
     documents: can(ctx, "documents.view"),
     history: can(ctx, "students.view"),
   };
+  // FI-02: shown only when the caller can actually open this pupil's card — a school-wide results
+  // remit, the pupil's own family, or a teacher assigned to the pupil's class.
+  const canViewReportCard = await canOpenReportCard(ctx, id, isFamily);
+
+  /**
+   * The remark card (V2). It is offered only to a caller who can actually write one for
+   * THIS pupil, and it always writes against the current term: a remark belongs to a
+   * period, so there is no "unspecified" remark to save. A caller who may read but not
+   * write still sees the remark, because it is part of the pupil's record.
+   */
+  // MEASURED (CI browser acceptance): with the remark lookups inline, the pupil profile streamed
+  // its shell and then stopped — no pupil header, no tabs, no report-card button, and no error
+  // boundary either, because the failure happens on the server during render. A remark is an
+  // ancillary part of this page; it must never be able to remove the pupil's own record from it.
+  // If the lookup fails, the remark card is not offered and the failure is logged with its stack,
+  // which is also the only place a server-side cause can be seen from a browser test.
+  let canWriteRemarkForPupil = false;
+  let remarkPeriod: Awaited<ReturnType<typeof currentReportPeriod>> = null;
+  let existingRemark: Awaited<ReturnType<typeof reportRemark>> = null;
+  try {
+    const [writable, period] = await Promise.all([canWriteRemark(ctx, id), currentReportPeriod(ctx)]);
+    canWriteRemarkForPupil = writable;
+    remarkPeriod = period;
+    existingRemark = period ? await reportRemark(ctx, id, period.yearId, period.termId) : null;
+  } catch (error) {
+    console.error(`[students/[id]] remark lookup failed for ${id}`, error);
+  }
+  const showRemark = canWriteRemarkForPupil || (existingRemark !== null && can(ctx, "results.manage_remarks"));
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") && allowed[sp.tab as Tab] ? (sp.tab as Tab) : "overview";
   const name = fullName(student);
@@ -63,6 +97,11 @@ export default async function StudentProfile({ params, searchParams }: { params:
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canViewReportCard && (
+            <Link href={`/students/${id}/report-card`} className="btn btn-secondary no-print">
+              <ScrollText className="size-4" aria-hidden /> {t("rc.view")}
+            </Link>
+          )}
           {can(ctx, "students.update") && !student.class_id && <EnrollDialog studentId={id} years={years} classes={classes} />}
           {can(ctx, "finance.record_payment") && <Link href={`/finance/payments/new?student=${id}`} className="btn btn-primary">{t("dash.recordPayment")}</Link>}
           {can(ctx, "students.archive") && (
@@ -88,7 +127,12 @@ export default async function StudentProfile({ params, searchParams }: { params:
   async function Overview() {
     const att = allowed.attendance ? await studentAttendance(ctx, id) : null;
     const fin = allowed.fees ? await studentFinance(ctx, id) : null;
-    const guardians = can(ctx, "students.view") ? await studentGuardians(ctx, id) : [];
+    // Ask the SAME question the DAL asks. `studentGuardians` enforces `guardians.manage`, not
+    // `students.view`, and it DENIES by throwing — so the old guard let a teacher (who may view
+    // the pupil but not their guardians' contact details) through, and the whole page became the
+    // crash boundary. MEASURED: teacher permissions include students.view but not
+    // guardians.manage; every pupil profile rendered "Something went wrong" for a teacher.
+    const guardians = can(ctx, "guardians.manage") ? await studentGuardians(ctx, id) : [];
     const total = att?.summary.reduce((s, r) => s + r.n, 0) ?? 0;
     const attended = att?.summary.filter((r) => r.status === "present" || r.status === "late").reduce((s, r) => s + r.n, 0) ?? 0;
     const outstanding = fin?.invoices.filter((i) => i.payment_status !== "void").reduce((s, i) => s + Number(i.balance), 0) ?? 0;
@@ -114,6 +158,28 @@ export default async function StudentProfile({ params, searchParams }: { params:
           {fin && <Metric label={t("fin.balance")} value={money(String(outstanding))} tone={fin.invoices.some((i) => i.payment_status === "overdue") ? "danger" : "default"} sub={fin.invoices.some((i) => i.payment_status === "overdue") ? t("status.overdue") : undefined} />}
           {primary && <div className="panel px-5 py-4"><p className="text-[12.5px] font-medium text-muted">{t("stu.primaryGuardian")}</p><p className="mt-1 font-medium">{primary.full_name}</p><p className="num text-[13px] text-muted">{formatPhone(primary.phone)}</p></div>}
         </div>
+        {showRemark && (
+          <div className="lg:col-span-3">
+            {remarkPeriod ? (
+              <RemarkCard
+                action={saveTeacherRemarkAction}
+                studentId={id}
+                academicYearId={remarkPeriod.yearId}
+                termId={remarkPeriod.termId}
+                yearName={remarkPeriod.yearName}
+                termName={remarkPeriod.termName}
+                initial={existingRemark?.text ?? ""}
+                author={existingRemark?.author ?? null}
+                canWrite={canWriteRemarkForPupil}
+              />
+            ) : (
+              <div className="panel p-5">
+                <h2 className="text-[15px] font-medium">{t("rm.title")}</h2>
+                <p className="mt-2 text-[13px] text-muted"><strong>{t("rm.noPeriod")}</strong> — {t("rm.noPeriodHint")}</p>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -300,6 +366,11 @@ export default async function StudentProfile({ params, searchParams }: { params:
   }
 
   async function DocumentsTab() {
+    // Same rule as above: both readers require `documents.view` and throw without it. The tab is
+    // hidden from a caller who lacks the permission, but the mode transition can still land on
+    // it (a pasted `?tab=documents`, or a permission revoked between renders), and that must be
+    // an empty section, never a crash.
+    if (!can(ctx, "documents.view")) return <EmptyState title={t("stu.noDocs")} description={t("files.noneHint")} />;
     const docs = await studentDocuments(ctx, id);
     const files = await filesForStudent(ctx, id);
     return (

@@ -16,7 +16,7 @@ const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const id = () => randomUUID();
 const tag = id().slice(0, 8);
 const U = {};
-let S, year, term, st, invoiceId, secondInvoiceId;
+let S, year, term, st, cls, invoiceId, secondInvoiceId;
 
 async function as(user, text, params = []) {
   await c.query("savepoint t");
@@ -89,7 +89,7 @@ const verifiedSettle = async (orderId, amount, transid) => {
   return (await as(U.owner, "select public.settle_verified_gateway_order($1) r", [tok])).rows[0].r;
 };
 // A fresh, unpaid invoice so one case cannot consume another's balance.
-const freshInvoice = async (amount) => {
+const freshInvoiceFor = async (pupil, amount) => {
   // Each case gets its own academic year so term numbering can never collide.
   const sfx = id().slice(0, 6);
   const y = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,$2,'2026-01-01','2026-12-31',false) returning id",
@@ -102,11 +102,19 @@ const freshInvoice = async (amount) => {
   await as(U.owner, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,is_compulsory,billing_cycle,effective_from) values ($1,$2,$3,$4,true,'one_time','2020-01-01')", [S, fs, cat, String(amount)]);
   // the student must be enrolled in that year before it can be billed
   const klass = (await root("select id from public.classes where school_id=$1 limit 1", [S])).rows[0].id;
-  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, st, y, klass]);
-  await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date)", [S, fs, t, st, "2026-02-01", 1, 30, "2026-02-01"]);
-  const row = (await root("select id from public.invoices where school_id=$1 and student_id=$2 and status='issued' and fee_structure_id=$3", [S, st, fs])).rows[0];
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, pupil, y, klass]);
+  await as(U.owner, "select public.generate_invoices_v2($1,$2,$3,$4,$5,$6,$7,$8::date)", [S, fs, t, pupil, "2026-02-01", 1, 30, "2026-02-01"]);
+  const row = (await root("select id from public.invoices where school_id=$1 and student_id=$2 and status='issued' and fee_structure_id=$3", [S, pupil, fs])).rows[0];
   if (!row) throw new Error("fixture: invoice was not generated");
   return row.id;
+};
+// A pupil of its own, already enrolled in the fixture year. Cases below count orders
+// and payments by amount, so sharing one pupil across cases makes them collide.
+const newPupil = async (n) => {
+  await as(U.owner, "insert into public.students (school_id,first_name,last_name,gender,date_of_birth) values ($1,$2,'Test','male','2018-05-05')", [S, n]);
+  const p = (await root("select id from public.students where school_id=$1 and first_name=$2 order by id desc limit 1", [S, n])).rows[0].id;
+  await as(U.owner, "insert into public.student_enrollments (school_id,student_id,academic_year_id,class_id) values ($1,$2,$3,$4)", [S, p, year, cls]);
+  return p;
 };
 const newUser = async (n) => {
   const uid = id();
@@ -124,7 +132,7 @@ before(async () => {
   await root("update public.school_settings set auto_invoicing=false where school_id=$1", [S]);
   year = (await as(U.owner, "insert into public.academic_years (school_id,name,starts_on,ends_on,is_current) values ($1,'2026','2026-01-01','2026-12-31',true) returning id", [S])).rows[0].id;
   term = (await as(U.owner, "insert into public.terms (school_id,academic_year_id,name,term_number,starts_on,ends_on) values ($1,$2,'T1',1,'2026-01-05','2026-04-01') returning id", [S, year])).rows[0].id;
-  const cls = (await as(U.owner, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Std 1','primary',1) returning id", [S])).rows[0].id;
+  cls = (await as(U.owner, "insert into public.classes (school_id,name,level_group,level_order) values ($1,'Std 1','primary',1) returning id", [S])).rows[0].id;
   const cat = (await as(U.owner, "insert into public.fee_categories (school_id,name) values ($1,'Tuition') returning id", [S])).rows[0].id;
   const fs = (await as(U.owner, "insert into public.fee_structures (school_id,academic_year_id,name) values ($1,$2,'Std 1') returning id", [S, year])).rows[0].id;
   await as(U.owner, "insert into public.fee_items (school_id,fee_structure_id,fee_category_id,amount,is_compulsory,billing_cycle,effective_from) values ($1,$2,$3,100000,true,'term','2020-01-01')", [S, fs, cat]);
@@ -150,7 +158,7 @@ after(async () => {
 
 describe("S2-001 over-payment is preserved, never destroyed", () => {
   test("a charge arriving on an already-settled invoice becomes an unmatched review row", async () => {
-    const inv = await freshInvoice(100000);
+    const inv = await freshInvoiceFor(st, 100000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000',null) o", [S, st, inv, 100000])).rows[0].o;
     // The parent also pays cash at the office: the invoice is settled while the order is still open.
     // Target the invoice explicitly: without p_invoice the cash would be spread
@@ -174,7 +182,7 @@ describe("S2-001 over-payment is preserved, never destroyed", () => {
     // The partial-capacity branch: v_remaining > 0 but < the charge. The order was
     // created for the full balance; a cash payment at the office then reduced the
     // balance, so the arriving gateway charge only partly fits.
-    const inv = await freshInvoice(100000);
+    const inv = await freshInvoiceFor(st, 100000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000',null) o",
       [S, st, inv, 100000])).rows[0].o;
     await as(U.owner, "select public.record_payment($1,$2,60000,'cash',$3,current_date,'Office',$4,$5)",
@@ -229,7 +237,7 @@ describe("S2-001 over-payment is preserved, never destroyed", () => {
 
 describe("S2-001 order creation cannot produce two competing open orders", () => {
   test("an identical request returns the SAME order instead of minting a second one", async () => {
-    const inv = await freshInvoice(20000);
+    const inv = await freshInvoiceFor(st, 20000);
     const a = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000001',null) o", [S, st, inv, 5000])).rows[0].o;
     const b = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000001',null) o", [S, st, inv, 5000])).rows[0].o;
     assert.equal(b.order_id, a.order_id);
@@ -238,25 +246,69 @@ describe("S2-001 order creation cannot produce two competing open orders", () =>
     assert.ok(live.n <= 1, "at most one open online order per invoice");
   });
 
-  test("a different amount supersedes the old order instead of blocking checkout forever", async () => {
-    const inv = await freshInvoice(30000);
-    const a = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, st, inv, 7000])).rows[0].o;
-    const b = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, st, inv, 9000])).rows[0].o;
-    assert.notEqual(b.order_id, a.order_id);
+  test("a different amount still returns the open order, and never expires it (S2-C2-01)", async () => {
+    const rp = await newPupil("Reuse");
+    const inv = await freshInvoiceFor(rp, 30000);
+    const a = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, rp, inv, 7000])).rows[0].o;
+    const b = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000002',null) o", [S, rp, inv, 9000])).rows[0].o;
+
+    // Owner decision: ONE payment link per debt. The second call is answered with the
+    // order that is already open, whatever amount it asked for.
+    assert.equal(b.order_id, a.order_id, "the open order is returned, not replaced");
+    assert.equal(b.reused, true);
+    assert.equal(b.scope, "invoice");
+    assert.equal(b.amount, "7000.00", "the caller is told the amount of the order it got");
+    assert.equal(b.requested_amount, "9000", "requested_amount echoes what was asked for");
+    assert.equal(b.different_amount, true);
+
+    // Nothing was expired behind the payer's back, so an old link keeps working.
     const old = await q1("select status, close_reason from public.gateway_orders where order_id=$1", [a.order_id]);
-    assert.equal(old.status, "expired");
-    assert.match(old.close_reason, /superseded/);
-    // the supersede is auditable
-    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and kind='cancel' and result='expired_superseded'", [a.order_id])).n, 1);
-    // a real charge on the superseded order is still preserved for review
+    assert.equal(old.status, "pending");
+    assert.equal(old.close_reason, null);
+    assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and kind='cancel'", [a.order_id])).n, 0);
+    assert.equal((await q1("select count(*)::int n from public.gateway_orders where school_id=$1 and invoice_id=$2 and status in ('pending','processing')", [S, inv])).n, 1);
+
+    // A real charge against that link still settles the invoice.
     const r = await verifiedSettle(a.order_id, 7000, `TID${id().slice(0, 8)}`);
-    assert.equal(r.status, "unmatched");
+    assert.notEqual(r.status, "unmatched");
+    // and with the invoice settled, a new checkout is no longer blocked by the old order
+    const after = await q1("select status from public.gateway_orders where order_id=$1", [a.order_id]);
+    assert.equal(after.status, "paid");
+  });
+
+  test("a whole-pupil link does not stack on top of an invoice link (S2-C2-01)", async () => {
+    // Measured before the fix: an invoice link for 30 000 and a whole-pupil link for
+    // 50 000 were both live against 50 000 of debt.
+    // A pupil of its own: other suites count this fixture pupil's orders by amount.
+    const p2 = await newPupil("Stack");
+    const inv = await freshInvoiceFor(p2, 50000);
+    const invOrder = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000003',null) o", [S, p2, inv, 30000])).rows[0].o;
+    const pupilOrder = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000003',null) o", [S, p2, null, 50000])).rows[0].o;
+
+    assert.equal(pupilOrder.order_id, invOrder.order_id, "the open invoice link is a valid link for the same money");
+    assert.equal(pupilOrder.reused, true);
+    assert.equal(pupilOrder.scope, "pupil");
+    assert.equal(pupilOrder.amount, "30000.00");
+
+    const live = await q1("select count(*)::int n, coalesce(sum(amount),0)::text total from public.gateway_orders where school_id=$1 and student_id=$2 and status in ('pending','processing')", [S, p2]);
+    assert.equal(live.n, 1, "one open checkout for the pupil");
+    assert.equal(live.total, "30000.00", "never more than the debt outstanding");
+
+    // The reverse direction, on a second pupil of its own (the first already has a
+    // live checkout, so it would answer with that one): a whole-pupil link open first
+    // is accepted as the link for a later per-invoice request.
+    const p3 = await newPupil("StackSecond");
+    const inv2 = await freshInvoiceFor(p3, 12000);
+    const whole = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000004',null) o", [S, p3, null, 12000])).rows[0].o;
+    const perInv = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000004',null) o", [S, p3, inv2, 12000])).rows[0].o;
+    assert.equal(perInv.order_id, whole.order_id);
+    assert.equal(perInv.scope, "pupil");
   });
 });
 
 describe("S2-006 online order amounts are whole currency units only", () => {
   test("fractional, zero, negative and over-balance amounts never mint an order", async () => {
-    const inv = await freshInvoice(9000);
+    const inv = await freshInvoiceFor(st, 9000);
     const create = (amount) => as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000010',null)", [S, st, inv, amount]);
     for (const bad of [0, -5000, 0.005]) {
       await assert.rejects(create(bad), /positive with at most 2 decimals|whole number/i);
@@ -274,8 +326,8 @@ describe("S2-006 online order amounts are whole currency units only", () => {
 describe("S2-002 an idempotency key cannot be reused on a different invoice", () => {
   test("the same key on a second invoice is rejected, and the first invoice keeps its allocation", async () => {
     const key = `idem-${tag}`;
-    const inv2 = await freshInvoice(15000);
-    const inv3 = await freshInvoice(15000);
+    const inv2 = await freshInvoiceFor(st, 15000);
+    const inv3 = await freshInvoiceFor(st, 15000);
     const p1 = (await as(U.owner, "select public.record_payment($1,$2,15000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-i1`, key, inv2])).rows[0].p;
     const before = await q1("select count(*)::int n from public.payment_allocations where school_id=$1 and payment_id=$2", [S, p1]);
     // Same key, same student, same amount, but a DIFFERENT invoice: this used to
@@ -292,7 +344,7 @@ describe("S2-002 an idempotency key cannot be reused on a different invoice", ()
 
   test("replaying the SAME payment is still idempotent (positive control)", async () => {
     const key = `idem-ok-${tag}`;
-    const target = await freshInvoice(4000);
+    const target = await freshInvoiceFor(st, 4000);
     const a = (await as(U.owner, "select public.record_payment($1,$2,4000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-ok`, key, target])).rows[0].p;
     const b = (await as(U.owner, "select public.record_payment($1,$2,4000,'cash',$3,current_date,'Office',$4,$5) p", [S, st, `RC-${tag}-ok`, key, target])).rows[0].p;
     assert.equal(b, a, "an identical replay returns the original payment");
@@ -303,7 +355,7 @@ describe("S2-002 an idempotency key cannot be reused on a different invoice", ()
 
 describe("S2-007 a refunded online payment is never reported as paid", () => {
   test("refund requires the provider reference and a reason, then closes the order", async () => {
-    const inv = await freshInvoice(12000);
+    const inv = await freshInvoiceFor(st, 12000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000020',null) o", [S, st, inv, 12000])).rows[0].o;
     const settled = await verifiedSettle(order.order_id, 12000, `TID${id().slice(0, 8)}`);
     assert.equal(settled.status, "paid");
@@ -333,7 +385,7 @@ describe("S2-007 a refunded online payment is never reported as paid", () => {
   });
 
   test("a refunded order cannot be settled again (no false success)", async () => {
-    const inv = await freshInvoice(6000);
+    const inv = await freshInvoiceFor(st, 6000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000021',null) o", [S, st, inv, 6000])).rows[0].o;
     const settled = await verifiedSettle(order.order_id, 6000, `TID${id().slice(0, 8)}`);
     await as(U.owner, "select public.refund_payment($1,$2,'AZRF-9002','Duplicate charge refunded')", [S, settled.payment_id]);
@@ -355,8 +407,11 @@ describe("S2-007 a refunded online payment is never reported as paid", () => {
 
 describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
   test("sync_gateway_order refuses a refunded order and records the refusal", async () => {
-    const inv = await freshInvoice(9000);
-    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000030',null) o", [S, st, inv, 9000])).rows[0].o;
+    // a pupil of its own: the count below is by amount, and the fixture pupil is
+    // shared with the other cases in this file.
+    const gwPupil = await newPupil("Core");
+    const inv = await freshInvoiceFor(gwPupil, 9000);
+    const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000030',null) o", [S, gwPupil, inv, 9000])).rows[0].o;
     const settled = await verifiedSettle(order.order_id, 9000, `TID${id().slice(0, 8)}`);
     assert.equal(settled.status, "paid");
     await as(U.owner, "select public.refund_payment($1,$2,'AZRF-7710','Parent requested refund')", [S, settled.payment_id]);
@@ -373,7 +428,7 @@ describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
     assert.equal((await q1("select public.public_gateway_order($1)->>'status' s", [order.public_token])).s, "refunded");
     assert.equal((await q1("select status from public.payments where id=$1", [settled.payment_id])).status, "reversed");
     // no second payment was produced
-    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=9000", [S, st])).n, 1);
+    assert.equal((await q1("select count(*)::int n from public.payments where school_id=$1 and student_id=$2 and amount=9000", [S, gwPupil])).n, 1);
     // the refusal is durably recorded
     assert.equal((await q1("select count(*)::int n from public.gateway_events where order_id=$1 and result='rejected_after_refund'", [order.order_id])).n, 1);
     // and application roles still have no direct handle on this core
@@ -382,7 +437,7 @@ describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
   });
 
   test("a normal pending order still settles, and replays idempotently (positive control)", async () => {
-    const inv = await freshInvoice(7000);
+    const inv = await freshInvoiceFor(st, 7000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000031',null) o", [S, st, inv, 7000])).rows[0].o;
     // The tokenised path is the only way a gateway payment may be recorded; the
     // 'gwo:' provenance trigger rejects anything else (verified separately below).
@@ -402,7 +457,7 @@ describe("S2-010 the settlement core cannot resurrect a refunded order", () => {
 
   test("a gateway payment cannot be forged without a consumed settlement token", async () => {
     // Protects the S2-010 fix from being bypassed: 'gwo:' provenance is required.
-    const inv = await freshInvoice(5000);
+    const inv = await freshInvoiceFor(st, 5000);
     const order = (await as(U.owner, "select public.create_gateway_order($1,$2,$3,$4,'B','+255700000032',null) o", [S, st, inv, 5000])).rows[0].o;
     await assert.rejects(
       asCore(U.owner, "select public.sync_gateway_order($1,$2,'paid',$3,$4,5000,'B',null) r",
@@ -516,7 +571,7 @@ describe("S2-004/S2-005 webhook route hardening", () => {
 // appear still-paid. Both directions are asserted here.
 describe("S2 area E: a reversed payment restores the balance and the invoice is re-payable", () => {
   test("balance goes 0 -> full -> 0 and a second payment is accepted", async () => {
-    const inv = await freshInvoice(25000);
+    const inv = await freshInvoiceFor(st, 25000);
     const payWith = async (suffix) => (await as(U.owner,
       `select public.record_payment($1,$2,25000,'cash','',current_date,'Payer',$3,$4) id`,
       [S, st, `rev-${tag}-${suffix}`, inv])).rows[0].id;
@@ -562,7 +617,7 @@ describe("S2 area E: a reversed payment restores the balance and the invoice is 
 // evidence, and `record_payment` will not allocate past the outstanding balance.
 describe("S2-031: a refunded payment's parked surplus can never be re-credited", () => {
   test("waiver after ordering, refund after settling: surplus stays unreachable", async () => {
-    const inv = await freshInvoice(100000);
+    const inv = await freshInvoiceFor(st, 100000);
     const order = (await as(U.owner,
       "select public.create_gateway_order($1,$2,$3,$4,'Buyer','+255700000000','b@t.local') r",
       [S, st, inv, 100000])).rows[0].r;

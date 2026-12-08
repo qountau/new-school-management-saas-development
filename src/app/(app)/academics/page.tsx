@@ -6,6 +6,7 @@ import { EmptyState, PageHeader, Section, Tabs } from "@/components/ui/Blocks";
 import { academicOverview } from "@/dal/academics";
 import { can, getT, requireSchool } from "@/lib/context";
 import { formatDate } from "@/lib/format";
+import Link from "next/link";
 import { assignTeacherAction, attachSubjectAction, createClassAction, createStreamAction, createSubjectAction, createTermAction, createYearAction, setCurrentTermAction, setCurrentYearAction } from "./actions";
 
 const TABS = ["years", "classes", "subjects", "teachers"] as const;
@@ -17,6 +18,10 @@ export default async function AcademicsPage({ searchParams }: { searchParams: Pr
   const tab = (TABS as readonly string[]).includes(sp.tab ?? "") ? (sp.tab as (typeof TABS)[number]) : "years";
   const d = await academicOverview(ctx);
   const manage = can(ctx, "academics.manage");
+  // Grading scales are reference data, not structure, so they live under Settings →
+  // Academics. A headmaster looking at the calendar is the person most likely to want
+  // them, so the way there starts here.
+  const manageGrading = can(ctx, "academics.manage_grading");
   const df = ctx.settings.dateFormat;
   const plus = (label: string) => <><Plus className="size-4" aria-hidden />{label}</>;
   const tabs = TABS.map((x) => ({ id: x, href: `/academics?tab=${x}`, label: t(`acad.tab.${x}` as never) }));
@@ -24,6 +29,12 @@ export default async function AcademicsPage({ searchParams }: { searchParams: Pr
   return (
     <>
       <PageHeader title={t("acad.title")} description={t("acad.subtitle")} />
+      {manageGrading && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+          <p className="text-sm text-muted">{t("gs.hubHint")}</p>
+          <Link href="/settings/academics/grading" className="btn btn-ghost btn-sm">{t("nav.gradingScale")}</Link>
+        </div>
+      )}
       <Tabs items={tabs} current={tab} />
 
       {tab === "years" && (

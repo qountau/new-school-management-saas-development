@@ -1,10 +1,26 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import {after,before,test} from "node:test";
-import {randomUUID} from "node:crypto";
+import {randomBytes,randomUUID} from "node:crypto";
 import pg from "pg";
 const url=process.env.DATABASE_URL;const root=new pg.Client({connectionString:url});const id=()=>randomUUID();
-const suffix=randomUUID().replace(/[^a-f]/g,"a").slice(0,8),plan=`q${suffix}`;
+// cycle 17 (S6-25): this used to be
+//   randomUUID().replace(/[^a-f]/g,"a").slice(0,8)
+// A UUID is hexadecimal, so 11 of its 16 characters are digits 0-9 and every one
+// of them was mapped to the SAME letter. Measured: 174 distinct values in 200
+// draws, and some draws were literally "aaaaaaaa" — so this fixture's fixed
+// emails collided with a previous run's rows (23505 users_email_key) and six
+// quota tests went red on a second consecutive run.
+//
+// The remapping existed for a reason worth keeping: a PLAN KEY must satisfy
+// `key ~ '^[a-z_]{3,20}$'`, which has no digits at all. So the two needs are
+// separated instead of compromised — full hex entropy where digits are allowed
+// (emails, slugs) and a letters-only value where they are not (the plan key).
+const suffix=randomUUID().replace(/-/g,"").slice(0,12);
+const letters=Array.from(randomBytes(8)).map(b=>String.fromCharCode(97+(b%26))).join("");
+const plan=`q${letters}`;
+// `zero` / `retired` + 7 letters = 11-14 chars, inside ^[a-z_]{3,20}$
+const planSuffix=letters.slice(0,7);
 // S2-037: every synthetic plan / school / user this suite creates is registered
 // here so the `after` hook can remove it. Previously only `plan` (created in the
 // `before` hook) was cleaned: `zero${suffix}` and `retired${suffix}` were created
@@ -47,7 +63,7 @@ test("concurrent requests cannot consume the same final SMS slot",async()=>{cons
 test("rejection releases quota while ambiguous provider I/O remains counted",async()=>{const row=(await root.query("select id from public.message_outbox where school_id=$1 and status='queued'",[A])).rows[0];await root.query("update public.message_outbox set status='failed' where id=$1",[row.id]);assert.equal((await run(U.ownerA,"select (public.usage_counts($1)->>'sms')::int n",[A])).rows[0].n,0);await run(U.ownerA,"select public.send_message($1,$2,'Ambiguous','May be accepted','sms')",[A,student]);await root.query("update public.message_outbox set status='ambiguous' where school_id=$1 and status='queued'",[A]);assert.equal((await run(U.ownerA,"select (public.usage_counts($1)->>'sms')::int n",[A])).rows[0].n,1);await assert.rejects(run(U.ownerA,"select public.send_message($1,$2,'Over quota','Blocked','sms')",[A,student]),/Monthly message limit/);assert.equal((await run(U.ownerB,"select (public.usage_counts($1)->>'sms')::int n",[B])).rows[0].n,0);});
 
 test("schools without a usage row are still bounded by their plan's student limit",async()=>{
-  const planKey=`zero${suffix}`;
+  const planKey=`zero${planSuffix}`;
   created.plans.add(planKey);await root.query("insert into public.subscription_plans(key,name,description,max_students,max_staff,max_sms_per_month,sort_order) values($1,'Zero','Synthetic zero-capacity plan',1,1,1,998)",[planKey]);
   const C=(await run(U.platform,"select public.platform_create_school($1,$2,$3,$4,$5,$6,$7,$8,$9::text) s",[U.plain,`Quota C ${suffix}`,`quota-c-${suffix}`,"primary","Dar es Salaam","Kinondoni","+255700000009","quota-c@test.local",planKey])).rows[0].s;created.schools.add(C);
   assert.equal((await root.query("select count(*)::int n from public.school_plan_usage where school_id=$1",[C])).rows[0].n,0,"precondition: new school has no usage row");
@@ -76,7 +92,7 @@ test("schools without a usage row are still bounded by their plan's student limi
 });
 
 test("a school whose plan is no longer active cannot gain a first student or staff member",async()=>{
-  const planKey=`retired${suffix}`,owner=randomUUID();
+  const planKey=`retired${planSuffix}`,owner=randomUUID();
   created.users.add(owner);created.plans.add(planKey);
   await root.query("insert into auth.users(id,email) values($1,$2)",[owner,`retired.${suffix}@test.local`]);
   await root.query("insert into public.subscription_plans(key,name,description,max_students,max_staff,max_sms_per_month,sort_order) values($1,'Retired','Synthetic plan retired after signup',5,5,5,997)",[planKey]);

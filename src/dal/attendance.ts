@@ -72,16 +72,25 @@ export async function roster(ctx: SchoolCtx, classId: string, streamId: string |
   });
 }
 
-export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: string | null, date: string, entries: Record<string, AttStatus>, notes: Record<string, string> = {}): Promise<number> {
+export type SaveAttendanceResult = { saved: number; skipped: number };
+
+export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: string | null, date: string, entries: Record<string, AttStatus>, notes: Record<string, string> = {}): Promise<SaveAttendanceResult> {
   need(ctx, "attendance.record");
   return withUser(ctx.userId, async (db) => {
     const s = ctx.schoolId;
     const year = await currentYearId(db, s);
+    // The posting form was built from a snapshot. Between rendering and submitting, an enrolment can
+    // change (a transfer, a withdrawal, a late enrolment). The database refuses a mark that does not
+    // match a current enrolment in this class (S6-12), so re-read the list here and drop the ids
+    // that no longer qualify rather than writing them and failing the whole register.
     const allowed = await rows<{ id: string }>(db,
       `select e.student_id as id from public.student_enrollments e join public.students st on st.school_id = e.school_id and st.id = e.student_id
        where e.school_id = $1 and e.status = 'enrolled' and e.academic_year_id = $2 and e.class_id = $3
          and ($4::uuid is null or e.stream_id = $4::uuid) and st.status = 'active'`, [s, year, classId, streamId]);
-    const ids = allowed.map((a) => a.id).filter((id) => entries[id]);
+    const allowedIds = new Set(allowed.map((a) => a.id));
+    const submitted = Object.keys(entries).filter((id) => entries[id]);
+    const ids = submitted.filter((id) => allowedIds.has(id));
+    const skipped = submitted.length - ids.length;
     if (ids.length === 0) throw Object.assign(new Error("No students to record."), { code: "22023" });
     // A unique index guarantees one session per class/stream/day; a second submit fails with 23505.
     const sess = await one<{ id: string }>(db,
@@ -90,7 +99,7 @@ export async function saveAttendance(ctx: SchoolCtx, classId: string, streamId: 
       const note = notes[id]?.trim() || null;
       await db.query("insert into public.attendance_records (school_id, session_id, student_id, status, note) values ($1,$2,$3,$4,$5)", [s, sess!.id, id, entries[id], note]);
     }
-    return ids.length;
+    return { saved: ids.length, skipped };
   });
 }
 

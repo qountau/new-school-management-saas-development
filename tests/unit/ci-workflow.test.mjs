@@ -33,7 +33,10 @@ test("maintained GitHub actions are immutable Node 24 runtime revisions",()=>{
 
 test("production browser acceptance uses genuine disposable HTTPS in front of next start",()=>{
  assert.match(workflow,/APP_URL: https:\/\/127\.0\.0\.1:3100/);
- assert.match(workflow,/name: Production-built browser acceptance\n        run: npm run test:e2e/);
+ // The step still has to RUN `npm run test:e2e`; it is allowed to capture output (and does,
+ // because the server's stack and React digest are the only way to diagnose a page crash when
+ // job logs are unreachable). Assert the command, not the step's exact two lines.
+ assert.match(workflow,/name: Production-built browser acceptance[\s\S]{0,600}?npm run test:e2e/);
  assert.match(playwright,/productionOrigin="https:\/\/127\.0\.0\.1:3100"/);
  assert.match(playwright,/node scripts\/e2e-production-server\.mjs/);
  assert.match(productionServer,/APP_URL:externalOrigin/);

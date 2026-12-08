@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { can, getCtx } from "@/lib/context";
 import { rows, withUser } from "@/lib/db";
 import { toCsv } from "@/lib/csv";
-import { EXPORTS, type ExportKind } from "@/dal/reports";
+import { EXPORTS, EXPORT_ROW_CAP, type ExportKind } from "@/dal/reports";
 
 export const dynamic = "force-dynamic";
 
@@ -38,10 +38,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ kind: s
       return rows<Record<string, string | null>>(db, def.sql, [ctx.school!.schoolId]);
     });
     const csv = toCsv(def.headers, data.map((r) => def.headers.map((h) => r[h] ?? "")));
-    return respond(csv, 200, {
+    // A truncated export must SAY it is truncated. Silently returning the first 50,000 rows of
+    // 60,000 hands a finance officer a file they will total and trust (finding S6-06).
+    const truncated = data.length >= EXPORT_ROW_CAP;
+    const headers: Record<string, string> = {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": `attachment; filename="${kind}-${new Date().toISOString().slice(0, 10)}.csv"`,
-    });
+    };
+    if (truncated) {
+      headers["X-Export-Truncated"] = "true";
+      headers["X-Export-Row-Cap"] = String(EXPORT_ROW_CAP);
+    } else {
+      headers["X-Export-Rows"] = String(data.length);
+    }
+    return respond(csv, 200, headers);
   } catch (e) {
     console.error("[export] failed", (e as { code?: string }).code ?? "no-code");
     return respond("Export failed", 500);

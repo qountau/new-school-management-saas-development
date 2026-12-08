@@ -27,7 +27,7 @@ export function AttendanceRegister({ students }: { students: { id: string; name:
           ))}
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setState(Object.fromEntries(students.map((s) => [s.id, "present"])))}>
-          {t("Mark all present")}
+          {t("att.markAllPresent")}
         </button>
       </div>
       <ul className="divide-y divide-line/70">
@@ -50,7 +50,7 @@ export function AttendanceRegister({ students }: { students: { id: string; name:
                 ))}
               </fieldset>
               {state[s.id] !== "present" && (
-                <input name={`note_${s.id}`} maxLength={200} placeholder={t("Note (optional)")} aria-label={`${t("Note")} — ${s.name}`} className="input anim-fade !h-8 !w-44 !text-[13px]" />
+                <input name={`note_${s.id}`} maxLength={200} placeholder={t("common.noteOptional")} aria-label={`${t("common.note")} — ${s.name}`} className="input anim-fade !h-8 !w-44 !text-[13px]" />
               )}
             </div>
           </li>

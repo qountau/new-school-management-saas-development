@@ -79,14 +79,20 @@ export async function createOnlineOrderAction(_p: ActionState, fd: FormData): Pr
     // Amount is already validated as an integer by amountSchema, so toFixed(2)
     // will always produce e.g. "25000.00" — no rounding risk.
     const created = await withUser(ctx.userId, (db) =>
-      db.query<{ r: { order_id: string; public_token: string } }>(
+      db.query<{ r: { order_id: string; public_token: string; reused?: boolean; different_amount?: boolean; amount?: string } }>(
         "select public.create_gateway_order($1,$2,$3,$4,$5,$6,$7) as r",
         [ctx.schoolId, p.data.student_id, p.data.invoice_id ?? null, p.data.amount.toFixed(2),
          p.data.buyer_name ?? null, buyerPhone, buyerEmail],
       ),
     );
-    const orderId = created.rows[0]?.r?.order_id;
+    const res = created.rows[0]?.r;
+    const orderId = res?.order_id;
     if (!orderId) return failed("err.generic");
+    // S2-C2-01: one live payment request per debt. The database hands back the request
+    // that is already open rather than minting a competing one, so if it is for a
+    // different amount this caller would otherwise be shown a link for money it did
+    // not ask for. Refuse instead, and say which page to look at.
+    if (res.reused && res.different_amount) return failed("err.gatewayOrderOpen");
 
     // Fetch order details
     const order = await withUser(ctx.userId, (db) =>

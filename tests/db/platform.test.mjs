@@ -114,7 +114,16 @@ describe("atomic owner and school provisioning", () => {
   });
 
   test("claims delivery once and records terminal or ambiguous outcomes", async () => {
-    const row=(await root("select idempotency_key from public.platform_school_provisioning_requests where activation_status='pending' limit 1")).rows[0];
+    // cycle 17 (S6-25): this used to be `... where activation_status='pending' limit 1`,
+    // i.e. ANY pending request in the database. On a reused disposable database that is
+    // a row from an earlier run, whose requesting user may since have been removed — and
+    // platform_claim_owner_activation then fails 23503 on requested_by. Scope the pick to
+    // the fixture this test created (its own provisionTag), so the test cannot depend on
+    // what a previous run left behind.
+    const row=(await root(`select r.idempotency_key from public.platform_school_provisioning_requests r
+      join public.schools s on s.id = r.school_id
+      where r.activation_status='pending' and s.slug = $1
+      order by r.created_at desc limit 1`,[`legacy-${provisionTag}`])).rows[0];
     assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,true);
     assert.equal((await as(U.platform,"select public.platform_claim_owner_activation($1) claimed",[row.idempotency_key])).rows[0].claimed,false);
     await as(U.platform,"select public.platform_report_owner_activation($1,false,'transport')",[row.idempotency_key]);

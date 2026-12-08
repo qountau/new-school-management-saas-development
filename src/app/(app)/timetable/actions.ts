@@ -9,7 +9,6 @@ import { one, withUser } from "@/lib/db";
 import { dateStr, optText, text, uuid } from "@/lib/validation";
 
 const timeStr = z.string({ message: "v.required" }).regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: "v.date" });
-const today = () => new Date().toISOString().slice(0, 10);
 
 const slotSchema = z.object({
   class_id: uuid,

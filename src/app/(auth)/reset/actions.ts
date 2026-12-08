@@ -15,8 +15,19 @@ export async function requestReset(_p: ActionState, fd: FormData): Promise<Actio
   return safe(async () => {
     const p = parseForm(requestSchema, fd);
     if (!p.ok) return p.state;
-    const delivery=await requestPasswordReset(p.data.email);
-    if(delivery.delivery==="failed") return failed("err.generic");
+    // FINDING S5-12: this used to be `if (delivery.delivery === "failed") return failed(...)`.
+    //
+    // Better Auth only asks the mailer to send when the address has an account, so a send failure
+    // only ever happened for REAL accounts. Telling those callers "something went wrong" while
+    // telling everyone else the neutral success message made the form an account-existence
+    // oracle — and made it fire precisely during a mail outage, when an attacker has the least
+    // competition for rate-limited SMTP capacity and nobody is watching.
+    //
+    // The answer now depends on the request, not on the delivery outcome. The outcome is logged
+    // as a bounded category by requestPasswordReset for the operator to act on. The caller learns
+    // nothing about which case they were in, which is the same property the success message was
+    // already claiming.
+    await requestPasswordReset(p.data.email);
     return done("auth.resetSent");
   });
 }

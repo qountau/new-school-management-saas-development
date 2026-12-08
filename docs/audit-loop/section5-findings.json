@@ -1,62 +1,226 @@
 [
- {
-  "id": "S5-01",
-  "severity": "High",
-  "title": "Two of the eight scheduled jobs could never do their work, and nothing said so",
-  "status": "fixed",
-  "evidence_before": "vercel.json scheduled /api/cron/retention and /api/cron/r2-cleanup in the legacy `crons` array. VERIFIED against Vercel's own documentation (vercel.com/docs/schedules/migrate-from-cron-jobs, fetched 2026-12-03): \"Path schedules send a POST request by default, but Cron Jobs send GET.\" Cron Jobs always invoke GET. Section 4 cycles 5 and 12 made both irreversible jobs opt-in on POST + dry_run=false (correctly \u2014 a cron retry must not repeat a purge), so the scheduled GET could only ever produce a dry run. MEASURED on a production build (`next start`, :3515): GET /api/cron/retention returns dry_run:true; POST with dry_run=false returns dry_run:false and writes retention_runs rows with dry_run=false. The schedule sends GET, so the live branch never ran.",
-  "impact": "Retention limits and orphaned-document cleanup silently never happened. Both jobs answered 200 every night, so no alert, no amber dashboard and no failed invocation existed \u2014 a silent non-execution was indistinguishable from \"nothing to do\". This is the failure mode the whole Operations section exists to prevent, and it was found by reading the schedule, not by monitoring.",
-  "fix": "New POST-only /api/cron/dispatch with a STATIC allowlist (retention, r2-cleanup), one constant-time auth check, and per-job outcome reporting that answers 502 when any job failed. It forwards POST ?dry_run=false so the live branch is actually taken. Both jobs keep their own CRON_SECRET check and their own default-dry-run: the dispatcher adds a caller and removes no guard. vercel.json now schedules dispatch at 04:00 and no longer schedules the two POST-only jobs.",
-  "test": "tests/unit/section5-cycle1-cron-dispatch.test.mjs C15-1..C15-7 (7/7); tests/unit/section5-cycle1-dispatch-behaviour.test.mjs C15-8..C15-15 (8/8) drives the REAL exported POST against a local HTTP origin. Sabotage: restoring the GET-only schedule reddens C15-1; removing the allowlist check reddens C15-10; reporting every job ok reddens C15-13; forwarding dry_run=true reddens C15-11 and C15-12."
- },
- {
-  "id": "S5-02",
-  "severity": "Medium",
-  "title": "The R2 client had no request timeout and waits forever on a stalled socket",
-  "status": "fixed",
-  "evidence_before": "src/lib/storage/presign.ts built its S3Client from region/endpoint/credentials/checksums only. MEASURED against a TCP server that accepts the connection and never answers (a stalled Cloudflare edge, not a DNS failure): deleteObject() was still pending after 120 s and was killed by the harness \u2014 not resolved, not rejected.",
-  "impact": "A stalled object store was bounded by nothing but the platform killing the function: 60 s for the cleanup cron, less for a request-path upload. In the cleanup case the run loses its lease mid-sweep; in the upload case the request reports nothing at all. The failure was invisible because nothing ever returned to report it.",
-  "fix": "An explicit NodeHttpHandler with connectionTimeout 4 s, requestTimeout 8 s and throwOnRequestTimeout:true, plus maxAttempts 3. @smithy/node-http-handler pinned as a direct dependency (4.14.2) so a lockfile reshuffle cannot silently remove the timeout.",
-  "test": "tests/unit/section5-cycle1-r2-timeout.test.mjs C15-16..C15-19 (4/4). C15-19 re-measures the hang behaviourally. Sabotage: dropping throwOnRequestTimeout reddens C15-17 AND C15-19 (the SDK only logs a warning and keeps waiting); removing the handler reddens C15-16, C15-17 and C15-19."
- },
- {
-  "id": "S5-03",
-  "severity": "Medium",
-  "title": "npm run migrate applied DDL to whatever database it was pointed at",
-  "status": "fixed",
-  "evidence_before": "scripts/migrate.mjs required DATABASE_URL_UNPOOLED and refused the wrong ROLE (MIGRATION_DENIED, Section 1/13 hardening), but never asked which TARGET. databaseTarget()/DATABASE_TARGET_FINGERPRINT already gated verify:neon-runtime, auth:preflight and /api/health; the migration runner used neither. npm run ci documents that it may execute migrations \u2014 safe only if a wrong database cannot be hit.",
-  "impact": "A stray .env, a preview deployment's environment, or a copy-pasted Production connection string into a test shell would apply the whole migration set (every one of them DDL) to the wrong database without a prompt. The most destructive routine action in the repository had the weakest guard.",
-  "fix": "The runner derives the target fingerprint before any DDL and refuses unless (a) DATABASE_TARGET_FINGERPRINT matches, or (b) MIGRATION_ALLOW_UNVERIFIED_TARGET=1 acknowledges a disposable target. No branch prints the connection string. CI and the two runbooks that invoke migrations were updated with the acknowledgement / fingerprint.",
-  "test": "tests/unit/section5-cycle1-migration-target.test.mjs C15-20..C15-24 (5/5), plus four measured branches: wrong fingerprint, malformed fingerprint, correct fingerprint, and no-acknowledgement all behave as specified with zero occurrences of the URL password in output. Sabotage: deleting the guard reddens C15-21 and C15-22; interpolating ${url} into the refusal reddens C15-23 (this last one only after the assertion was fixed \u2014 the first version scanned single lines of a multi-line call and passed)."
- },
- {
-  "id": "S5-04",
-  "severity": "Medium",
-  "title": "A scheduled job that stops running was invisible; nothing could ask \"when did this last run?\"",
-  "status": "fixed",
-  "evidence_before": "retention_runs, storage_cleanup_runs and auto_invoice_runs already record every run, but MEASURED: no application role can read them (maintenance_service gets 42501 \"permission denied for table retention_runs\"; only postgres is granted). No endpoint reported last-run information, so the only way to discover the S5-01 outage was to read vercel.json. A job that exits 0 having done nothing is also indistinguishable from success from the outside.",
-  "impact": "The liveness question for background work had no answer inside the system. A scheduler that stops \u2014 including GitHub disabling a scheduled workflow after 60 days of inactivity, which applies to .github/workflows/reconcile-payments.yml \u2014 produces no failure at all.",
-  "fix": "db/migrations/20261204000001_ops_job_heartbeat.sql adds ops_job_heartbeat(), a STABLE SECURITY DEFINER function returning exactly (job, last_run_at, last_status) for the three jobs, granted to service_role alone. GET /api/cron/heartbeat reports those facts unauthenticated (a monitor must not hold CRON_SECRET to ask when the purge last ran), with per-job expected interval, grace and a `stale` boolean, Cache-Control: no-store. A job with no evidence reads null and stale, never fresh. docs/operations/SCHEDULED-JOBS.md records the schedule, both schedulers, the GitHub 60-day disablement and the missing monitor as NEEDS-OWNER.",
-  "test": "tests/unit/section5-cycle1-job-heartbeat.test.mjs C15-25..C15-30 (6/6); tests/db/section5-cycle1-heartbeat.test.mjs C15-31..C15-35 (5/5); MEASURED on a production build: GET /api/cron/heartbeat \u2192 200, no-store, invoices reported last_run_at:null stale:true while retention/r2-cleanup reported real timestamps. Sabotage: isStale treating \"never ran\" as fresh reddens C15-32; granting the reader to authenticated reddens C15-33; widening the reader's return type reddens C15-31 and C15-33."
- },
- {
-  "id": "S5-05",
-  "severity": "Low",
-  "title": "The schedule's own credential was optional in the documented environment contract and absent from health",
-  "status": "fixed",
-  "evidence_before": "Every /api/cron/* route fails closed with 503 when CRON_SECRET is unset (correct), but .env.example listed it as a bare empty assignment with no indication anything depended on it, and /api/health's runtime_configuration check covers DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET, UPLOAD_INTENT_SECRET and APP_URL only \u2014 MEASURED by reading both. A deployment without CRON_SECRET therefore reports a healthy runtime while running no scheduled work whatsoever.",
-  "impact": "This is S5-04's failure mode reached by misconfiguration rather than by a scheduler outage: the application is green and every job is a 503. It also compounds S5-01, because the dispatcher needs the secret to reach the two destructive jobs.",
-  "fix": ".env.example now states CRON_SECRET is required for scheduled work and names the routes that depend on it. /api/health reports checks.cron_configuration as a warning (cron_secret_missing), deliberately NOT part of requiredFailed: a preview that schedules nothing is not an outage.",
-  "test": "tests/unit/section5-cycle1-cron-secret-contract.test.mjs C15-36..C15-38 (3/3). Sabotage: removing the health entry reddens C15-37 and C15-38."
- },
- {
-  "id": "S5-06",
-  "severity": "Low",
-  "title": "A read helper committed its caller's open transaction (found in my own fix, before it shipped)",
-  "status": "fixed",
-  "evidence_before": "The first version of src/lib/ops/latest-runs.ts wrapped its read in `begin read only \u2026 commit`. MEASURED the hard way: a test that had deleted run rows inside its own transaction had that delete committed by the helper, because PostgreSQL treats `begin` inside a transaction as a warning and `commit` ends the OUTER transaction. Result: fixture rows in the gate database were destroyed by a read-only-looking function.",
-  "impact": "A helper named \"latest runs\" that can commit its caller's uncommitted work is a data-integrity hazard wherever it is reused. In this cycle it corrupted the audit fixture database; in a worker it could commit a partial purge.",
-  "fix": "No transaction control at all: a single SELECT against a STABLE SECURITY DEFINER function. A single statement is atomic on its own, and the function cannot write, so the read-only guarantee survives without the ability to end someone else's transaction.",
-  "test": "tests/db/section5-cycle1-heartbeat.test.mjs C15-35 (the reader never commits a transaction its caller opened) and C15-32 (self-contained: it seeds its own evidence instead of depending on rows destroyed earlier). MEASURED directly: a caller's delete is visible to the reader inside the transaction and is still rolled back afterwards."
- }
+  {
+    "id": "S5-01",
+    "severity": "High",
+    "title": "Two of the eight scheduled jobs could never do their work, and nothing said so",
+    "status": "fixed",
+    "evidence_before": "vercel.json scheduled /api/cron/retention and /api/cron/r2-cleanup in the legacy `crons` array. VERIFIED against Vercel's own documentation (vercel.com/docs/schedules/migrate-from-cron-jobs, fetched 2026-12-03): \"Path schedules send a POST request by default, but Cron Jobs send GET.\" Cron Jobs always invoke GET. Section 4 cycles 5 and 12 made both irreversible jobs opt-in on POST + dry_run=false (correctly — a cron retry must not repeat a purge), so the scheduled GET could only ever produce a dry run. MEASURED on a production build (`next start`, :3515): GET /api/cron/retention returns dry_run:true; POST with dry_run=false returns dry_run:false and writes retention_runs rows with dry_run=false. The schedule sends GET, so the live branch never ran.",
+    "impact": "Retention limits and orphaned-document cleanup silently never happened. Both jobs answered 200 every night, so no alert, no amber dashboard and no failed invocation existed — a silent non-execution was indistinguishable from \"nothing to do\". This is the failure mode the whole Operations section exists to prevent, and it was found by reading the schedule, not by monitoring.",
+    "fix": "New POST-only /api/cron/dispatch with a STATIC allowlist (retention, r2-cleanup), one constant-time auth check, and per-job outcome reporting that answers 502 when any job failed. It forwards POST ?dry_run=false so the live branch is actually taken. Both jobs keep their own CRON_SECRET check and their own default-dry-run: the dispatcher adds a caller and removes no guard. vercel.json now schedules dispatch at 04:00 and no longer schedules the two POST-only jobs.",
+    "test": "tests/unit/section5-cycle1-cron-dispatch.test.mjs C15-1..C15-7 (7/7); tests/unit/section5-cycle1-dispatch-behaviour.test.mjs C15-8..C15-15 (8/8) drives the REAL exported POST against a local HTTP origin. Sabotage: restoring the GET-only schedule reddens C15-1; removing the allowlist check reddens C15-10; reporting every job ok reddens C15-13; forwarding dry_run=true reddens C15-11 and C15-12."
+  },
+  {
+    "id": "S5-02",
+    "severity": "Medium",
+    "title": "The R2 client had no request timeout and waits forever on a stalled socket",
+    "status": "fixed",
+    "evidence_before": "src/lib/storage/presign.ts built its S3Client from region/endpoint/credentials/checksums only. MEASURED against a TCP server that accepts the connection and never answers (a stalled Cloudflare edge, not a DNS failure): deleteObject() was still pending after 120 s and was killed by the harness — not resolved, not rejected.",
+    "impact": "A stalled object store was bounded by nothing but the platform killing the function: 60 s for the cleanup cron, less for a request-path upload. In the cleanup case the run loses its lease mid-sweep; in the upload case the request reports nothing at all. The failure was invisible because nothing ever returned to report it.",
+    "fix": "An explicit NodeHttpHandler with connectionTimeout 4 s, requestTimeout 8 s and throwOnRequestTimeout:true, plus maxAttempts 3. @smithy/node-http-handler pinned as a direct dependency (4.14.2) so a lockfile reshuffle cannot silently remove the timeout.",
+    "test": "tests/unit/section5-cycle1-r2-timeout.test.mjs C15-16..C15-19 (4/4). C15-19 re-measures the hang behaviourally. Sabotage: dropping throwOnRequestTimeout reddens C15-17 AND C15-19 (the SDK only logs a warning and keeps waiting); removing the handler reddens C15-16, C15-17 and C15-19."
+  },
+  {
+    "id": "S5-03",
+    "severity": "Medium",
+    "title": "npm run migrate applied DDL to whatever database it was pointed at",
+    "status": "fixed",
+    "evidence_before": "scripts/migrate.mjs required DATABASE_URL_UNPOOLED and refused the wrong ROLE (MIGRATION_DENIED, Section 1/13 hardening), but never asked which TARGET. databaseTarget()/DATABASE_TARGET_FINGERPRINT already gated verify:neon-runtime, auth:preflight and /api/health; the migration runner used neither. npm run ci documents that it may execute migrations — safe only if a wrong database cannot be hit.",
+    "impact": "A stray .env, a preview deployment's environment, or a copy-pasted Production connection string into a test shell would apply the whole migration set (every one of them DDL) to the wrong database without a prompt. The most destructive routine action in the repository had the weakest guard.",
+    "fix": "The runner derives the target fingerprint before any DDL and refuses unless (a) DATABASE_TARGET_FINGERPRINT matches, or (b) MIGRATION_ALLOW_UNVERIFIED_TARGET=1 acknowledges a disposable target. No branch prints the connection string. CI and the two runbooks that invoke migrations were updated with the acknowledgement / fingerprint.",
+    "test": "tests/unit/section5-cycle1-migration-target.test.mjs C15-20..C15-24 (5/5), plus four measured branches: wrong fingerprint, malformed fingerprint, correct fingerprint, and no-acknowledgement all behave as specified with zero occurrences of the URL password in output. Sabotage: deleting the guard reddens C15-21 and C15-22; interpolating ${url} into the refusal reddens C15-23 (this last one only after the assertion was fixed — the first version scanned single lines of a multi-line call and passed)."
+  },
+  {
+    "id": "S5-04",
+    "severity": "Medium",
+    "title": "A scheduled job that stops running was invisible; nothing could ask \"when did this last run?\"",
+    "status": "fixed",
+    "evidence_before": "retention_runs, storage_cleanup_runs and auto_invoice_runs already record every run, but MEASURED: no application role can read them (maintenance_service gets 42501 \"permission denied for table retention_runs\"; only postgres is granted). No endpoint reported last-run information, so the only way to discover the S5-01 outage was to read vercel.json. A job that exits 0 having done nothing is also indistinguishable from success from the outside.",
+    "impact": "The liveness question for background work had no answer inside the system. A scheduler that stops — including GitHub disabling a scheduled workflow after 60 days of inactivity, which applies to .github/workflows/reconcile-payments.yml — produces no failure at all.",
+    "fix": "db/migrations/20261204000001_ops_job_heartbeat.sql adds ops_job_heartbeat(), a STABLE SECURITY DEFINER function returning exactly (job, last_run_at, last_status) for the three jobs, granted to service_role alone. GET /api/cron/heartbeat reports those facts unauthenticated (a monitor must not hold CRON_SECRET to ask when the purge last ran), with per-job expected interval, grace and a `stale` boolean, Cache-Control: no-store. A job with no evidence reads null and stale, never fresh. docs/operations/SCHEDULED-JOBS.md records the schedule, both schedulers, the GitHub 60-day disablement and the missing monitor as NEEDS-OWNER.",
+    "test": "tests/unit/section5-cycle1-job-heartbeat.test.mjs C15-25..C15-30 (6/6); tests/db/section5-cycle1-heartbeat.test.mjs C15-31..C15-35 (5/5); MEASURED on a production build: GET /api/cron/heartbeat → 200, no-store, invoices reported last_run_at:null stale:true while retention/r2-cleanup reported real timestamps. Sabotage: isStale treating \"never ran\" as fresh reddens C15-32; granting the reader to authenticated reddens C15-33; widening the reader's return type reddens C15-31 and C15-33."
+  },
+  {
+    "id": "S5-05",
+    "severity": "Low",
+    "title": "The schedule's own credential was optional in the documented environment contract and absent from health",
+    "status": "fixed",
+    "evidence_before": "Every /api/cron/* route fails closed with 503 when CRON_SECRET is unset (correct), but .env.example listed it as a bare empty assignment with no indication anything depended on it, and /api/health's runtime_configuration check covers DATABASE_URL, AUTH_DATABASE_URL, BETTER_AUTH_SECRET, UPLOAD_INTENT_SECRET and APP_URL only — MEASURED by reading both. A deployment without CRON_SECRET therefore reports a healthy runtime while running no scheduled work whatsoever.",
+    "impact": "This is S5-04's failure mode reached by misconfiguration rather than by a scheduler outage: the application is green and every job is a 503. It also compounds S5-01, because the dispatcher needs the secret to reach the two destructive jobs.",
+    "fix": ".env.example now states CRON_SECRET is required for scheduled work and names the routes that depend on it. /api/health reports checks.cron_configuration as a warning (cron_secret_missing), deliberately NOT part of requiredFailed: a preview that schedules nothing is not an outage.",
+    "test": "tests/unit/section5-cycle1-cron-secret-contract.test.mjs C15-36..C15-38 (3/3). Sabotage: removing the health entry reddens C15-37 and C15-38."
+  },
+  {
+    "id": "S5-06",
+    "severity": "Low",
+    "title": "A read helper committed its caller's open transaction (found in my own fix, before it shipped)",
+    "status": "fixed",
+    "evidence_before": "The first version of src/lib/ops/latest-runs.ts wrapped its read in `begin read only … commit`. MEASURED the hard way: a test that had deleted run rows inside its own transaction had that delete committed by the helper, because PostgreSQL treats `begin` inside a transaction as a warning and `commit` ends the OUTER transaction. Result: fixture rows in the gate database were destroyed by a read-only-looking function.",
+    "impact": "A helper named \"latest runs\" that can commit its caller's uncommitted work is a data-integrity hazard wherever it is reused. In this cycle it corrupted the audit fixture database; in a worker it could commit a partial purge.",
+    "fix": "No transaction control at all: a single SELECT against a STABLE SECURITY DEFINER function. A single statement is atomic on its own, and the function cannot write, so the read-only guarantee survives without the ability to end someone else's transaction.",
+    "test": "tests/db/section5-cycle1-heartbeat.test.mjs C15-35 (the reader never commits a transaction its caller opened) and C15-32 (self-contained: it seeds its own evidence instead of depending on rows destroyed earlier). MEASURED directly: a caller's delete is visible to the reader inside the transaction and is still rolled back afterwards."
+  },
+  {
+    "id": "S5-07",
+    "severity": "Medium",
+    "title": "The AzamPay retry rule ignored the HTTP method, so a mobile-money checkout could be pushed twice",
+    "status": "fixed",
+    "evidence_before": "src/lib/payments/azampay/client.ts states the rule in its own header: \"One retry on GET (transient network). Zero retries on POST (no documented idempotency).\" MEASURED against the source: both retry branches tested only `if (retries > 0) return apiCall<T>(cfg, method, path, body, queryString, retries - 1);` and neither mentioned `method`. `mnoCheckout` happened to be safe only because it omits the retries argument (default 0); `transactionStatus` passes 1. Before the fix, tests/unit/section5-cycle2-azampay-failure-modes.test.mjs S5C2-12 failed with 'a retry branch does not require GET'.",
+    "impact": "A retried POST to /azampay/mno/checkout is not a repeated HTTP request: AzamPay sends a second USSD/app push to the payer's phone. One intended payment would prompt, and could charge, a parent twice. The invariant held by accident of two call sites' default arguments, with nothing enforcing it and no test to notice.",
+    "fix": "The retry decision now requires `method === \"GET\"` in both branches (AzamPayError with code network-error, and the wrapped AbortError/unreachable path). Splitting the branches was necessary: the method check has to be part of the condition, not a comment.",
+    "sabotage": "S18 reverted both branches to `if (retries > 0)` → S5C2-12 red. Restored → 6/6 green.",
+    "verification_limit": "Structural, not behavioural: getHosts() resolves to hardcoded AzamPay hostnames with no override, so the test cannot point the client at a stub server without adding a seam to production config. The retry decision is a pure function of (method, retries), so its shape is the honest evidence available. Live AzamPay behaviour remains NOT VERIFIED; no provider field was invented."
+  },
+  {
+    "id": "S5-08",
+    "severity": "High",
+    "title": "The database suites would happily run against Production; the test harness had no target guard at all",
+    "status": "fixed",
+    "evidence_before": "`npm run test:db` read DATABASE_URL and used it. The suites create schools, invoices, payments and settlements, and their cleanup deletes rows. MEASURED: with a Neon-shaped DATABASE_URL exported, the command proceeded to run; `tests/db/session-timezone.mjs` even rewrote whatever URL it was given. Nothing resembling checkDatabaseTargets was consulted, and CI sets DATABASE_URL as a plain environment variable, so a developer with .env.local exported and a CI job are indistinguishable to the harness.",
+    "impact": "Scenario 9 of the brief. One ordinary mistake — a shell that still holds the production connection string — would have run 700 destructive tests against live school, billing and payment data with no prompt and no refusal. This is the highest-consequence mistake available in the repository and it had no guard.",
+    "fix": "tests/db/require-disposable-target.mjs runs before the suites and refuses unless the target is loopback, RFC 1918, ::1, localhost, .local or the CI service name. It fails CLOSED on a missing or unparseable URL, prints only the endpoint family (never host, port, database, user or password), and its opt-out (ALLOW_NON_LOCAL_TEST_DB) requires an exact sentence, not a truthy flag.",
+    "sabotage": "S23 guard waves everything through → 4 tests red. S24 sloppy /^172\\./ (172.32 is public) → S5C2-34 red. S25 opt-out accepts any truthy value → S5C2-35 red. Restored → 7/7.",
+    "secondary": "Two defects found while wiring it: (a) `npm run test:db` ended in `|| tsx --test tests/unit/*.test.mjs`, so ANY db-suite failure silently became a unit run and the command still exited 0 — the refusal was invisible. The fallback is removed; refusal now exits 1. (b) A static source assertion in section5-cycle2-pool-role-isolation.test.mjs failed whenever DATABASE_URL was set but unreachable, because a connect error in `before` fails the whole file including tests that need no connection; the probe now degrades to a named skip."
+  },
+  {
+    "id": "S5-09",
+    "severity": "Low",
+    "title": "The job branch protection depends on had no timeout",
+    "status": "fixed",
+    "evidence_before": "scripts/../.github/workflows/ci.yml `required-checks` — the aggregator whose context branch protection requires — declared runs-on and needs but no timeout-minutes. Every other job in the workflow has one.",
+    "impact": "A hung runner leaves the required context pending forever. A pending required check blocks every merge with no red check to look at, and the usual reaction to that is to disable the requirement.",
+    "fix": "timeout-minutes: 2 on required-checks.",
+    "sabotage": "S28 removed the timeout → S5C3-4 red. Restored → 9/9. (The test's first version parsed the `on:` block as jobs and invented a phantom 'push' job; fixed to anchor on `jobs:`.)",
+    "scope": "Check G invariants are now pinned by tests (SHA pinning, no pull_request_target, read-only top-level permissions, per-job timeouts, no untrusted event data in run:, no Production credentials in CI). What tests cannot see are repository settings, which are recorded as measured elsewhere: ruleset 28915709 blocks deletion/force-push and requires six contexts, but required_approving_review_count is 0 — independent review is NOT enforced — and strict_required_status_checks_policy is false."
+  },
+  {
+    "id": "S5-10",
+    "severity": "Medium",
+    "title": "The checkout endpoint returned the payment provider's raw message to the browser, and classified order outcomes by searching it",
+    "status": "fixed",
+    "evidence_before": "MEASURED end to end with a probe: the AzamPay client built its error as `new AzamPayError(parsed.message, String(res.status), res.status)` from the provider's own body, and src/app/api/payments/platform/checkout/route.ts returned `{ error: e.message }`. A provider body of 'Account <255712345678> is blocked; ref=SECRET-REF-9f2' reached the HTTP response unchanged. The same route also decided rejected-vs-uncertain with `errMsg.includes(\"Invalid phone\")` and similar, and a second branch returned `resp.message ?? \"Payment rejected\"`.",
+    "impact": "Two distinct harms. Information disclosure: payer MSISDNs, account states and provider reference numbers are shown in a browser on a surface this system did not design to publish them. And correctness: a vendor rewording its messages silently turns a definite rejection into an 'uncertain' order, which keeps the payer's invoice slot reserved indefinitely for a payment that will never arrive.",
+    "fix": "AzamPayError gains providerMessage (bounded to 200 chars, control characters collapsed, 6+ digit runs and UUIDs replaced) for the server log only. The error message is now a fixed statement naming the HTTP status. The route returns fixed messages with a bounded `code`, logs `category: provider-rejected|provider-unsuccessful|provider-error`, and classifies from evidence it owns: `validation-error`, or a 4xx that is not 408/429. 5xx, timeouts and rate limits remain 'uncertain', which is the honest answer.",
+    "sabotage": "S29 provider message back as the error → S5C3-9 red. S30 sanitiser stops scrubbing digits → S5C3-14 red. S31 route echoes e.message → S5C3-11 red. Restored → 7/7.",
+    "invented_fields": "None. AzamPay's documented error codes are NOT VERIFIED (no authoritative fixture in this repository), so the fix classifies by HTTP status and by the client's own categories instead of pretending to know a code list."
+  },
+  {
+    "id": "S5-11",
+    "severity": "Medium",
+    "title": "Five of eight scheduled jobs left no queryable evidence they ran, so the heartbeat reported 'ok' while they were dead",
+    "status": "fixed",
+    "evidence_before": "MEASURED: vercel.json schedules 8 paths; ops_job_heartbeat() unions three run tables that existed for other reasons (retention_runs, storage_cleanup_runs, auto_invoice_runs), and the heartbeat's JOBS table listed 3. sms, reminders, platform-sync, platform-renewals and late-fees had no last-run record at all — their only evidence was domain rows (reminder_log, storage_objects, checkout orders), which is ambiguous between 'did not run' and 'ran and had nothing to do'. Cycle 1 had fixed this same class for the purge (S5-04) and stopped at the tables that happened to exist.",
+    "impact": "Three of the five move money or send messages. A silent stop in late-fees is unbilled revenue; in reminders, a school that never tells a parent about a due date; in platform-sync, a paid subscription whose order never settles. These fail without an error to alert on, which is the one failure mode a log line cannot catch.",
+    "fix": "One table, ops_scheduled_job_runs (job, started_at, completed_at, status, bounded note; no tenant column, pruned at 30 days), two definer functions to start/finish a run, and the reader extended to all eight jobs. Each of the five routes wraps its work in recordJobRun(), which writes on its OWN pooled connection — outside the job's transaction — so a failed job's failure record is not rolled back with the work. A start row is written before the work begins, so a crash reads as `running`, not as absent.",
+    "sabotage": "S32 heartbeat back to 3 jobs → S5C3-16 red. S33 reminders stops recording → S5C3-22 red. S34 wrapper stops taking its own connection → S5C3-23 red. Restored → 9/9 unit; 7/7 db.",
+    "verification_limit": "This makes a stopped job VISIBLE. Nothing pages anyone: no monitor is deployed, which remains NEEDS-OWNER and is stated in docs/operations/SCHEDULED-JOBS.md. Writing the record is also not the same as proving the scheduler calls the job."
+  },
+  {
+    "id": "S5-12",
+    "severity": "Medium",
+    "title": "A mail outage turned the password-reset form into an account-existence oracle",
+    "status": "fixed",
+    "evidence_before": "MEASURED from source, three files. src/lib/auth.ts requestPasswordReset catches every error including send failures and returns {accepted:false, delivery:'failed'}. src/app/(auth)/reset/actions.ts did `if (delivery.delivery===\"failed\") return failed(\"err.generic\")`. Better Auth only calls the mailer when the address has an account, so the failure branch was only reachable for registered addresses; unregistered ones got the neutral 'if that email has an account...' message. The two branches are therefore indistinguishable only when SMTP is healthy.",
+    "impact": "Account enumeration on demand: any caller who can induce a mail failure learns which addresses are registered. Worse, the oracle fires precisely during an outage, when an attacker faces the least competition for rate-limited SMTP capacity and nobody is watching. It also breaks the neutrality the success message was already promising.",
+    "fix": "The action awaits requestPasswordReset and always returns the neutral message. The delivery outcome is logged by requestPasswordReset as a bounded category for the operator.",
+    "sabotage": "S35 restored the delivery branch → S5C4-1 and S5C4-2 red. Restored → 4/4.",
+    "not_a_finding": "src/app/platform/actions.ts keeps the same branch for owner activation and must: the caller there is an authenticated platform admin who is authorised to see whether delivery succeeded, and the outcome is recorded through platform_report_owner_activation. Suppressing it would hide a provisioning failure from the only person who can fix it."
+  },
+  {
+    "id": "S5-13",
+    "severity": "Low",
+    "title": "The failure-mode and alert-routing documentation did not exist as a single view",
+    "status": "fixed",
+    "evidence_before": "The exit conditions ask for a per-dependency, per-job failure-mode matrix (expected, actual, test evidence, recovery, alerting). MEASURED: that matrix existed nowhere. SCHEDULED-JOBS.md covered the schedule, BACKUP-AND-RESTORE.md covered restore, payment-reconciliation.md covered settlements, and each named its own gaps. Finding S5-11's five uncovered jobs, S5-12's oracle and the four alert destinations that do not exist were only visible by reading four documents at once.",
+    "impact": "An operator answering 'if this breaks, who finds out' had to reconstruct the answer. In particular nothing stated, in one place, that no monitor polls the heartbeat, no log sink is configured, no error tracking exists, and no backup-failure signal exists at all.",
+    "fix": "docs/operations/ALERT-ROUTING.md: a per-job matrix (18 rows) with signal, destination and the test or probe that measures it; an application-surface matrix; the four NEEDS-OWNER destinations named explicitly; and the bounded category list kept in step with the source by S5C4-13, which fails when the code emits a category the document omits (it caught provider-send-failed on first run).",
+    "also": "docs/operations/MIGRATIONS.md — scenario 7 asks for a documented recoverable state. Measured with a probe first (nothing committed, nothing recorded, retry applies, changed file refused), then documented with its limits: no production-scale timing, no automatic pre-migration backup, and the advisory lock is session-scoped so a hard-killed run leaves no marker."
+  },
+  {
+    "id": "S5-14",
+    "severity": "Medium",
+    "title": "The secret that starts an irreversible purge had no strength requirement, while the session secret did",
+    "status": "fixed",
+    "evidence_before": "MEASURED against the source: src/lib/better-auth.ts:22 throws when BETTER_AUTH_SECRET is under 32 characters; every /api/cron/* route read process.env.CRON_SECRET and checked only that it was non-empty. MEASURED at the route level: with CRON_SECRET=\"abc\", a request bearing \"Bearer abc\" passed the auth branch of /api/cron/sms and proceeded to the next check. /api/cron/dispatch with the same secret reaches /api/cron/retention?dry_run=false, the live purge. The comparison itself was not the problem: bearerMatches is constant-time, rejects a differing length, a missing header and a missing Bearer prefix (measured).",
+    "impact": "The failure is an operator setting a short value or a platform defaulting one, with nothing refusing it. The credential authorises deleting data and should be at least as strong as the one that authorises a login session. Eight routes each carried their own copy of the check, so any future floor would have been added to some and not others.",
+    "fix": "src/lib/cron/auth.ts: a shared authorizeCron() with a 32-character floor. Missing or short is 503 with category cron-secret-missing / cron-secret-weak (the deployment is misconfigured — the honest answer, and it fails closed); a wrong secret is 401 cron-unauthorized. Length only: randomness cannot be measured from outside and a complexity rule would reject a strong random token for lacking a digit. All eight routes now call the guard and none reads CRON_SECRET itself.",
+    "sabotage": "S38 removed the floor → 3 tests red. S39 lowered it to 8 → 2 tests red. Restored → 9/9.",
+    "also_found": "The floor immediately failed an existing behavioural suite that used \"s3cret\" (6 chars) as its fixture secret — the finding catching its own test. Fixture raised; the assertions were unchanged."
+  },
+  {
+    "id": "S5-15",
+    "severity": "Medium",
+    "title": "A sweep that failed for some schools reported success, and the failure reason reached no application log",
+    "status": "fixed",
+    "evidence_before": "MEASURED against the source. db/migrations/20261203000057_late_fee_sweep_containment.sql catches each school's exception, increments v_failed, raises a WARNING, and returns jsonb_build_object(..., 'failed', v_failed). src/app/api/cron/late-fees/route.ts returned r.rows[0]?.r with no status check — HTTP 200 regardless. MEASURED that `pg` does not forward server notices as application logs, so the raise warning is invisible in the platform log. The same shape exists in run_reminder_generation and run_auto_invoicing's callers.",
+    "impact": "Cycle 1 established (scenario 4) that a dependency outage must answer 502 and never report success. This reintroduces the same false success at a finer grain: a sweep that charged four schools and skipped two is a 200, the scheduler sees success, and the liveness record for the job says 'ok'. The consequence is unbilled revenue or un-notified parents for exactly the schools that hit the edge case, with nothing pointing at them.",
+    "fix": "The route reads the failed count: >0 answers 207 with the counts, logs category worker-partial-failure, and recordJobRun now accepts an outcomeOf(res) so the run is recorded as failed rather than ok. 207 rather than 500 because the sweep did run and some schools were charged; a 5xx would invite a retry that re-charges them. Per-school containment is untouched and a test asserts it remains.",
+    "sabotage": "S40 reverted the route to always-200 → S5C6-5 red and the behavioural S5C6-9 red. Restored → 4/4 unit, 3/3 db.",
+    "measured_no_finding": "Two concurrent claim_sms_outbox(10) calls partition a 20-row queue with no overlap; a replayed claim returns nothing; claim tokens are unique; the cap is clamped. Sabotaging `skip locked` produced NO duplicate rows: for a single UPDATE whose subquery carries its own FOR UPDATE, the second call blocks and then sees status='processing'. So skip locked buys non-blocking behaviour, not correctness, and the dispatch holds no transaction across provider sends (claim, then send outside it), so nothing waits. Recorded as measured rather than credited as a defence it is not.",
+    "contamination": "Sabotaging by dropping and recreating claim_sms_outbox discarded the migration's REVOKE/GRANT block, leaving PUBLIC execute. The ACL suites caught it immediately (better-auth.test.mjs and section2-worker-lockdown-verification.test.mjs went red). Grants restored from db/migrations/20261203000020_sms_claim_ownership.sql and both suites verified green. Lesson: a sabotage that recreates a function must replay its ACL statements."
+  },
+  {
+    "id": "S5-16",
+    "severity": "Medium",
+    "title": "Two more sweeps ignored their own failure count, and one of them contradicted the database about whether the run succeeded",
+    "status": "fixed",
+    "evidence_before": "MEASURED: cycle 6 fixed the late-fee route (S5-15); the identical omission remained in two others. run_reminder_generation() returns a 'failed' count (db/migrations/20261203000065_reminder_generation_containment.sql:232) and src/app/api/cron/reminders/route.ts returned 200 with the raw tally. run_auto_invoicing() returns 'failed' (db/migrations/20260101000019_billing_automation.sql:132) and src/app/api/cron/invoices/route.ts did the same. Worse for invoices: run_auto_invoicing_tracked() ALREADY writes status='failed' into auto_invoice_runs when the count is non-zero (phase3_reminders.sql:344), so the heartbeat reported a failed run while the route that triggered it answered 200 — two observers of one run disagreeing, and the scheduler read the optimistic one.",
+    "impact": "A reminder sweep that failed for several schools, and an invoicing sweep that failed to bill several schools, both looked clean to the scheduler. Parents go un-notified and fees go unbilled for exactly the tenants that hit the edge case, with no failure to alert on. The invoicing case is an internal contradiction rather than merely a missing signal.",
+    "fix": "src/lib/ops/sweep-outcome.ts: one helper turning a sweep's own tally into 200 / 207 / 500, used by all three sweep routes. 207 for partial because the sweep DID process some schools and a blind retry would double-bill or double-remind them; 500 when the tally is unusable, because 'I cannot tell how many failed' is not 'none failed'. All three routes now also record the run as failed when partial.",
+    "sabotage": "S41 helper always returns 200 → 2 tests red. S42 unusable tally reads as zero failures → S5C7-7 red. S43 status hardcoded to 200 → S5C7-2 red. Restored → 8/8.",
+    "test_quality_note": "S43's first attempt did NOT redden the suite: my sabotage replaced only the outcome computation while leaving sweepOutcome referenced elsewhere, and S5C7-2 asserted 'no hardcoded 200 in one particular shape' rather than 'the status comes from the helper'. Tightened the assertion to require `status: outcome.status` and to forbid a literal 200 in the try body; the sabotage then failed as it should. Recorded because 'the sabotage did not fire' is a statement about the TEST first."
+  },
+  {
+    "id": "S5-17",
+    "severity": "Low",
+    "title": "APP_URL was accepted on a string prefix, then used as the origin for every emailed link",
+    "status": "fixed",
+    "evidence_before": "MEASURED against src/lib/better-auth.ts: baseURL = required('APP_URL').replace(/\\/$/,'') followed by `if (NODE_ENV === 'production' && !baseURL.startsWith('https://')) throw`. A prefix check accepts https:// (no host), 'https://a b' (a space) and https://x.test/app (a path). The first two make every verification and reset link unusable; the third silently moves them under a path prefix and changes the origin Better Auth uses for cookie scoping and trusted-origin comparison. MEASURED that the auth module imported without error on a hostless value.",
+    "impact": "Low: the empty and spaced cases fail loudly and get fixed within minutes. The path case is the quiet one — links still work, under a prefix nobody intended, and the origin comparison changes.",
+    "fix": "src/lib/app-url.ts validateAppUrl(): parses with new URL, rejects credentials, query and fragment, requires an origin-only pathname, requires a hostname without whitespace, and requires HTTPS in production. The error names the rule and never echoes the value. Extracted to its own module so it can be tested without importing the whole auth stack (importing better-auth spawns a pool and an SMTP transport).",
+    "sabotage": "S44 reverted to the prefix check → 4 tests red. S45 allowed a path prefix → 2 tests red. Restored → 7/7.",
+    "recorded_this_cycle_without_finding": "Scenario 3 (crash AFTER an external side effect, BEFORE the outcome is recorded): MEASURED and correct. recover_stale_sms() splits on delivery_started_at — a claim that never reached the provider is re-queued, a claim that did is set to 'ambiguous' and never claimed again. The existing suite covered the queued and attempt-cap branches but not this one; 4 db tests now cover it and sabotage of the delivery_started_at split (S46, no rows re-queued because the branch was neutralised) reddened two of them."
+  },
+  {
+    "id": "S5-17-note",
+    "severity": "informational",
+    "title": "Cycle 9 checks F and A on the unauthenticated heartbeat: no finding",
+    "status": "recorded-without-finding",
+    "evidence": "MEASURED /api/cron/heartbeat after the S5-04 fix: it now runs the aggregate and answers 200 with {\"status\":\"stale\", stale_jobs:[6]}, 1113 bytes, ~30 s cold. It is deliberately unauthenticated (a monitor must not hold the secret that starts a purge). check F asked whether that is a DoS vector. The reader is a fixed union over exactly four run tables (retention_runs, storage_cleanup_runs, auto_invoice_runs, ops_scheduled_job_runs), takes no argument, contains no dynamic SQL, joins nothing to tenant data, and the pooled client is released in a finally with a 503 fail-closed on error. Five index-backed aggregates over one-row-per-run tables: cost does not grow with the number of schools, so there is no amplification to exploit. check A (replay) was applied to both payment webhooks and both settle idempotently (paid order short-circuits on a SECURITY DEFINER lookup; AzamPay reconciles from its own status API).",
+    "residual_risk": "Unthrottled at the application layer. A caller can make the app do bounded work on every request. The correct control is a platform/edge rate limit, not a home-grown limiter that would need shared state to work across serverless instances. Recorded as NEEDS-OWNER; this cycle did NOT add a limiter and does not claim one exists.",
+    "what_is_locked_down": "Six tests. The one that matters: if a future edit adds a tenant count or per-school breakdown to the heartbeat, an unauthenticated unthrottled endpoint becomes a data-exfiltration surface. S5C9-1 pins the table set, S5C9-3 pins the response shape and forbids tenant-shaped fields.",
+    "sabotage": "S47 added public.students to the reader's FROM → S5C9-1 red. S48 removed the release → S5C9-4 red (after the assertion was corrected; the first S48 run silently did not apply and the initial /finally\\s*\\{[\\s\\S]{0,80}client\\.release\\(\\)/ was indentation-brittle — both fixed)."
+  },
+  {
+    "id": "S5-17-note-2",
+    "severity": "informational",
+    "title": "Cycle 10 check E scenarios 1-2: the archived-student purge respects every reference — no finding",
+    "status": "recorded-without-finding",
+    "evidence": "I started from the retention migration, which lists five NOT EXISTS guards (invoices, payments, student_documents, student_guardians, exam_results), and MEASURED that pg_constraint has fourteen foreign keys onto public.students, seven of them ON DELETE CASCADE. Four cascades were outside that five-table list, two of them consequential: message_outbox (the only evidence a fee reminder was sent, cascade-deleted with the student in a fee dispute) and uploaded_files/upload_reservations (deleting the row orphans the R2 object with nothing left that names it). That looked like a finding. It was not: pg_get_functiondef showed the LIVE purge delegates to student_has_references(school, student), added by migration 20261203000101, which checks all fourteen. Reading the migration file instead of the catalog function would have produced a confident false positive — the same class of error as trusting a stale .next build.",
+    "what_is_locked_down": "Three db tests. S5C10-0 asserts the purge still DELEGATES, so S5C10-1 cannot become a scan of a function nothing calls. S5C10-1 derives the required set from pg_constraint and diffs it against the function, so the next table with an FK onto students fails on the day it lands — a hand-maintained list is what drifted in the first place. S5C10-2 seeds an archived student with a sent SMS, and asserts both student_has_references()==true and that a real (non-dry) purge leaves the student and the message alone.",
+    "sabotage": "Removed the message_outbox clause from the live function via pg_get_functiondef → S5C10-1 red ('message_outbox'), S5C10-2 red ('not considered referenced'). Restored from the migration; ACL re-verified (postgres:true, anon/authenticated/service_role:false).",
+    "test_bug_fixed_mid_cycle": "S5C10-2 originally asserted on dry.rows[0].r.ids — but the dry run returns an INTEGER count, so `.ids` was always undefined and the assertion always passed. Exactly the vacuous test that lets a real defect through; rewritten to assert the boolean and to measure the real delete.",
+    "fixture_notes": "students requires gender, date_of_birth and a school_settings row (admission-number prefix); message_outbox.created_by is NOT NULL -> auth.users; the purge writes an audit row and audit_logs rejects deletes, so teardown runs under set local session_replication_role = replica in one transaction."
+  },
+  {
+    "id": "S5-17-note-3",
+    "severity": "informational",
+    "title": "Cycle 11 check D 'do not invent provider fields': no finding; check table rewritten against evidence",
+    "status": "recorded-without-finding",
+    "evidence": "src/lib/sms/beem-response.ts enforces the rule: a request id must be a string or a number, is trimmed, must be non-empty and is capped at 200 characters. MEASURED the untested shapes between absent and valid — array (the dangerous one: String(['req-1']) === 'req-1', so a naive implementation yields an id that looks valid and can never match), object, boolean, 5000 characters, 201 characters, exact 200-character boundary, two levels of nesting. All already behave correctly. Five tests pin them. Sabotage: accept-any-type → 2 red; drop the length cap → 1 red.",
+    "doc_correction": "SECTION-5-OPERATIONS.md check A–G table was last written after cycle 1 and still described work as outstanding that cycles 2, 8 and 9 had already completed (S5C2-9/10/11 cover concurrent platform-sync claims and single-shot tokens; cycle 8 covered crash-after-external-action; cycle 9 covered webhook replay). A stale status table is itself an audit hazard — it invites re-measuring settled questions and hides the two things still genuinely open. Rewritten to cite the specific test that closes each claim, and to name the two residuals still standing: live TLS (check C) and backups/restore (check G), both NEEDS-OWNER."
+  },
+  {
+    "id": "S5-CLOSE",
+    "severity": "informational",
+    "title": "Section 5 closed 2026-12-08 on owner evidence",
+    "status": "closed",
+    "basis": "11 cycles, 17 findings (2 High, 10 Medium, 5 Low), all fixed and sabotage-verified. Cycles 8-11 clean, with 10 and 11 the two consecutive clean cycles the exit condition requires.",
+    "owner_evidence_resolved": {
+      "backup_restore": "Owner ran a PITR rewind on a Neon test branch: marker inserted ~10:39, branch rewound to 10:30, marker absent (0 rows), test branch deleted. Proves the rewind mechanism and that post-rewind writes are removed. Does NOT establish retention window, restore duration, RTO/RPO, R2 object durability, or the forward-migration step on the restored branch — all still written as NOT VERIFIED in docs/operations/BACKUP-AND-RESTORE.md.",
+      "live_tls": "Provider-enforced: Vercel TLS 1.2+ at the edge, Neon requires SSL on every connection. Recorded as a provider guarantee, not a local measurement; cipher/cert chain not inspected from here. The application passes the URL's sslmode through to pg (src/db/index.ts), so the guarantee is only as strong as that parameter; .env.example documents verify-full.",
+      "alert_destination": "External monitor polls /api/cron/heartbeat every 5 minutes, alerts by SMS+email on failure or stale:true. Recorded in ALERT-ROUTING.md with the trap: staleness is HTTP 200, so a status-only poller never fires.",
+      "edge_rate_limit": "Vercel Pro DDoS mitigation + WAF, plus the Section 3 database-backed limiters. The cycle-9 measurement stands: heartbeat cost is flat in school count, so there is no amplification to limit."
+    },
+    "residual_backlog": "PDPA 2022 alignment accepted by the owner as an ongoing legal item, not a code defect. Also carried forward: an explicit production TLS-mode guard at startup; restore timing/forward-migration rehearsal."
+  }
 ]

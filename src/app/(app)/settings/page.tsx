@@ -1,10 +1,11 @@
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { StatusBadge } from "@/components/ui/Badge";
 import { ActionDialog } from "@/components/ui/dialog";
 import { ActionForm, CheckField, FormSection, SelectField, SubmitButton, TextField } from "@/components/ui/Form";
 import { EmptyState, PageHeader, Section, Tabs } from "@/components/ui/Blocks";
 import { schoolSettingsData } from "@/dal/admin";
-import { getT, requireSchool } from "@/lib/context";
+import { can, getT, requireSchool } from "@/lib/context";
 import { LANG_LABEL, LANGS } from "@/lib/i18n";
 import { createCampusAction, rotateInviteCodeAction, updateSchoolAction, updateSettingsAction } from "./actions";
 import { one, withUser } from "@/lib/db";
@@ -53,6 +54,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </div>
 
       <Tabs items={tabs} current={tab} />
+
+      {can(ctx, "academics.manage_grading") && (
+        <div className="panel mb-6 flex flex-col items-start justify-between gap-3 p-5 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">{t("nav.gradingScale")}</h2>
+            <p className="text-sm text-muted">{t("gs.hubHint")}</p>
+          </div>
+          <Link href="/settings/academics/grading" className="btn btn-ghost btn-sm">{t("common.open")}</Link>
+        </div>
+      )}
       
       {tab === "profile" && school && (
         <ActionForm action={updateSchoolAction} className="panel p-6 sm:p-8">

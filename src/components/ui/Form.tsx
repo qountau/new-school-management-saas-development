@@ -23,7 +23,12 @@ export function ActionForm({
   useEffect(() => {
     if (!state || state.ts === lastTs.current) return;
     lastTs.current = state.ts;
-    const text = state.message ?? (state.messageKey ? t(state.messageKey) : "");
+    // `state.message` is a key, not prose (Section 6 finding S6-08). `done()` and `failed()` in
+    // src/lib/actions.ts both set messageKey, never message; a state carrying a raw `message` came
+    // from a helper that no longer exists. Translating it with t() is right either way — t() falls
+    // back to the input when the key is unknown — so the only change is that it is now translated
+    // at all.
+    const text = t((state.messageKey ?? state.message) as Key);
     if (text) toast.push(state.ok ? "success" : "error", text);
     if (state.ok) {
       if (resetOnSuccess) ref.current?.reset();
@@ -148,13 +153,29 @@ export function TextAreaField({ name, label, required, hint, defaultValue, maxLe
   );
 }
 
-export function CheckField({ name, label, defaultChecked }: { name: string; label: string; defaultChecked?: boolean }) {
+export function CheckField({ name, label, defaultChecked, hint }: {
+  name: string; label: string; defaultChecked?: boolean; hint?: ReactNode;
+}) {
+  // `hint` carries the documents a consent label refers to (Section 6, cycle 12 — S6-18: the
+  // register form asked for agreement to the terms and privacy notice while neither document
+  // existed and the sentence was not a link). The links render OUTSIDE the <label>, because a label
+  // must not contain interactive content other than its own control: nested inside, clicking the
+  // link would also toggle the checkbox. The input points at them with aria-describedby, so the
+  // accessible name stays the sentence and the description names the documents.
   const id = useId();
+  const hintId = `${id}-d`;
   return (
-    <label htmlFor={id} className="flex cursor-pointer items-center gap-2.5 text-[13.5px]">
-      <input id={id} type="checkbox" name={name} defaultChecked={defaultChecked} className="size-4 rounded border-line accent-[var(--color-brand)]" />
-      {label}
-    </label>
+    <div>
+      <label htmlFor={id} className="flex cursor-pointer items-start gap-2.5 text-[13.5px]">
+        <input
+          id={id} type="checkbox" name={name} defaultChecked={defaultChecked}
+          aria-describedby={hint ? hintId : undefined}
+          className="mt-0.5 size-4 rounded border-line accent-[var(--color-brand)]"
+        />
+        <span>{label}</span>
+      </label>
+      {hint && <p id={hintId} className="mt-1 pl-6 text-[13px]">{hint}</p>}
+    </div>
   );
 }
 

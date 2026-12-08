@@ -71,6 +71,25 @@
   .btn-secondary { @apply border border-line bg-surface text-ink hover:border-[#c9d3cd] hover:bg-canvas; }
   .btn-ghost { @apply text-muted hover:bg-sage hover:text-ink; }
   .btn-danger { @apply bg-danger text-white hover:bg-[#9d3a3a]; }
+  /*
+   * Touch targets (Section 6 finding S6-07).
+   *
+   * MEASURED from these rules: .btn is 36px tall, .btn-sm 32px, .btn-icon 36x36. The WCAG 2.2
+   * "Target Size (Minimum)" floor is 24px and the platform guidance for a thumb is 44px; 36px
+   * passes the former and misses the latter. On a phone the buttons that matter are inside forms
+   * the user is halfway through — "Save", "Submit attendance", a row's "Edit" — so a missed tap is
+   * not a cosmetic annoyance, it is a lost entry.
+   *
+   * A pointer that is coarse (a finger) gets the 44px floor; a fine pointer (a mouse) keeps the
+   * established 36px density, so desktop layouts do not change. `(pointer: coarse)` is the
+   * condition the device itself reports, so a touchscreen laptop and a desktop browser are both
+   * right without guessing from width.
+   */
+  @media (pointer: coarse) {
+    .btn, .btn-icon { min-height: 44px; }
+    .btn-icon { min-width: 44px; }
+    .btn-sm { min-height: 44px; }
+  }
   .btn-sm { @apply h-8 px-3 text-[13px]; }
   .btn-icon { @apply h-9 w-9 px-0; }
 

@@ -1,0 +1,396 @@
+[
+  {
+    "id": "S6-01",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "Two real Tanzanian phone formats were silently discarded, leaving guardians and staff with no number",
+    "evidence_before": "MEASURED normalizeTzPhone: '+255 (0) 712 345 678' -> null and '00255712345678' -> null. Both are formats people type and handsets emit. The field is optional and there is no second implementation, so a number in either shape was dropped with no error and no missing-data signal \u2014 an SMS never sent to a parent who believes they gave a number.",
+    "fix": "src/lib/format.ts: accept an optional '+' or '00' international prefix, an optional trunk 0 after the country code, '.' as a separator, and keep the 06x/07x mobile ranges. Still one authority: optPhone in src/lib/validation.ts calls it.",
+    "sabotage": "S51 revert to the old rule \u2192 2 red. S52 drop the '00' prefix \u2192 2 red.",
+    "coverage": "tests/unit/section6-cycle1-phone.test.mjs, 5 tests: every typed format, both mobile ranges across all second digits, refusals (Kenya, 05x, 08x, too short/long), idempotence, and formatPhone round-trip."
+  },
+  {
+    "id": "S6-02",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "Impossible calendar dates passed validation and failed in the database as an unattributable error",
+    "evidence_before": "MEASURED dateStr on '2026-02-30', '2026-13-01', '0000-01-01': all accepted (shape-only regex). They reach a `date` column, which raises SQLSTATE 22008, which dbError() does not map \u2014 so the user got 'Something went wrong' with no field highlighted, and the form's valid entries were discarded.",
+    "fix": "src/lib/validation.ts: calendar-aware isRealDate (round-trip through Date.UTC, year 1900-2999), applied to dateStr and optDate. Becomes the field-level v.date message every form already renders.",
+    "sabotage": "S53 restore the shape-only regex \u2192 2 red.",
+    "coverage": "tests/unit/section6-cycle1-validation.test.mjs S6C1-6..9, including leap-day acceptance (2028-02-29) and non-leap rejection (2027-02-29, 1900-02-29)."
+  },
+  {
+    "id": "S6-03",
+    "severity": "Low",
+    "cycle": 1,
+    "title": "Required text fields accepted whitespace only, so a student could be saved with a blank name",
+    "evidence_before": "MEASURED text(1,10) on '   ' and '\\t\\n': accepted, because .min() counted the padding. Every list, report and export then renders an empty cell that is valid to the database and useless to a person.",
+    "fix": "src/lib/validation.ts: the minimum counts the TRIMMED length; the maximum still counts the stored length; the value is not rewritten (callers that persist already trim).",
+    "sabotage": "S54 restore .min() on the raw length \u2192 2 red.",
+    "coverage": "tests/unit/section6-cycle1-validation.test.mjs S6C1-10..11."
+  },
+  {
+    "id": "S6-04",
+    "severity": "Medium",
+    "cycle": 1,
+    "title": "'Today' for a student's date of birth was the server's UTC date, so today's newborns were refused every evening in Dar es Salaam",
+    "evidence_before": "MEASURED: students/actions.ts bounded date_of_birth against new Date().toISOString().slice(0,10), and exams/actions.ts bounded held_on the same way. The server is UTC; Tanzania is UTC+3, so from 21:00 to 24:00 local the UTC date is still yesterday. A student born that day was rejected as a future date, with the error on a field the user had filled in correctly. timetable/actions.ts carried the same helper with no callers.",
+    "fix": "Both bounds now compare against todayIn(ctx.settings.timezone), the same clock the dashboard renders dates with. todayIn gained an optional `at` so the boundary is testable without waiting for 21:00 UTC. The dead helper in timetable/actions.ts is removed.",
+    "sabotage": "S55 revert the student bound to the UTC clock \u2192 S6C1-17 red.",
+    "coverage": "tests/unit/section6-cycle1-timezone.test.mjs, 5 tests: the 21:00Z boundary to the minute, sortable output across four timezones, leap day, a static assertion that both actions use the school clock, and the accept/reject comparison at both times of day."
+  },
+  {
+    "id": "S6-05",
+    "severity": "Low",
+    "cycle": 2,
+    "title": "A navigation label was a raw English string, so it stayed English for Swahili users",
+    "evidence_before": "src/lib/nav.ts declared label: 'Staff Requests' as Key (the file's only cast of that kind). Every other item names a nav.* key. t('Staff Requests') resolves to nothing, so the sidebar and mobile tab bar rendered the literal in both languages while the page itself was translated.",
+    "fix": "Added nav.staffRequests to both dictionaries ('Staff requests' / 'Maombi ya wafanyakazi') and pointed the item at it.",
+    "sabotage": "S57 restore the raw string -> S6C2-2 red. S56 drop the Swahili key -> 3 red."
+  },
+  {
+    "id": "S6-05-note",
+    "severity": "info",
+    "cycle": 2,
+    "status": "recorded-without-finding",
+    "title": "Navigation/authorization cross-check found no exposure; records one false positive",
+    "evidence": "Compared every NAV item's perm list against its page's requireSchool(perm). One apparent defect \u2014 /students offered on students.view but its page calls bare requireSchool(), gating only presentation \u2014 is NOT a defect: listStudents() calls requireStudentAccess() -> assertStudentOperation(ctx,'view'), which refuses anyone without students.view or a parent/student link to their own children. The guard sits in the DAL, where it also protects every other caller.",
+    "why_recorded": "\"No requireSchool(perm) on the page\" is not \"no authorization\". The corrected test accepts a DAL-level guard (assertStudentOperation/need) as equivalent and still fails anything gated in neither place. Both dictionaries then measured: 1008 keys each, zero missing, zero empty Swahili, zero nav label copied from English; Swahili growth peaks at 2.33x."
+  },
+  {
+    "id": "S6-06",
+    "severity": "Medium",
+    "cycle": 3,
+    "title": "Every CSV export was unbounded and silently handed over a partial file when it hit a limit",
+    "evidence_before": "src/dal/reports.ts defined four exports with no LIMIT. The route materialises the whole result with rows(), builds one string with toCsv() and writes it in a single chunk, so a large school either exhausts the function or fails the export entirely. MEASURED on this database, one school, 5,000 seeded invoices (rolled back): 45 ms, 1.1 MB of JSON, 739 kB sort memory \u2014 and the rows come from the invoice_balances VIEW, so there is no plain scan to stream. Linear extrapolation to 200,000 rows is ~1.8 s of query time and ~44 MB resident before the CSV string duplicates it. A school with several years of invoicing is in that range.",
+    "fix": "EXPORT_ROW_CAP = 50,000, appended to each export's SQL so the bound is in the query rather than after it. The route imports the same constant and sets X-Export-Truncated / X-Export-Row-Cap when the result reaches it, X-Export-Rows when it does not, so a partial file is distinguishable from a complete one.",
+    "why_50000": "Ten times the measured fixture, ~10 MB of JSON for these column sets, comfortably inside a serverless function's memory and dry-run time, and a number an operator can be told. Truncation is deterministic because each export already ordered on a stable key.",
+    "measurement_context": "Disposable local PostgreSQL 16, one school, data seeded inside a transaction and rolled back. Not production scale; the extrapolation is stated as linear, not measured.",
+    "sabotage": "S58 removed the cap from the invoices export \u2192 3 of 4 db tests red (the bound assertion, the deterministic prefix, and the under-cap completeness).",
+    "coverage": "tests/db/section6-cycle3-export-cap.test.mjs (4) proves the bound reaches the database at fixture scale and is deterministic; tests/unit/section6-cycle3-export-notice.test.mjs (3) pins the truncation notice and that the cap is defined once.",
+    "fixture_note": "Seeding students requires an active school_subscriptions row: the capacity trigger raises 54000 'Plan capacity limit reached' without one, and the fixture school had none."
+  },
+  {
+    "id": "S6-07",
+    "severity": "Low",
+    "cycle": 4,
+    "title": "Buttons measured 36px on touch, below the 44px thumb target, on the forms teachers use most",
+    "evidence_before": "Read from the stylesheet: .btn = h-9 (36px), .btn-sm = h-8 (32px), .btn-icon = 36x36. WCAG 2.2 Target Size (Minimum) is 24px, which 36px clears; platform thumb guidance is 44px, which it does not. The buttons at risk are inside forms a teacher is halfway through on a phone \u2014 submit attendance, save, a row's edit.",
+    "fix": "src/app/globals.css: @media (pointer: coarse) raises .btn, .btn-sm and .btn-icon to a 44px minimum. Desktop keeps the established 36px density, so the visual design is unchanged on a mouse. min-height overrides height, so declaration order does not matter; verified in the COMPILED stylesheet, not just the source.",
+    "measurement_context": "Static measurement of the emitted CSS after `npm run build`. No browser binaries are available in this environment, so no rendered-viewport measurement was taken \u2014 recorded rather than implied.",
+    "sabotage": "S60 removed the media block \u2192 2 red.",
+    "coverage": "tests/unit/section6-cycle4-touch-targets.test.mjs, 4 tests including one that reads .next/static/chunks/*.css so a rule Tailwind drops cannot pass."
+  },
+  {
+    "id": "S6-07-note",
+    "severity": "info",
+    "cycle": 4,
+    "title": "PWA offline shell verified by driving the shipped service worker: no finding",
+    "status": "recorded-without-finding",
+    "evidence": "public/sw.js makes four claims in a comment. Tests execute the real worker against a stubbed self/caches/fetch and drive its fetch handler, so the claims are checked against shipping code: navigations always go to the network and fall back to the static /offline page only when the network fails; /api/ is not intercepted at all (so exports and cron responses cannot be cached); every non-GET is untouched (server actions cannot be replayed); cross-origin is untouched; the precache is exactly /offline plus two icons; a failed asset fetch is not written into the cache. The worker clones before storing, which the stub had to model or the test would exercise a different path.",
+    "required_scenario": "Regression scenario 8 \u2014 offline does not duplicate critical writes or expose cached private data."
+  },
+  {
+    "id": "S6-08",
+    "severity": "Medium",
+    "cycle": 5,
+    "title": "Nine user-facing strings were passed to t() as English sentences, so Swahili users saw English \u2014 including the crash screen",
+    "evidence_before": "t() in src/lib/i18n/index.ts falls back to its input when a key is missing, which makes a wrong call invisible. MEASURED by scanning every literal t(\"...\") in src/: src/app/error.tsx passed three full sentences ('Something went wrong', the data-unchanged reassurance, 'Try again'); src/app/not-found.tsx three more; attendance-register.tsx passed 'Mark all present', 'Note (optional)' and 'Note'; ui/table.tsx passed 'Previous page'/'Next page'; ui/filter-bar.tsx passed 'Search'/'Clear'. A Swahili user therefore got the English crash screen \u2014 the one screen they see when something is already wrong \u2014 and an English attendance register, which is a protected core workflow.",
+    "fix": "Added err.crashTitle/crashBody/tryAgain, nf.title/body/back, att.markAllPresent and common.noteOptional to both dictionaries (Swahili written, not copied); pointed the existing components at keys that already existed (common.note, common.previous, common.next, common.search, common.clear). Dictionary 1008 -> 1017 keys.",
+    "not_a_defect": "/pay/[token] and the online-payment screens call a SEPARATE dictionary (makePaymentsT, 48 ppay.* keys). A scan against the main dictionary flags them; they resolve correctly. The regression test excludes those files explicitly rather than weakening the check.",
+    "sabotage": "S61 reverted error.tsx to literals \u2192 3 red."
+  },
+  {
+    "id": "S6-09",
+    "severity": "Medium",
+    "cycle": 5,
+    "title": "Two ActionState types existed; the shared form was typed against the one no action returns, so success and failure feedback read fields that were never set",
+    "evidence_before": "src/lib/action-types.ts is imported by 26 modules and declares { ok, messageKey, errors, ts } \u2014 what done() and failed() actually return. src/lib/action.ts declared a different shape { ok, message, error, redirectTo, nonce }, was imported by exactly ONE file (action-form.tsx), and its runtime exports (run, pgCode, parse, AppError) had zero external users. The form read state.message and state.error: never set, so the success toast fell back to the English literal 'Saved successfully' and the inline failure banner never rendered for a field-error result \u2014 while a screen-reader user got no banner at all.",
+    "fix": "Deleted src/lib/action.ts. action-form.tsx now imports ActionState from action-types, keys on ts, translates messageKey (form.saved added to both dictionaries), and renders a summary from errors -> err.fixFields, messageKey, message or err.generic so a failure always announces something. Removed the redirectTo branch: nothing in the codebase produced it.",
+    "sabotage": "S62 restored the raw state.message toast \u2192 S6C5-5 red, but only AFTER the assertion was corrected: the first version asserted that 'state.messageKey' appears anywhere in the file, which the summary banner satisfies, so the sabotage passed. Now anchored on both toast.push call sites."
+  },
+  {
+    "id": "S6-10",
+    "severity": "Medium",
+    "cycle": 6,
+    "title": "Two staff editing one student: the second save silently erased the first's correction",
+    "evidence_before": "MEASURED through the sanctioned write path: two forms load the same row; A saves an address, B (form loaded before A) saves a surname; result {first_name:'Orig', last_name:'Ndosi', address:null}. update_student() writes every column from the submitted form, so B's save cleared a field B never touched. No warning to either user.",
+    "fix": "Optimistic concurrency at the database boundary: update_student takes p_expected_updated_at and carries it in the UPDATE's WHERE, so two concurrent saves cannot both pass. A stale save raises 40001 (serialization_failure), which the action maps to err.staleRecord ('someone else changed this; reload'). A NULL version keeps the old behaviour for callers that render no form (status changes).",
+    "latent_not_reachable": "editStudentAction is exported but wired to no page, so this is latent today. Fixed because the RPC is the sanctioned write path and the form is one JSX line from being attached.",
+    "sabotage": "Neutralised the version predicate (or true) -> S6C6-1 red; restored -> 6/6."
+  },
+  {
+    "id": "S6-10-note",
+    "severity": "info",
+    "cycle": 6,
+    "title": "Two defects introduced by my own fix, both caught by the test rather than shipped",
+    "status": "fixed",
+    "defect_1": "Microsecond vs millisecond precision. timestamptz stores microseconds; a JS Date carries milliseconds. The form round-trips the version through a Date, so exact equality refused EVERY save, including the first uncontended one. Caught because the very first test run failed with no concurrent writer at all. Fixed by comparing date_trunc('milliseconds', ...) on both sides, and pinned by S6C6-2 which deliberately round-trips through a Date.",
+    "defect_2": "now() is the TRANSACTION timestamp, so set_updated_at() gave every row in one transaction the same value and updated_at did not advance between two saves in the same transaction \u2014 the guard then compared a value against itself. Fixed by switching the shared trigger function to clock_timestamp() (migration 20261203000132); measured that clock_timestamp advances within a transaction and now() does not.",
+    "test_bugs_also_found": "(a) A rejected write aborts the surrounding transaction, so a follow-up read failed with 25P02 \u2014 the assertion now runs inside a savepoint. (b) String(Date) on two back-to-back writes is identical because both land in the same millisecond, so the 'version advanced' assertion was blind; it now compares the column as text. (c) A test asserted update_student preserves a field it did not submit, but the RPC is a FULL-ROW write by contract and the edit form always posts every field \u2014 the assertion was wrong, the RPC right."
+  },
+  {
+    "id": "S6-11",
+    "severity": "Medium",
+    "cycle": 7,
+    "title": "The head teacher's dashboard said 10 enrolled students above a chart that totalled 6",
+    "evidence_before": "MEASURED on a fixture school with 10 active students and 6 currently enrolled: dash.enrolled card = 10 (count of students.status='active'), dash.enrolmentByClass chart total = 6 (current-year student_enrollments.status='enrolled'). Two numbers on one screen, both arithmetically correct against different definitions, neither flagged. An operator comparing them concludes one is broken.",
+    "fix": "The card now counts current-year enrolments with the same join and the same status filter the chart uses, so the two agree by construction rather than by coincidence. count(distinct student_id) is kept as a belt-and-braces measure.",
+    "schema_note": "The duplicate it guards against cannot occur: student_enrollments_one_active is a unique index that refuses a second ENROLLED row for the same student and year. Asserted (23505) rather than simulated \u2014 the invariant belongs in the database and it is already there.",
+    "sabotage": "S63 restored the students.status count -> both the db source test and the static test red.",
+    "coverage": "tests/db/section6-cycle7-dashboard-agreement.test.mjs (4) runs the real card and chart SQL against a fixture that separates active / current-enrolled / ever-enrolled; tests/unit/section6-cycle7-dashboard-source.test.mjs (2) proves the shipped DAL runs that query, so the db test cannot keep passing against a copy of the SQL.",
+    "test_bug_fixed": "The first static extraction /snap\\.students = \\(await one[\\s\\S]*?\\)/ stopped at the `)` inside `one<{ n: number }>` and returned the generic parameter. Replaced with a slice to the assignment's `));`."
+  },
+  {
+    "id": "S6-12",
+    "severity": "Medium",
+    "cycle": 8,
+    "title": "An attendance mark could be written into a class register the student was not enrolled in",
+    "evidence_before": "MEASURED against the live schema, as a real `authenticated` actor with `attendance.record`: created a register for Form Two, then inserted a mark for a student enrolled in Form One. Accepted (`attendance_records_insert` checked only the permission and `marked_by = auth.uid()`). Nothing in the schema tied a mark to the register's class; only the DAL's read query did, so the form could only *display* the right students. Reachable without malice: the register page is built from a snapshot, and a transfer or withdrawal between render and submit makes the posted id belong to a class the student has left. The mark then counts towards the wrong class, which is the brief's \"contradictory pages about the same student\". The same hole let a mark be written for a student whose enrolment had ended, and `correct_attendance` had no class check at all.",
+    "fix": "`db/migrations/20261203000133_attendance_enrolment_guard.sql` adds `attendance_record_matches_enrolment(school, session, student)`: the session's class must match an enrolment for that student with `status='enrolled'`, in the session's current academic year, for a student with `status='active'`. The insert policy now requires it, and `correct_attendance` refuses a correction when it no longer holds. The predicate is SECURITY DEFINER with a pinned `search_path` and its EXECUTE grant narrowed to `authenticated` (Section 1 R10-01). Deliberately not constrained: the date \u2014 session dates carry no year, and a date window would reject legitimate catch-up and backdated registers.",
+    "second_half": "`src/dal/attendance.ts` re-reads the enrolment list at submit and intersects it with the posted ids, returning `{ saved, skipped }` instead of failing the whole register on one stale id. `saveAttendanceAction` returns the localized `att.partiallySaved` when anything was skipped, so a teacher is never told \"Attendance submitted\" while scores of marks were silently dropped.",
+    "coverage": "tests/db/section6-cycle8-attendance-integrity.test.mjs (9); tests/unit/section6-cycle8-attendance-save-source.test.mjs (4)",
+    "sabotage": "Dropping the enrolment clause from the policy reddens S6C8-7 and S6C8-9 only. Forcing the predicate to `false` reddens S6C8-4, S6C8-6 and S6C8-8, which is what stops an over-strict guard from passing the suite while breaking attendance.",
+    "note": "Three defects in my own work, all caught before shipping: the predicate's year join compared `y.school_id = e.academic_year_id` so it returned false for legitimate rows (S6C8-8 caught it); the policy re-creation failed because Postgres has no CREATE OR REPLACE POLICY; and the new SECURITY DEFINER shipped executable through PUBLIC, which Section 1's R10-01 structural test caught. Two test bugs too: a first pass set the enrolment as `authenticated`, whose policies do not permit it, so the update silently touched zero rows and the test passed vacuously \u2014 it now changes the enrolment as owner and asserts `rowCount === 1`. And a fixture whose register already existed on `current_date` made later tests collide (23505) until the dates were separated."
+  },
+  {
+    "id": "S6-12-confirmed-ok",
+    "severity": "info",
+    "cycle": 8,
+    "title": "Attendance invariants that were already sound, confirmed by measurement",
+    "evidence_before": "MEASURED, not read from migrations: (1) a duplicate register for the same class/stream/day is refused by `attendance_sessions_unique`, and the coalesce over `stream_id` matters \u2014 a plain unique constraint would allow two whole-class registers because NULLs are distinct; (2) `authenticated` holds SELECT and INSERT on `attendance_records` and no UPDATE, so the only way to change a mark is `correct_attendance`, which locks the row, refuses a no-op and writes old status, new status, reason and actor; (3) `correct_attendance` takes `for update`, so two concurrent correctors cannot both apply \u2014 the second waits, sees the new status and is refused as a no-op.",
+    "fix": "None needed. Pinned by S6C8-1..S6C8-6 so a future migration cannot quietly relax any of them.",
+    "coverage": "tests/db/section6-cycle8-attendance-integrity.test.mjs (9)"
+  },
+  {
+    "id": "S6-13",
+    "severity": "High",
+    "cycle": 9,
+    "title": "Report card positions and rank compared a pupil with pupils in other classes, mishandled ties, and counted last year",
+    "evidence_before": "MEASURED through the real report_card() RPC as an authenticated member holding results.view, on a school with two classes and a published paper. (1) A Form One pupil who scored 40 came back position_in_subject=3, cohort_size=3, when his cohort was two Form One pupils and he was 2nd - the Form Two pupil's 90 was counted. (2) Two pupils on 80 against a classmate on 90 were both reported '3rd of 4' instead of joint 2nd, and the classmate was reported 2nd instead of 1st, so every tie was pushed one place down and nobody could be 1st unless alone at the top. (3) A pupil enrolled in the previous academic year, same class and subject, inflated the current-year cohort by one. (4) A subject sat twice appeared twice in 'subjects' while 'overall' summed both. The overall rank also compared raw sum(marks) between pupils who had sat different numbers of papers, and its cohort condition (e3.student_id = p_student) did not tie the cohort to the report's year.",
+    "fix": "db/migrations/20261203000134_report_card_class_scoped_ranking.sql rewrites report_card(): the report resolves one academic year (the term's, else the current one) and the student's class in that year; position is competition ranking (1 + other pupils strictly better) within that class and year; ties share a place; cohort is the class's sitting pupils; one row per subject (most recent published paper); overall rank compares percentage, not raw totals; percentages rounded to one decimal for display only, positions and cohort sizes are integers. Authorization check and JSON shape unchanged.",
+    "coverage": "tests/db/section6-cycle9-report-card-ranking.test.mjs (10); existing tests/db/section1-tenant-boundaries.test.mjs still green (authorization unchanged)",
+    "sabotage": "Four independent sabotages, each reddening a distinct set: dropping the class filter (4 red), counting the pupil's own mark in the place (4 red), removing the year restriction (S6C9-5 red), and undoing the per-subject de-duplication (S6C9-7 red).",
+    "note": "Two bugs in my own test during the cycle: the multi-subject fixture pupils were first put in the same class as the single-paper pupils, which correctly changed every place and made the ranking assertions fail - the fixture was split into separate classes rather than the assertions weakened. Separately, a probe reported an academic-year insert that violated the accounting-start rule; that guard does apply to superusers (they are members of every role), so a cross-year fixture must create the older year first."
+  },
+  {
+    "id": "S6-13-latent",
+    "severity": "Low",
+    "cycle": 9,
+    "title": "report_card() has no caller in the application",
+    "evidence_before": "grep over src/ finds no reference to report_card and no results-report page that ranks pupils. The student results tab uses src/dal/exams.ts studentResults(), whose rank expression is correct competition ranking (count of strictly-better marks + 1) because it is computed per exam and per subject. So S6-13 was latent: a real defect in a shipped RPC, not reachable from the current UI.",
+    "fix": "S6-13 fixed anyway: the RPC is SECURITY DEFINER, granted to authenticated, and documented as the report-card builder, so the next surface that calls it would have inherited the defect. Recorded as latent so severity is not overstated.",
+    "coverage": "tests/db/section6-cycle9-report-card-ranking.test.mjs"
+  },
+  {
+    "id": "S6-14",
+    "severity": "Medium",
+    "cycle": 10,
+    "title": "A pupil who left the school could not have a past register corrected or backfilled",
+    "evidence_before": "MEASURED through the app's own paths as an authenticated member with attendance.correct: yesterday's register was taken with a pupil present; the pupil then withdrew (set_student_status, the path changeStatusAction uses). Correcting yesterday's mark was refused with 22023 'This student is no longer enrolled in the register's class', and backfilling a missed day was refused with 42501. Attendance eligibility was judged from the CURRENT state only, so leaving the school retroactively froze every historical register that pupil appears on. Attendance is a historical fact; a departure must not make yesterday un-editable.",
+    "fix": "db/migrations/20261203000136_enrolment_dates_and_historical_marks.sql redefines attendance_record_matches_enrolment() as an as-of-date rule: a pupil belongs to a register dated D when their placement covers D (enrolled_on <= D and ended_on is null or >= D) and the student had not already left before D. The cycle-8 guard is preserved in both directions: a pupil enrolled from today is still refused on yesterday's register, and one who left ten days ago is refused on yesterday's but accepted on a register from while they were enrolled.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (6), including both boundaries",
+    "sabotage": "Restoring the current-state-only predicate reddens 4 tests; forcing the predicate to false reddens 3; removing the enrolment-closing block reddens 2.",
+    "note": "Four of my own test bugs, each caught by a failing assertion rather than shipped: a register created in one helper call did not exist in the next (the helper rolls back); a subject fixture used ON CONFLICT on lower(name), which the index cannot express; a date collision on the sessions unique index; and most importantly a test that had been passing vacuously because its enroling UPDATE ran as authenticated and silently matched zero rows. Two shared fixtures (security.test.mjs and cycle 8) also had to be date-qualified because they assumed a pupil enrolled today can be marked months earlier."
+  },
+  {
+    "id": "S6-15",
+    "severity": "Medium",
+    "cycle": 10,
+    "title": "A withdrawn pupil stayed on the \"Enrolled students\" card and the \"Enrolment by class\" chart",
+    "evidence_before": "MEASURED: with two pupils enrolled, set_student_status(id,'withdrawn') set students.status='withdrawn' but left the enrolment row status='enrolled', ended_on=null. The dashboard card and the by-class chart both filter student_enrollments, so the count stayed 2 after the withdrawal - the two figures agreed with each other and both disagreed with the register. The status-change action reported success (msg.saved).",
+    "fix": "set_student_status() now closes the open enrolment whenever the new status means the pupil is no longer at the school (transferred, graduated, withdrawn, archived): status becomes 'left' (or 'completed' for graduation) and ended_on is set to today if it was null. This is also what makes the S6-14 as-of-date rule possible, since without an end date history cannot be judged.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (S6C10-1)",
+    "sabotage": "Removing the closing block reddens S6C10-1 and S6C10-2.",
+    "note": "Not changed: students.status semantics and the register/eligibility rules for pupils still enrolled."
+  },
+  {
+    "id": "S6-10-note-timetable",
+    "severity": "info",
+    "cycle": 10,
+    "title": "Timetable teacher/class/room overlap protection confirmed by measurement, not by reading",
+    "evidence_before": "Migration 20261203000014 already enforces class, stream, teacher and room overlaps with interval comparison and a school/year/day advisory lock, plus a subject-must-be-attached-to-class check. Verified by attempting: a second slot for the same teacher in a different class at the same time is refused 23505, and the same room with different capitalisation and padding ('lab 1 ') is also refused 23505. No defect found; S6C10-6 pins it so later migrations cannot quietly relax it.",
+    "fix": "None needed.",
+    "coverage": "tests/db/section6-cycle10-leavers-and-history.test.mjs (S6C10-6)"
+  },
+  {
+    "id": "S6-16",
+    "severity": "High",
+    "cycle": 11,
+    "title": "Row level security made the student list cost seconds at the growth-plan ceiling (7.6 s to count a 2,000-pupil school)",
+    "evidence_before": "MEASURED as the app role `authenticated` (so RLS applies) on a disposable database seeded to a `growth`-plan school at its ceiling \u2014 2,000 pupils, 8 classes, one current year, a `school_admin` who really holds `students.view` (confirmed with has_permission, not assumed): pager count 7,624 ms, page 1 3,504 ms, page 1,000 6,687 ms, search 3,478 ms. With RLS not applying (`set role postgres`) the same queries were 18.4 / 1.0 / 49.4 ms, so the data access was fine and the policy was the whole cost. `students_select` called `may_view_student(school_id, id)` once per candidate row, and each call was a chain of four SECURITY DEFINER subqueries \u2014 measured per call, warm: is_school_member 0.37 ms, is_own_student 0.57 ms, is_guardian_of 0.70 ms, has_permission 1.18 ms, total may_view_student 3.79 ms per row. A school admin is not a teacher, not a guardian and not the child, so 3.79 ms was spent per row to discover four times over that the ordinary permission branch alone was true. An earlier reading of the same list blamed an inflated enrolment join (EXPLAIN showed `Rows Removed by Join Filter: 3998000`), but that was an un-analysed table: after ANALYZE the same query ran in 2.5 ms, so that was a measurement artefact, not a defect, and the two indexes first proposed for it were measured to change nothing and were dropped rather than shipped.",
+    "fix": "One rule, stated once, taking no row-derived argument so the planner evaluates it per statement instead of per row: `visible_student_scope()` returns the caller's visibility as rows \u2014 one row meaning \"every pupil of this school\" plus one row per individually visible pupil (own child, guardian's children, a teacher's classes, including completed placements). `may_view_student` and the four policies on students / student_enrollments / student_guardians / guardians ask that scope instead of calling a chain of functions, and `students_school_idx` plus `student_enrollments (school_id, student_id) where status='enrolled'` give the list its own access paths. Measured after, same school, same role: count 7,624 -> 185 ms, page 1 3,504 -> 14 ms, deep page 6,687 -> 177 ms, search 3,478 -> 15 ms. Semantics unchanged \u2014 the same four branches, the same teaching-only carve-out, the same `left` exclusion for teachers \u2014 and pinned by nine tests covering admin, teacher, historical teacher, guardian, a headmaster who also teaches, an accountant without students.view, an admin of another school, a stranger, and the timing.",
+    "coverage": "tests/db/section6-cycle11-visibility-policy-cost.test.mjs (S6C11-1..9); sabotaged four ways \u2014 teacher branch disabled, students.view gate removed, guardianship gate removed, completed placements dropped \u2014 each turned the expected tests red."
+  },
+  {
+    "id": "S6-16-note-insert-returning",
+    "severity": "info",
+    "cycle": 11,
+    "title": "A visibility set of pupil ids breaks INSERT ... RETURNING (admission), so the rule returns a scope row instead",
+    "evidence_before": "The first version of the S6-16 fix expressed visibility as the set of visible pupil ids and the policy as `(school_id, id) in (that set)`. The shared security suite then failed at onboarding: `insert into public.students ... returning id` as a school admin raised 42501 \"new row violates row-level security policy\". The set is built before the new row exists, so the row being returned could not be a member of it. This is the app's real path \u2014 src/dal/students.ts:87 is exactly `insert ... returning id` \u2014 so the fix would have broken admission for every school.",
+    "fix": "The scope carries a row meaning \"every pupil of this school\" (all_students = true, student_id null) instead of enumerating ids for school-wide readers, so the predicate is evaluated against the row being returned as well as rows already stored. Re-verified: the same INSERT ... RETURNING succeeds, the 32-test shared security suite is green, and the timing is unchanged because the school-wide answer is still one row.",
+    "coverage": "tests/db/security.test.mjs (32 tests, onboarding path); cycle-11 suite S6C11-1..9."
+  },
+  {
+    "id": "S6-17",
+    "severity": "Medium",
+    "cycle": 12,
+    "title": "The change-role control was too narrow for its own labels and two of its strings were never translated",
+    "evidence_before": "MEASURED from the layout rather than by reading: in `settings/members` the per-row change-role control was a 128px select (`w-32`, `text-xs`) holding the role names, with a hard-coded English \"Change role...\" placeholder and a hard-coded English \"Update\" button beside it. A native `<option>` cannot wrap or ellipsise, and at 12px a label needs roughly 6px per character plus the select's arrow and padding, so the requirement is `chars * 6 + 33` px: role.school_admin \"Msimamizi wa Shule\" = 18 chars = ~141px, and role.headmaster \"Headmaster / Headmistress\" = 25 chars = ~183px. Both exceeded 128px, so the two roles a school hands out most often \u2014 school administrator and head teacher \u2014 were the two cut off, in English and in Swahili. The two hard-coded strings were also reachable in the Swahili interface, which S6-08's scan had missed because they are JSX text rather than `t(\"...\")` arguments. Everything else measured clean: the dictionaries are at parity (1,019 keys each before this fix, 1,021 after, zero missing, zero orphaned), placeholder counts agree in all 1,019, and the longest Swahili string in a badge is shorter than its English source and sits in a wrapping <dl>.",
+    "fix": "Widened the control to `w-52` (208px, enough for the ~183px English label) and moved both strings to keys: `mem.changeRole` and `mem.update`, added in both languages. The select also gained `aria-label` from the same key, because its only visible cue was the placeholder option. S6C12-1 asserts the arithmetic for all nine role labels in both languages, S6C12-2 asserts no hard-coded English remains in that form, and S6C12-3 is a general guard over every pinned-width `<select>` in `src/app`, so the next narrow control is caught when it is written rather than when a user sees it. The repo's own Section 1 dictionary-size baseline (tests/unit/section6-cycle2-i18n.test.mjs, S6C2-5) then failed at 1019 vs 1021 and was raised deliberately with the two keys named in the comment, exactly as that test asks \u2014 the self-correction this section relies on.",
+    "coverage": "tests/db/section6-cycle12-i18n-controls.test.mjs (S6C12-1..3); sabotaged three ways \u2014 width back to 128px, English prose restored, a Swahili role label removed \u2014 each turned the expected test red.; also tripped and updated the cycle-2 dictionary-size baseline (S6C2-5)."
+  },
+  {
+    "id": "S6-18",
+    "severity": "Medium",
+    "cycle": 13,
+    "title": "Registration collected consent to a terms of use and a privacy notice that did not exist (both 404)",
+    "evidence_before": "MEASURED against a production build (`next build` + `next start`, then plain HTTP requests, because the defect is a URL's status): GET /register 200 containing a required checkbox whose label reads \"I agree to the terms of use and privacy notice\"; GET /terms 404; GET /privacy 404; GET /legal 404. The server enforced the checkbox \u2014 `accept: z.literal(\"on\")` in src/app/(auth)/actions.ts, so registration is refused without it \u2014 and the sentence was plain text, not a link. Every account was therefore created on a consent to two documents with no address. For a product holding children's records, where the school is the controller and the platform the processor, that is a consent record that points nowhere; it matters under Tanzania's Personal Data Protection Act 2022, which was already carried in this audit's backlog. Two things were ruled out by measurement rather than assumed: the missing auth configuration is an app-wide startup guard (with AUTH_DATABASE_URL unset, /login and /register returned 500 too, because the root layout builds the auth context), so it is not a defect in the new pages; and the consent checkbox itself WAS enforced server-side, so this was never a consent-bypass hole \u2014 only a consent that pointed at nothing.",
+    "fix": "Added the two documents the form refers to, at /terms and /privacy (src/app/(legal)/...), written from what the code and schema actually do rather than from a template: guardian links require the account holder to claim an invitation, a teacher sees only the pupils of their assigned classes (visible_student_scope(), migration 20261203000137), and the audit log records which fields changed and never the values. The parts that depend on the operator's contracts \u2014 fees, liability, governing law, retention periods, the data-protection contact and cross-border transfer terms \u2014 are marked \"Not yet final\" in both languages instead of being invented. The consent sentence now links to both documents, and CheckField grew a `hint` that renders those links OUTSIDE the <label>: the first version nested them inside it, which is invalid HTML (a label must not contain interactive content other than its own control) and would toggle the checkbox when a link was clicked \u2014 caught by validating the rendered HTML, then restructured so the input carries aria-describedby instead. Both pages are translated into Swahili. A first attempt made the legal pages read the language cookie without going through lib/context, on the theory that auth configuration should not be able to take them down; measuring /login and /register showed the same 500, so the change was reverted rather than shipped as a partial fix for a guard that applies to the whole app.",
+    "coverage": "tests/db/section6-cycle12-consent-documents.test.mjs (S6C18-1..5), which fetches the built pages over HTTP and starts its own server when none is running. Sabotaged by removing the two links: build stayed green and exactly S6C18-2 and S6C18-4 went red; removing the pages reds S6C18-1. NOT VERIFIED: screen-reader announcement of the new description, and the rendered pixels."
+  },
+  {
+    "id": "S6-19",
+    "severity": "Medium",
+    "cycle": 15,
+    "title": "A reversed payment froze the invoice for good: no installment plan could be built, and the balance was 100% outstanding",
+    "evidence_before": "MEASURED end to end as real actors on a `standard` school created through platform_create_school (owner, accountant, headmaster), in a rolled-back transaction: invoice generated 100,000.00 unpaid; record_payment 40,000 cash; balance 60,000.00; reverse_payment by the headmaster (the refund path needs `finance.approve_refund`, which the accountant does not hold and the headmaster does \u2014 discovered by measurement, not by reading the role names); balance back to 100,000.00 with paid_amount 0.00. The balance and the finance overview's `collected` were CORRECT: invoice_balances joins payments with status='confirmed', so a reversal stops counting as money received. The earlier suspicion in S6-19-note \u2014 that a reversal would leave the invoice looking paid or double-count it \u2014 was WRONG and is corrected here. The real defect is the allocation row `reverse_payment` leaves behind: two guards tested for the EXISTENCE of any allocation rather than for money that moved. After the reversal, on an invoice with a 100% outstanding balance: create_installment_plan REFUSED 22023 'Payments are already allocated to this invoice; an installment plan cannot be (re)built'; cancel_installment_plan REFUSED 22023 '...its installment plan is frozen'; while create_installment_plan on a clean invoice in the same school was ACCEPTED. The only other route was also closed: void_invoice refuses an invoice with any payment history. So a family whose cheque bounced could neither be given a payment plan nor have the invoice voided.",
+    "fix": "Both plan guards now ask what their own comments said: money that has moved is a CONFIRMED allocation, so create_installment_plan and cancel_installment_plan test `payment_allocations join payments where p.status = 'confirmed'` instead of the bare existence of an allocation. Verified in both directions: refused while the 40,000 is confirmed, accepted after the reversal (the plan divides the whole 100,000, because nothing is paid), cancel accepted, and refused again once a fresh 60,000 payment is recorded. DELIBERATELY NOT CHANGED: void_invoice. Its guard also counts reversed payments, but its own comment says that is on purpose ('ANY allocation ... means money touched this invoice: correct it with an adjustment instead'), it has a documented alternative, and tests/db/section2-money-integrity.test.mjs pins it; narrowing it is a policy decision for the owner, recorded as backlog rather than changed here.",
+    "coverage": "tests/db/section6-cycle15-reversal-and-plans.test.mjs (S6C19-1..7). Sabotaged two ways \u2014 guards restored to 'any allocation', and guards removed entirely \u2014 both reddened the suite; the removed-guard sabotage is the important one, because S6C19-6 would have passed a fix that simply deleted the check. Shared money suites re-run and green: section2-money-integrity 22, section2-audit-money-path 14, section2-parked-money-state 13, fee-engine 37, section2-financial-periods 15."
+  },
+  {
+    "id": "S6-19-note-void-policy",
+    "severity": "info",
+    "cycle": 15,
+    "title": "void_invoice refuses an invoice whose only payment was reversed \u2014 recorded as a policy question, not fixed",
+    "evidence_before": "MEASURED in the same fixture as S6-19: after a 40,000 payment was reversed, `void_invoice` answered 22023 'The invoice has payment history. Reverse or adjust it instead of voiding.' The guard counts ANY allocation, including those of reversed and refunded payments, and its comment says that is deliberate, with 'correct it with an adjustment' offered as the alternative. With S6-19 fixed the school can now give such an invoice a payment plan or adjust it, so the practical dead end is gone \u2014 but a bursar who genuinely issued an invoice in error and took a payment that later bounced still has to build an adjustment instead of voiding.",
+    "fix": "None. Narrowing the guard would change a documented accounting policy (an invoice that ever held money keeps its identity), and tests/db/section2-money-integrity.test.mjs pins the current rule. This is for the owner to decide, not for this audit to change quietly.",
+    "coverage": "tests/db/section6-cycle15-reversal-and-plans.test.mjs asserts the refusal is still there (S6C19-4's sibling state), so a future widening is a deliberate change with a test to update."
+  },
+  {
+    "id": "S6-20",
+    "severity": "High",
+    "cycle": 16,
+    "title": "At the growth plan's ceiling the finance page took 4-7 seconds: the money policies called a chain of permission functions once per row",
+    "evidence_before": "MEASURED on a disposable database at a realistic ceiling \u2014 2,000 pupils, 6,000 invoices, 2,000 payments, 2,000 allocations, tables ANALYZEd first, connected as the app role `authenticated` so row level security applied, statements warm \u2014 with a `school_admin` whose finance.view was confirmed by has_permission rather than inferred from the role name. The dashboard's finance block took 6,962 ms; the finance page's 'top 6 debtors' 6,485 ms; its 'no invoice yet' count 3,856 ms; and the invoice_balances view on its own 7,101 ms, against 32 / 44 / 8 / 22 ms as the table owner with no policy applied. So ~99.5% of the elapsed time was policy evaluation, not data access \u2014 the same class of defect as S6-16, on the money tables. EXPLAIN (ANALYZE) showed why: the view's two LATERAL aggregates are joined under the caller's policies, and each money policy called a chain of SECURITY DEFINER helpers per candidate row \u2014 invoices_select \u2192 can_view_student_finance \u2192 has_permission \u2192 is_school_member; payment_allocations_select \u2192 can_view_payment \u2192 can_view_student_finance \u2192 has_permission; payments_select the same again for the join; financial_adjustments_select \u2192 can_view_invoice \u2192 can_view_student_finance. has_permission re-reads school_memberships, membership_roles, role_permissions and permissions on every call, and it ran once per row on four tables at once: 522,438 shared buffer hits for one dashboard card. A bursar opening the finance page at a busy school would wait seconds, and the dashboard opens with it.",
+    "fix": "The rule is now stated once, in functions that take NO row-derived argument, so the planner evaluates them once per statement (hashed subplan, loops=1) and the per-row test is a membership probe: finance_scope() returns the pupils whose money the caller may see (every pupil when the caller's own roles grant finance.view, otherwise one row per ACTIVE guardianship), and invoice_scope() returns the invoices those pupils own. The twelve money SELECT policies were rewritten to probe those scopes. MEASURED AFTER, same fixture and same actor: 6,962 \u2192 39 ms, 6,485 \u2192 55 ms, 3,856 \u2192 13 ms, 7,101 \u2192 32 ms \u2014 within a few milliseconds of the no-policy cost. No answer changed: a full visibility matrix was captured before and after for five actors (admin, guardian, manage-fees-only accountant, teacher, non-member) over six tables, and it is identical row for row.",
+    "coverage": "tests/db/section6-cycle16-finance-policy-cost.test.mjs (S6C16-1..10): two timing bounds, plus the correctness half that matters more \u2014 finance.view holder sees every invoice/payment/allocation, a guardian sees exactly their child's three invoices and one payment and the right balance, an INACTIVE guardianship grants nothing, a teacher with students.view but no finance.view sees no money, a non-member sees nothing, manage_fees does not imply finance.view, and the three old helpers still answer exactly what they answered. Sabotaged three ways: restoring the helper-per-row policies reddened the two timing tests; dropping `sg.active` from the scope reddened the inactive-guardianship test; removing the finance.view branch reddened the 'sees every invoice' and timing tests. Full suite green at 818 db tests."
+  },
+  {
+    "id": "S6-20-note-no-guardian-tidyup",
+    "severity": "info",
+    "cycle": 16,
+    "title": "The obvious tidy-up of is_guardian_of would have handed every teacher every pupil's attendance, marks and documents",
+    "evidence_before": "While designing S6-20 the plan was to re-express is_guardian_of and is_own_student over the existing visible_student_scope(), so that 'who may see this pupil' would live in exactly one place. Reading the live callers first showed why that is a privilege escalation: visible_student_scope() also contains the TEACHER branch (a teacher may see the pupils of classes they were assigned). is_guardian_of is used by policies on attendance_records (20260101000007:66), exam_results (20260101000011:88), students (20260101000005:226) and uploaded_files (20260101000014:81). Re-expressing it over the pupil-visibility scope would have made a teacher a 'guardian' of every pupil in their classes \u2014 opening the register, the marks and the documents of children whose families never consented to that. is_guardian_of also deliberately does not require an active school, which visible_student_scope() does; that difference would have been silently lost too.",
+    "fix": "Neither function was touched. The migration records the reasoning in its header and S6C16-10 pins the behaviour: a teacher is not a guardian of any pupil, and a guardian of one child is not a guardian of another.",
+    "coverage": "tests/db/section6-cycle16-finance-policy-cost.test.mjs S6C16-10. A second, smaller version of the same trap was dropped from the migration: the redundant `has_permission(...) OR` disjuncts on the money policies had to be removed one table at a time, because manage_fees is a genuinely separate grant on student_scholarships and stays."
+  },
+  {
+    "id": "S6-21",
+    "severity": "Low",
+    "cycle": 17,
+    "title": "A dead constants file still offered a payment method the database rejects, plus a region list six years stale",
+    "evidence_before": "`src/lib/constants.ts` is imported by NOTHING \u2014 verified by scanning every .ts/.tsx import in src/ \u2014 yet it still defined PAYMENT_METHODS with value 'bank'. The live constraint payments_method_check accepts exactly cash / bank_transfer / mobile_money / cheque, so any form wired to that list would have offered a value that always fails, and 'bank transfer' would have been missing. Its REGIONS list was also stale: 31 entries, no Songwe (a region since 2012), and 'Zanzibar Urban/West' where the current name is Mjini Magharibi. The live forms take region and district as free text deliberately (settings/actions.ts:13, onboarding), so a dead picker is worse than no picker: it looks authoritative and is wrong.",
+    "fix": "Deleted src/lib/constants.ts. Nothing imported it, so nothing changed at runtime.",
+    "coverage": "tests/section6-cycle17-lists-match-schema.test.mjs S6C17-1 (the LIVE list must equal the database CHECK, extracted from pg_constraint and compared element by element) and S6C17-6 (the dead module must stay gone). Sabotage: putting 'bank' back in the live list reddens S6C17-1; re-creating the file reddens S6C17-6."
+  },
+  {
+    "id": "S6-22",
+    "severity": "Medium",
+    "cycle": 17,
+    "title": "Two enrollStudentAction functions existed and the rendered dialog imported the wrong one, so a pupil enrolled at another school looked enrolled here",
+    "evidence_before": "`src/app/(app)/students/[id]/actions.ts` held a second `enrollStudentAction` with no 'use server' directive, returning a hard-coded English message in a `message` field the ActionDialog does not render \u2014 so 'This student already has a class for this academic year' would have looked like success. It checked `students.manage` where the rest of the page checks `students.update`, omitted school_id and enrolled_on from the insert, and ran `select class_id from student_enrollments where student_id = $1 and academic_year_id = $2` \u2014 no school_id. A pupil already enrolled for that year at a different school therefore satisfied the query, and the insert was silently skipped. The component that imports it (`src/components/students/enroll-dialog.tsx`) IS rendered, on the student page for a pupil with no current class: src/app/(app)/students/[id]/page.tsx:66. The other, correct copy in ../actions.ts was the one nothing rendered.",
+    "fix": "Kept the correct implementation (students.update, school-scoped duplicate check, school_id and enrolled_on in the insert, ActionState) and moved it to src/app/(app)/students/[id]/actions.ts as the single definition with 'use server'; the dialog now imports it from there. Deleted the weaker copy. The 'already enrolled' branch keeps its previous user-visible behaviour \u2014 the page revalidates and saves silently \u2014 rather than inventing a translation key, which would have changed the pinned dictionary (S6C2-5).",
+    "coverage": "S6C17-3 (exactly one definition; the dialog imports that path) and S6C17-4 (the duplicate check stays school-scoped, the action stays a server action and keeps students.update). Sabotage: re-creating a second definition reddens S6C17-3; removing school_id from the predicate reddens S6C17-4."
+  },
+  {
+    "id": "S6-23",
+    "severity": "Low",
+    "cycle": 17,
+    "title": "A second, weaker expense-void server action was exported and rendered nowhere \u2014 a reachable endpoint with no button",
+    "evidence_before": "`voidExpenseAction` in src/app/(app)/finance/actions.ts was exported, referenced by no component, and gated on `finance.approve_expense OR finance.manage_expenses`. The live path, `voidApprovedExpenseAction`, needs the owner-only `finance.void_approved_expense` and refuses the recorder. In a `\"use server\"` module every export is a callable endpoint, so the dead one was a second door. MEASURED that the database still refuses the write: void_expense delegates to decide_expense, which raises 42501 when the caller is the recorder and 55000 unless the expense is pending, so nothing was exploitable. Safe by accident, not by design.",
+    "fix": "Deleted voidExpenseAction and its now-unused import path. void_expense in the database is left alone: it is called by decide_expense's own 'voided' branch and guarded there.",
+    "coverage": "S6C17-5. Sabotage: re-adding a voidExpenseAction reddens it."
+  },
+  {
+    "id": "S6-24",
+    "severity": "Medium",
+    "cycle": 17,
+    "title": "There is no screen anywhere in the app for editing a pupil's details, and the only route to the stale-record guard is that unrendered action",
+    "evidence_before": "`editStudentAction` is the only caller of `public.update_student` in the whole codebase (`grep public.update_student src/` returns one line: students/actions.ts:88) \u2014 the RPC that carries the S6-10 optimistic-concurrency fix, refusing a save made against a form someone else has since changed (40001 \u2192 'err.staleRecord'). NOTHING renders it: no page, dialog or form references it, and no other action updates a pupil's name, sex, date of birth or address. So the app can create a pupil, change their status, guardians and enrolment, but cannot correct their details at all. This is not a regression cycle 17 introduced; it is a gap the maintainability pass made visible.",
+    "fix": "None, deliberately. Either a UI is missing or the action is, and that is a product decision for the owner, not something an audit should settle by deleting the only implementation of a fix. Recorded as backlog.",
+    "coverage": "S6C17-7 pins the current state in both directions: exactly one caller of update_student, and nothing rendering it. If a screen is added, this test is the one to update \u2014 and it should then assert the form posts expected_updated_at."
+  },
+  {
+    "id": "S6-25",
+    "severity": "Low",
+    "cycle": 17,
+    "title": "Fixtures leaked capacity counters, orphaned schools and unmappable identities; the suite only passed on top of its own leftovers",
+    "evidence_before": "Three separate leaks, all measured, all with the same shape: a fixture that looks like it cleans up and does not.\n(1) school_plan_usage. It is a RUNNING COUNTER moved by _adjust_capacity on pupil insert/delete, not a figure derived from the pupils, and a delete in replica mode skips the trigger entirely \u2014 MEASURED: three pupils counted, pupils deleted, counter still 3. Several fixtures reuse FIXED school ids, so the total ratcheted: cycle 11's fixed school sat at 150, exactly the `trial` ceiling, with no school row in existence, and every pupil insert in that file's before() then failed 54000 'Plan capacity limit reached'. Cycle 9's fixed school was also at 150.\n(2) Orphaned tenant rows. The SMS fixture swept four hand-listed tables then deleted the school in replica mode, where the foreign keys are off \u2014 so school_settings, roles, role_permissions, school_subscriptions, audit_logs and 15 other tables kept their rows. MEASURED: 103,524 orphaned rows in a database of 2,750 schools, and a full run left 34 new schools behind.\n(3) Identities. quota-integrity built its suffix as randomUUID().replace(/[^a-f]/g,'a') \u2014 and 11 of a UUID's 16 characters are digits, every one mapped to the SAME letter. MEASURED: 174 distinct values in 200 draws, some draws literally 'aaaaaaaa', so its fixed emails collided with earlier runs' rows (23505 users_email_key) and six tests went red on the second consecutive run. It also left 957 @test.local users behind.\nThe common property: the suite was green only because the database still held the state it needed, and the first run on a genuinely clean database was never measured.",
+    "coverage": "tests/db/section6-cycle17-fixture-sweep.test.mjs (S6C17-8..10): the sweep removes every row of a school and reports empties, the savepoint behaviour is what makes 'left' honest, and S6C17-10 pins the frozen-counter mechanism so nobody simplifies the sweep back to a short list. Verified end to end: with the residue cleared, two full `test:db` runs back to back came back clean, where the second used to fail. Cycle 15's unexplained '802 pass, 6 fail' run has the same shape but remains unproven \u2014 the failing names were never captured, and that note stays in the section document.",
+    "fix": "No product change \u2014 nothing in the app was wrong. tests/db/fixture-sweep.mjs now sweeps by ENUMERATING information_schema for every table with a school_id instead of a hand-written list, with a savepoint per statement (without one, a single failing DELETE aborts the transaction and every later statement fails with 'current transaction is aborted', so the first version of the sweep reported -1 rows left for all 300 tables and had cleaned nothing). tests/db/reset-fixtures.mjs is a --import preload that sweeps orphaned rows before each test file, gated by the same assertDisposableTarget() that guards migrations and failing closed when the target is not provably disposable. Cycle 11, 16 and 17 fixtures use the shared sweep. The quota fixture now separates its two needs: full hex entropy where digits are allowed, and a letters-only value for the plan key, which must satisfy ^[a-z_]{3,20}$ \u2014 the original 'map everything to a' hack existed for that constraint and broke the entropy. Cycle 16 also cleans BEFORE seeding, so a run killed by a timeout cannot poison the next one."
+  },
+  {
+    "id": "S6-26",
+    "severity": "info",
+    "cycle": 17,
+    "title": "The audit broke the database it was measuring, and the test that caught it is the only reason it was noticed",
+    "evidence_before": "While clearing the fixture residue described in S6-25 I deleted 2,878 rows from auth.users that had no school membership and no platform role, reasoning that they were leftovers. They were, but `auth.users` is only half of an identity: `better_auth.\"user\"` holds the login record, keyed by the same uuid, and deleting one side leaves the other. The next full run failed 'every migrated Better Auth identity retains its business UUID' with 883 identities lacking a business row \u2014 a test written in an earlier section, for a different purpose, catching damage this cycle caused. Without it the broken mappings would have sat there silently: the schools, memberships and money paths were all unaffected, and every other test passed.",
+    "fix": "Restored the 883 `auth.users` rows from `better_auth.\"user\"` (id, email), which is the direction that is safe \u2014 the login record is the more authoritative of the two. Verified the join is empty again, and better-auth.test.mjs went back to 8/8. When the fixture residue was finally cleared for good, both halves were deleted together and the mapping count was asserted at 0 before AND after, so this cannot recur by the same route.",
+    "coverage": "No new test: the existing better-auth assertion is the guard, and it demonstrably works. Recorded rather than quietly fixed because it is the second time this cycle that the audit's own tooling was the defect \u2014 S6-25 being the first \u2014 and because a reader deserves to know that the numbers in cycle 17 include one run made invalid by the audit itself. The lesson for any future cleanup script here: deleting from auth.users requires deleting the better_auth identity in the same transaction, or restoring it from the other side immediately."
+  },
+  {
+    "id": "S6-27",
+    "severity": "High",
+    "cycle": 18,
+    "title": "A payment could commit into a month that was closed while it was in flight, and nothing serialised the two",
+    "evidence_before": "MEASURED write skew across two connections, both as the app role, one school, a January invoice for 500,000 and one 50,000 cash payment dated 2026-11-15: A calls record_payment and does NOT commit; B calls close_financial_period(2026,11) and COMMITS; A commits. Result: payments dated 2026-11-15 = 1 while the November period is CLOSED. The control in the same month, fresh transaction, is refused 22023 'The period containing 2026-11-15 is closed'. So the guard is right for everything that starts after the close and blind to everything already in flight \u2014 and a bursar types a receipt, the head teacher closes the month, and the receipt lands in the closed month with both of them watching a screen that said it worked. Two causes, both write skew: (1) close_financial_period does `select status ... for update` on the financial_periods ROW, which does not exist for a month nobody has touched, so there is nothing to lock; (2) record_payment's guard reads that table without locking, so it can read 'open' and then wait while the close commits.",
+    "fix": "One advisory lock key per (school, month) \u2014 the same mechanism this codebase already uses for idempotency keys (_record_payment_capped) and invoice runs (_invoice_engine), neither of which covered the period boundary. money_period_is_closed() now takes the key SHARED, so a caller that has checked a month keeps it open until it commits; close_financial_period and reopen_financial_period take it EXCLUSIVE before reading anything. Keys are taken in ascending (year, month) order, so no deadlock cycle can form. MEASURED AFTER, same two connections: the close now BLOCKS while the payment is uncommitted (verified with a race against a 1.2 s timer), and once the payment commits the close proceeds \u2014 the payment is inside the month and then the month closes, which is the ordering that matters. The reverse order \u2014 month already closed, payment tries anyway \u2014 is still refused 22023.",
+    "coverage": "tests/db/section6-cycle18-period-close-race.test.mjs (S6C18-1..5): the race itself, the reverse order, that unrelated months are not serialised, that the guard's answers are unchanged, and that the locks grant no new power (a second close is still 55000, an unauthorised reopen still 42501). Sabotaged twice \u2014 guard stops locking, and close stops locking \u2014 and both reddened exactly S6C18-1, which is the point: the test fails if either half of the fix is missing."
+  },
+  {
+    "id": "S6-27-note-no-date-moves",
+    "severity": "info",
+    "cycle": 18,
+    "title": "The obvious second half of S6-27 \u2014 locking a row whose date is being changed \u2014 turned out to be impossible, and the draft that assumed otherwise would have removed an immutability rule",
+    "evidence_before": "The first draft of the migration re-declared invoices_guard from memory to add a lock for 'an invoice moving into a closed month'. Reading the live definition first showed two things: the move cannot happen at all (invoices_guard raises 42501 'An issued invoice can only be voided' for any change to issued_on, due_on, student, total, currency or number), and the re-declaration would have silently DROPPED that rule, because the version written from memory had none of those checks. Payments likewise have no UPDATE path for received_on. What remains is the INSERT side, which is what the fix addresses.",
+    "fix": "invoices_guard is left exactly as it is. The migration records why no UPDATE-side lock exists, so the next reader does not add one for a case that cannot occur.",
+    "coverage": "Covered by the existing invoice immutability tests, which would have failed loudly had the draft been applied \u2014 the same way the cycle-17 near-miss with is_guardian_of was caught by reading before writing."
+  },
+  {
+    "id": "S6-28",
+    "severity": "Medium",
+    "cycle": 19,
+    "title": "The payments CSV a bursar totals overstated the money the school held: a refunded receipt shipped at its full positive amount",
+    "evidence_before": "MEASURED by running the export's own SQL through toCsv(), one school, one 40,000 cash receipt on 2026-11-15 and one 20,000 receipt on 2026-11-16 later refunded with a provider reference: the exported file contains both rows, the refunded one at 20000.00 with status reversed, so the amount column sums to 60000 while invoice_balances reports paid = 40000 and the school holds 40000. Nothing on screen disagreed with the database \u2014 only the file did, and the file is the thing a finance officer opens in Excel and totals at the end of term. Every refund the school had ever issued overstated receipts by its full value. The two adjacent suspicions were checked and are NOT findings: receipts.payment_id is UNIQUE so the join cannot fan out, and invoice_balances filters p.status = 'confirmed' so the invoices and balances exports were already correct.",
+    "fix": "Added one column, `amount_net`, rather than rewriting `amount`: the amount still held from that receipt (its value while confirmed, 0 once reversed). Summing that single column reproduces invoice_balances.paid exactly, and `amount` plus `status` stay untouched so the reversal is visible and the clerk can still find the original receipt. My OWN first version of this was wrong and the new test caught it: I made a refunded receipt contribute -20000, which totals 20000 instead of 40000. A refunded receipt contributes NOTHING to money held \u2014 it came in and went back out, it did not arrive negatively. Also pinned the numeric scale, because the case expression emitted `0` where every other money cell said `0.00`.",
+    "coverage": "tests/db/section6-cycle19-export-totals.test.mjs (S6C19-1..4) runs the shipping SQL and toCsv() and cross-checks the total against invoice_balances, so the export and the screen cannot disagree again without a test failing. Sabotaged twice: amount_net reverted to plain amount (reddens S6C19-1 and -3), and amount silently overwritten by the net value (reddens -1, -2 and -4) \u2014 erasing the refund breaks every claim at once."
+  },
+  {
+    "id": "S6-28-note-text-uuid",
+    "severity": "info",
+    "cycle": 19,
+    "title": "Two columns called `id` compare as text-vs-uuid, and the identity check that matters is directional",
+    "evidence_before": "better_auth.\"user\".id is `text`; auth.users.id is `uuid`. `... where b.id = u.id` fails with 42883 \"operator does not exist: text = uuid\" \u2014 this cost the audit several dead ends, because a probe that dies partway through a cleanup looks like a cleanup that failed. Worse, the assertion is DIRECTIONAL and easy to state backwards: tests/db/better-auth.test.mjs counts Better Auth identities that lack a business row (`from better_auth.\"user\" b left join auth.users u on u.id::text=b.id`), which is 0. Running the reverse query finds 9,869 auth.users rows with no Better Auth identity and makes a healthy database look broken \u2014 those are fixture and platform users that never had a login, which is legitimate.",
+    "fix": "Recorded here and in the cycle notes. No code change: the product and its test were already right; the audit's habit of writing the join from memory was not.",
+    "coverage": "The existing better-auth.test.mjs assertion, which was passing throughout."
+  },
+  {
+    "id": "S6-29",
+    "severity": "info",
+    "cycle": 20,
+    "title": "The parent's dashboard card and the school dashboard agree with the ledger; suspected divergent overdue predicate is not a defect",
+    "evidence_before": "The guardian card sums invoice_balances.balance where payment_status = 'overdue', while the school dashboard sums balance where status = 'issued' and separately counts rows. Suspicious on its face: 'overdue' classified by the view and an 'outstanding' total that includes not-yet-due money. MEASURED with the discriminating fixture (one 100,000 invoice due 2026-10-31, 60,000 paid on 2026-11-15, so the invoice is 40,000 overdue and not fully settled): invoice payment_status = overdue, balance = 40000.00, the guardian card's overdue figure = 40000.00, school dashboard outstanding = 40000.00. All three agree, and a partially-paid overdue invoice is classified overdue (not partially_paid) because payment_status checks the due date before it checks whether anything was paid.",
+    "fix": "None. Also verified in passing that the dashboard's (count(*) filter (where payment_status = 'overdue')) counts invoices, which matches its label t('dash.overdueInvoices', { n }), and that nothing displayed consumes the collectedRatio/invoiced/collected fields \u2014 so there is no place where 'collected' could mean a different thing from the ledger.",
+    "coverage": "No new test: this cycle's result is a negative, and the agreement it measured is already pinned by the existing dashboard-agreement tests. Recorded so the next cycle does not repeat the enquiry."
+  },
+  {
+    "id": "S6-30",
+    "severity": "info",
+    "cycle": 21,
+    "title": "Void refuses any invoice with payment history, including a fully refunded one; the refusal points at a correction, and the correction demonstrably clears it",
+    "evidence_before": "The backlog recorded 'void_invoice counts reversed payments'. MEASURED: an 80,000 invoice paid 30,000 and then fully refunded shows paid = 0, balance = 80,000, and void_invoice still refuses 22023 'The invoice has payment history. Reverse or adjust it instead of voiding.' The refusal is deliberate \u2014 the condition is a bare `exists` over payment_allocations with a comment saying ANY allocation means money touched the invoice. The question that decides whether it is a defect is whether the alternative the message names actually works, so I ran it: adjust_invoice(correction, decrease, 80,000) is accepted, and after committing (the first measurement was wrong because it read the dashboard on another connection before the commit) amount_due = 0.00, balance = 0.00, payment_status = paid, the school's outstanding = 0.00 and the overdue count = 0. The invoice keeps status 'issued' with nothing due, which is the credit-memo reading and keeps the original document in the record.",
+    "fix": "None. The policy is sound: invoice history is never erased, and the audited route out is a correction that nets the invoice to zero. Recorded rather than changed, because changing it would let a void erase the fact that money once moved on that invoice.",
+    "coverage": "No new test. The banked behaviour is covered by the existing void/adjust suites; what this cycle adds is the measurement that the documented alternative is not a dead end."
+  }
+]

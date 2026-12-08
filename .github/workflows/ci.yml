@@ -21,7 +21,13 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
+      # `pipefail` keeps npm's exit status; the annotator turns TAP failures into check-run
+      # annotations, which survive even when the job log cannot be downloaded.
+      - name: Unit and contract tests
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | node scripts/ci-annotate-tests.mjs
 
   database:
     name: Database and identity
@@ -69,12 +75,18 @@ jobs:
       - run: npm run test:migrations
       - name: Populated and adversarial upgrade of an existing database
         run: npm run test:migrations:populated
+      # S6C18-1..3 drive the built app over HTTP (the consent screen and the pages it links to),
+      # so this job needs a production build before the suite. MEASURED: without it, three tests
+      # failed with "the production server did not start; run `npm run build` first" — a missing
+      # step reported as a product failure, which is the most misleading kind of red.
+      - name: Production build for the HTTP-facing suites
+        run: npm run build
       - name: Run database integration tests
         shell: bash
         run: |
           mkdir -p test-results
           set -o pipefail
-          npm run test:db 2>&1 | tee test-results/database-tests.log
+          npm run test:db 2>&1 | tee test-results/database-tests.log | node scripts/ci-annotate-tests.mjs
       - name: Preserve database failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
@@ -101,8 +113,27 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - run: npm run test:auth
-      - run: npm run test:storage
+      - name: Auth suite
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          npm run test:auth 2>&1 | tee test-results/auth-tests.log | node scripts/ci-annotate-tests.mjs
+      # Upload the raw TAP when the auth suite fails: the annotation carries the assertion
+      # message, the artifact carries everything around it.
+      - name: Preserve auth failure evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: auth-failure-evidence-${{ github.run_id }}
+          path: test-results/auth-tests.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Storage suite
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:storage 2>&1 | node scripts/ci-annotate-tests.mjs
 
   browser:
     name: Production browser acceptance
@@ -139,7 +170,24 @@ jobs:
           SQL
       - run: npx playwright install --with-deps chromium
       - name: Production-built browser acceptance
-        run: npm run test:e2e
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p test-results
+          # Capture the server's stdout/stderr too: when a page crashes, the stack and the
+          # React digest appear only here, and the browser test can see nothing but its
+          # fallback UI. `tee` keeps it for the artifact as well.
+          npm run test:e2e 2>&1 | tee test-results/browser-run.log
+      # The job log is not always retrievable (the results receiver answers EOF), so publish the
+      # part that identifies a crash — including the server's React digest — as annotations.
+      - name: Report the server side of a failure
+        if: failure()
+        shell: bash
+        run: |
+          # Hand the raw tail over, not a grep: the frames under an error identify where it was
+          # thrown, and a line filter drops them. The annotator decides what to publish.
+          tail -120 test-results/browser-run.log > test-results/browser-server.log || true
+          node scripts/ci-annotate-log.mjs test-results/browser-server.log "Browser server"
       - name: Preserve browser failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
@@ -217,6 +265,10 @@ jobs:
     if: always()
     needs: [quality, database, browser, security, build]
     runs-on: ubuntu-latest
+    # Section 5, S5-09: this is the job branch protection depends on. Without a timeout a hung
+    # runner leaves the required context pending forever, which blocks every merge with no
+    # failure to look at. Two minutes is generous for five environment reads.
+    timeout-minutes: 2
     steps:
       - name: Enforce every mandatory independent gate
         env:

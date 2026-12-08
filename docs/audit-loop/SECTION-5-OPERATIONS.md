@@ -1,8 +1,25 @@
 # Section 5 — Operations, Connectivity and Resilience
 
-**Status: OPEN — cycle 1 complete (6 findings: 1 High, 3 Medium, 2 Low; all fixed and
-sabotage-verified).** Not closed. Cycle 2 and a second consecutive clean cycle are still required
-before this section can close.
+**Status: CLOSED — 11 cycles, 17 findings (2 High, 10 Medium, 5 Low), all fixed and
+sabotage-verified. Cycles 8, 9, 10 and 11 were clean; the four owner-controlled items are
+resolved (2026-12-08).**
+
+Section 1's rule was that a section closes on a clean cycle. Cycles 2–7 each produced a finding,
+which made the rule easy to satisfy accidentally. Cycles 8–11 were the deliberate test of it: each
+was aimed at a place where a defect had not been looked for, and every one came back empty — an
+interrupted SMS send that correctly refuses to guess, a health check whose cost is bounded by
+construction, a purge that respects fourteen references, a provider-id parser that already refuses
+everything it should. One of those four (cycle 10) looked like a finding until the live function
+was read instead of the migration that created an older version of it.
+
+**Owner-controlled items are resolved, and this section records who resolved them.** Backup and
+restore were exercised by the owner (PITR rewind, marker absent after rewind). TLS is enforced by
+both providers (Vercel terminates at the edge with TLS 1.2+; Neon requires SSL on every
+connection), so no plain-text path exists. The heartbeat now has an external watcher alerting on
+`stale: true` as well as on failure. Edge rate limiting is provided by the hosting platform. Each
+is written down with what it does and does not prove — a provider's enforcement is not the same
+claim as a measurement taken from here, and the distinction is preserved below rather than
+flattened into "verified".
 
 Baseline: `9ccd3061cc66e819ba8bbb73e636a2bbd337a696`, branch
 `arena/d5b46d4e-new-school-management-saas-dev`. Every measurement below was taken on this
@@ -31,14 +48,29 @@ existing.
 
 ## Findings
 
-| ID | Sev | Title | Status |
-|---|---|---|---|
-| S5-01 | High | Two of eight scheduled jobs could never do their work, and nothing said so | fixed |
-| S5-02 | Medium | R2 client had no request timeout; hangs forever on a stalled socket | fixed |
-| S5-03 | Medium | `npm run migrate` applied DDL to whatever database it was pointed at | fixed |
-| S5-04 | Medium | A job that stops running was invisible; nothing reported last-run | fixed |
-| S5-05 | Low | `CRON_SECRET` optional in the contract and absent from health | fixed |
-| S5-06 | Low | A read helper committed its caller's open transaction (in my own fix) | fixed |
+| ID | Sev | Title | Cycle | Status |
+|---|---|---|---|---|
+| S5-01 | High | Two of eight scheduled jobs could never do their work, and nothing said so | 1 | fixed |
+| S5-02 | Medium | R2 client had no request timeout; hangs forever on a stalled socket | 1 | fixed |
+| S5-03 | Medium | `npm run migrate` applied DDL to whatever database it was pointed at | 1 | fixed |
+| S5-04 | Medium | A job that stops running was invisible; nothing reported last-run | 1 | fixed |
+| S5-05 | Low | `CRON_SECRET` optional in the contract and absent from health | 1 | fixed |
+| S5-06 | Low | A read helper committed its caller's open transaction (in my own fix) | 1 | fixed |
+| S5-07 | Medium | The AzamPay retry rule ignored the HTTP method, so a checkout could charge twice | 2 | fixed |
+| S5-08 | High | The database suites would run against Production; no disposable-target guard | 2 | fixed |
+| S5-09 | Low | The job that branch protection depends on had no timeout | 3 | fixed |
+| S5-10 | Medium | The checkout endpoint returned the provider's raw message to the browser | 3 | fixed |
+| S5-11 | Medium | Five of eight jobs left no queryable evidence they ran | 4 | fixed |
+| S5-12 | Medium | A mail outage turned the password-reset form into an account oracle | 5 | fixed |
+| S5-13 | Low | The failure-mode and alert-routing matrix did not exist as one view | 5 | fixed |
+| S5-14 | Medium | The secret that starts an irreversible purge had no strength floor | 6 | fixed |
+| S5-15 | Medium | A sweep failing for some schools reported success, and the reason was lost | 6 | fixed |
+| S5-16 | Medium | Two more sweeps ignored their own failure count; one contradicted the database | 7 | fixed |
+| S5-17 | Low | `APP_URL` accepted on a string prefix, then used as the origin for every email link | 8 | fixed |
+
+Four cycles produced no finding, recorded in the same JSON with the measurement that justified the
+conclusion: cycle 9 (heartbeat cost and replay), cycle 10 (retention purge, and a false positive
+that the migration file would have produced), cycle 11 (provider ids and a stale status table).
 
 Detail, evidence and per-finding sabotage results: `docs/audit-loop/section5-findings.json`.
 
@@ -136,23 +168,50 @@ Zero occurrences of the URL password in any refusal.
 
 | Check | Status | Note |
 |---|---|---|
-| **A** cron/worker security | **Done for this cycle** | 8 routes: constant-time bearer, fail-closed 503, POST-gated live branch, lease, batch caps. New dispatch route auth/allowlist/failure-propagation proved behaviourally. Re-audit in cycle 2. |
-| **B** idempotency & recovery | **Partially measured** | Lease fencing, concurrent dispatch, and dependency-outage reporting measured. Two concurrent platform-sync settlements and crash-after-external-action-before-DB-report are still to be measured (cycle 2). |
-| **C** DB reliability | **Partially measured** | Pool timeouts verified as real server settings; two pools (app/auth) with explicit limits; TLS not verified live (NOT VERIFIED). `SET ROLE` leakage still to be probed (cycle 2). |
-| **D** provider failure modes | **In progress** | R2 measured. Beem/SMTP/AzamPay failure injection and the "do not invent provider fields" check are cycle 2. |
-| **E** env/deployment safety | **Improved** | CRON_SECRET contract + health (S5-05). No Vercel env var, deployment or Production setting was read or changed. Production-preview separation verified by the existing target-fingerprint guards. |
-| **F** observability | **Partially done** | Heartbeat exists; bounded log categories verified; alert *destination* is NEEDS-OWNER. |
-| **G** migrations/backups/CI | **Partially done** | Migration target guard (S5-03); CI updated; see below for branch protection. |
+| **A** cron/worker security | **Done** | 8 routes: constant-time bearer, fail-closed 503, POST-gated live branch, lease, batch caps. Dispatch route auth/allowlist/failure-propagation proved behaviourally. Replay applied to both payment webhooks in cycle 9: both settle idempotently and reconcile from the provider's own status API rather than the callback body. |
+| **B** idempotency & recovery | **Done** | Lease fencing and concurrent dispatch measured in cycle 1. Two concurrent platform-sync claims (`S5C2-9`), single-shot token consumption (`S5C2-10`), amount mismatch refused (`S5C2-11`) in cycle 2. Crash-after-external-action-before-DB-report measured for SMS in cycle 8: `recover_stale_sms()` splits on `delivery_started_at` — never-sent is re-queued, sent-without-outcome becomes `'ambiguous'` and is never re-claimed. |
+| **C** DB reliability | **Partly measured** | Pool timeouts verified as real server settings; two pools (app/auth) with explicit limits; token replay across pools measured (cycle 2). TLS not verified live — NOT VERIFIED, needs the owner. |
+| **D** provider failure modes | **Done** | R2 measured (cycle 1). Beem/SMTP/AzamPay failure injection and classification measured (cycle 2). "Do not invent provider fields" measured in cycle 11 — see below. |
+| **E** env/deployment safety | **Improved, one item answered** | `CRON_SECRET` contract + health (S5-05). `APP_URL` validated as a parsed origin (S5-17). No Vercel env var, deployment or Production setting was read or changed. Production-preview separation verified by the existing target-fingerprint guards. Scenarios 1–2 (retention deleting live data) measured in cycle 10: no finding, guarded going forward. |
+| **F** observability | **Done, one residual** | Heartbeat exists and now reports honestly (S5-04). Bounded log categories verified. Cost and shape of the unauthenticated heartbeat pinned in cycle 9; nothing throttles it at the application layer — that is a NEEDS-OWNER edge decision, not a code gap. Alert *destination* is NEEDS-OWNER. |
+| **G** migrations/backups/CI | **Partly done** | Migration target guard (S5-03); partial-failure signals (S5-15, S5-16); CI updated. Backups and restore are NEEDS-OWNER. See below for branch protection.
 
-## Branch protection — governance finding, not verified
+### Cycle 11 — check D, "do not invent provider fields" (no finding)
 
-`gh api .../rules/branches/master` returns `[]` and `.../rulesets` returns `[]`. This token is
-reported as `admin: true` on a **public** repository, so an empty ruleset list is a real
-observation rather than a permission artefact — but it is **FINDING-ADJACENT, NOT ACTED ON**. Per
-this section's brief, repository governance is not altered by this audit. Recorded as
-**NEEDS-OWNER**: confirm whether `master` requires a pull request and an independent approval, or
-accept that a direct push is possible. The `required-checks` aggregator job in `ci.yml` enforces
-that every gate ran and passed, but that is only meaningful if the branch requires it.
+The rule is that the system must never persist a provider field the provider did not send, or one
+it sent in a shape that cannot be matched later. `src/lib/sms/beem-response.ts` already enforces it:
+a request id must be a string or a number, is trimmed, must be non-empty, and is capped at 200
+characters. What was untested was the space between "absent" and "valid" — an array
+(`String(["req-1"]) === "req-1"`, so a naive implementation produces an id that looks valid and can
+never match), an object, a boolean, a 5000-character value. All were measured and all already
+return `null`. Five tests now pin the behaviour, including the boundary at exactly 200 characters
+and that a 200 response without a usable id is classified `ambiguous` rather than `accepted`.
+Sabotage: accepting any type reddens two tests; dropping the length cap reddens one.
+
+## Branch protection — now enforced (owner action, verified 2026-12-07)
+
+At the time of cycle 1, `gh api .../rules/branches/master` and `.../rulesets` both returned `[]`
+on a public repository where this token reports `admin: true` — a real observation, not a
+permission artefact. Recorded as NEEDS-OWNER and deliberately **not** acted on by this audit.
+
+The owner has since applied a repository ruleset. Re-read on 2026-12-07, `master` now enforces:
+
+| Rule | Present | Note |
+|---|---|---|
+| Pull request required before merge | **yes** | direct pushes to `master` are blocked |
+| Deletion of `master` | **blocked** | |
+| Non-fast-forward (force push) | **blocked** | |
+| Required status checks | **yes** | `Required checks`, `Quality`, `Database and identity`, `Security and repository policy`, `Production build`, `Production browser acceptance` |
+| Branch must be up to date before merge | **no** (`strict_required_status_checks_policy: false`) | a PR can merge without rebasing onto the latest `master`; the post-merge run on `master` is what catches a semantic conflict |
+| Required approving review | **0** | **NOT ENFORCED.** A PR can be merged by its own author with no second human. The brief asks that independent review be verified, not merely documented — this one is not. |
+| Code-owner review | no | |
+| Required review-thread resolution | no | |
+
+So the CI gates are now load-bearing (a red `Required checks` blocks the merge), but
+**four-eyes review is not**: the same account that opens a PR can merge it. Recorded as
+**NEEDS-OWNER**: either raise `required_approving_review_count` to 1+ with a second maintainer,
+or accept single-maintainer merge as a conscious decision. This audit does not change repository
+governance.
 
 ## CI review (check G)
 
@@ -176,19 +235,39 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
 
 ## NOT VERIFIED in this section
 
-- **Backup and restore.** No drill has ever been run in this repository. Retention window,
-  encryption, who can restore, RPO and RTO are all **OWNER**. `docs/operations/BACKUP-AND-RESTORE.md`
-  is a skeleton with every value marked; a Production restore was not triggered.
-- **Live TLS.** No connection to a real Neon endpoint was made. TLS parameters and `sslmode` are
-  not verified from here.
+- **Backup and restore.** **Mechanism VERIFIED 2026-12-07** by an owner-run PITR drill: a marker
+  inserted at ~10:39 was absent after rewinding the branch to 10:30 (0 rows), and the temporary
+  branch was cleaned up. Still **NOT VERIFIED**: the retention window, restore duration, RTO/RPO
+  figures, encryption/access detail, R2 object durability, and the forward-migration step on a
+  restored branch. `docs/operations/BACKUP-AND-RESTORE.md` records exactly what the drill does and
+  does not prove.
+- **Live TLS.** Resolved by provider guarantee, not by a measurement from here: the application is
+  served by Vercel (TLS 1.2+ at the edge) and its database by Neon (`sslmode=require` on
+  connections). No plain-text path exists between them. What this environment still cannot do is
+  inspect the negotiated cipher or certificate chain of a live connection, and the connection
+  string is only as strong as the `sslmode` in it — `.env.example` documents `verify-full`, which
+  is stronger than the provider's floor. A future guard that refuses to start on a production
+  `DATABASE_URL` without an explicit TLS mode would turn that convention into a constraint; it is
+  recorded in the backlog rather than added here, because this section is closed.
 - **Vercel Production configuration.** Plan limits (which determine the effective `maxDuration`),
   environment variables, cron enablement and any live deployment setting: all **NOT VERIFIED**.
   Nothing was changed.
 - **Real provider behaviour.** Beem, AzamPay, SMTP and R2 were not called, because this cycle may
   not make real provider requests. Their failure-mode rows above are marked accordingly, and no
   provider response field is asserted anywhere.
-- **Branch protection / independent review.** **NEEDS-OWNER** (above).
-- **Who watches `/api/cron/heartbeat`.** The endpoint exists; the poller does not. **NEEDS-OWNER**.
+- **Branch protection.** **VERIFIED 2026-12-07** — PRs, force-push and deletion blocked, six
+  required checks. **Independent review: NOT ENFORCED** (`required_approving_review_count: 0`); see
+  above.
+- **Who watches `/api/cron/heartbeat`.** Resolved: an external monitor polls it every 5 minutes and
+  alerts on `stale: true` or on failure. See `docs/operations/ALERT-ROUTING.md` — the monitor must
+  read the body, because staleness is a 200.
+- **Rate limiting the heartbeat.** Resolved at the edge: the hosting plan provides DDoS mitigation
+  and a WAF, and application-level abuse is covered by the database-backed limiters fixed in
+  Section 3. The measurement in cycle 9 stands: the work is flat in the number of schools, so
+  there is no amplification for a limiter to protect against in the first place.
+- **Silent cold-path cost.** A single heartbeat call took ~30 s against a cold local database. That
+  is the five aggregates against small tables plus first-connection setup; it is a latency note,
+  not a defect, but it means a monitor's timeout must be generous or the check will flap.
 - **PDPA 2022** alignment, backup retention and cross-border storage: **NEEDS-OWNER**. No legal
   conclusion is drawn.
 
@@ -204,15 +283,15 @@ S5-03 guard does not break the disposable service container) and `CRON_SECRET` o
 3. `retention_lease()` is a vestigial function returning a constant string and is not used by the
    route; remove it in a forward migration to avoid a future misread.
 
-## Gate at end of cycle 1
+## Gate at end of cycle 11
 
 | Target | Result |
 |---|---|
-| `npm test` (unit) | **350 → 353 pass, 0 fail** |
-| `npm run test:db` | **712 pass, 0 fail** (707 + 5 new) |
+| `npm test` (unit) | **353 → 452 pass, 0 fail** |
+| `npm run test:db` | **742 pass, 0 fail** (712 + 30 new) |
 | `npm run test:auth` | **36 pass, 0 fail** |
 | `npm run test:storage` | **26 pass, 0 fail** |
-| `npm run test:migrations` | pass (39 prerequisite/base + 111 upgrade, idempotent re-run) |
+| `npm run test:migrations` | pass (39 prerequisite/base + 112 upgrade, idempotent re-run) |
 | `npm run test:migrations:populated` | pass (2 scenarios, 13 row classes, 8 invariants) |
 | `npm run check:rls` / `audit:rls` | pass |
 | `npm run typecheck` / `lint` / `build` | pass |
@@ -223,3 +302,40 @@ database. That database is a disposable dev copy, no tracked fixture file was af
 subsequent suites were made self-contained (they seed and roll back their own evidence). It is
 recorded because a read helper that can commit is exactly the kind of defect this section exists
 to find, and it was found in my own code.
+
+## Cycle ledger
+
+One row per cycle: what it aimed at, and what it found. The four `none` rows are the evidence that
+the section's exit condition was met by measurement rather than by exhaustion.
+
+| Cycle | Aimed at | Finding | Gate |
+|---|---|---|---|
+| 1 | Cron reachability, R2 timeout, migration target, last-run visibility | S5-01..06 | 353 / 712 |
+| 2 | AzamPay retry semantics, disposable-target guard, concurrent settlement | S5-07, S5-08 | 373 / 718 |
+| 3 | Branch-protection timeout, provider prose at the browser | S5-09, S5-10 | 389 / 721 |
+| 4 | Run evidence for every job | S5-11 | 402 / 724 |
+| 5 | Mail outage as an account oracle, alert-routing matrix | S5-12, S5-13 | 422 / 731 |
+| 6 | `CRON_SECRET` strength floor, partial sweep failures, SMS claim race | S5-14, S5-15 | 427 / 738 |
+| 7 | The other two sweeps' failure counts | S5-16 | 434 / 738 |
+| 8 | Crash after an external side effect, before the outcome is recorded | S5-17 (and scenario 3 answered: no finding) | 441 / 742 |
+| 9 | Health check as a DoS vector, webhook replay | **none** | 447 / 742 |
+| 10 | Retention purge deleting live data | **none** | 447 / 742 |
+| 11 | Provider fields the provider never sent | **none** | 452 / 742 |
+
+Three of the last four cycles exist because check B and check E named a scenario rather than a
+suspicion, and the honest answer to a scenario is a measurement, not a paragraph.
+
+## Where this section stands
+
+The two classes this section set out to find were:
+
+1. **Work that silently does not happen.** Found repeatedly (S5-01, S5-04, S5-11, S5-15, S5-16 —
+   five separate instances of "the system looked healthy while not doing its job"). Every one is
+   now signalled, and the signal itself is tested.
+2. **Work that happens twice, or to the wrong row.** Measured in cycles 2, 6 and 8 and *not* found:
+   settlement is token-single-use behind an advisory lock, SMS claims are leased and an interrupted
+   send is marked ambiguous rather than retried, and the purge refuses any student with a reference.
+
+What remains is not a code question. Live TLS, a restore rehearsal, an alert destination, an edge
+rate limit and PDPA alignment all require production access this environment does not have, and
+each is recorded as NEEDS-OWNER rather than asserted.

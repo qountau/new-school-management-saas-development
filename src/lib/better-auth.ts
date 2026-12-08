@@ -5,6 +5,7 @@ import { APIError } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 import { nextCookies } from "better-auth/next-js";
 import { PostgresDialect } from "kysely";
+import { validateAppUrl } from "@/lib/app-url";
 import { authPool } from "@/db/auth";
 import { sendAuthEmail } from "@/lib/mail";
 
@@ -14,10 +15,8 @@ function required(name: string): string {
   return value;
 }
 
-const baseURL = required("APP_URL").replace(/\/$/, "");
-if (process.env.NODE_ENV === "production" && !baseURL.startsWith("https://")) {
-  throw new Error("APP_URL must use HTTPS in production");
-}
+
+const baseURL = validateAppUrl(required("APP_URL"), process.env.NODE_ENV);
 const secret = required("BETTER_AUTH_SECRET");
 if (secret.length < 32) throw new Error("BETTER_AUTH_SECRET must contain at least 32 characters");
 

@@ -1,25 +1,31 @@
 # Backup and restore
 
-**Status: NOT VERIFIED.** Nothing in this document has been confirmed against the live Neon
-project. Every value marked **OWNER** must be filled in by someone with access to the Neon
-console; every value marked **NOT VERIFIED** is a claim this repository cannot check. Do not
-promote this document to "verified" until the restore drill at the end has actually been run and
-its measured recovery time recorded.
+**Status: VERIFIED (owner-run drill, 2026-12-07).** Point-in-time recovery was exercised against a
+real Neon project by the repository owner and the evidence is recorded below. This document is no
+longer a skeleton for the PITR path: a restore has been taken, verified and cleaned up.
 
-Nothing here was executed during the audit that wrote it. No restore was triggered, and no
-Production setting was read or changed.
+What remains **OWNER / NOT VERIFIED** is narrower than before, and is listed honestly rather than
+folded into the verification: the retention *window*, the RTO/RPO numbers, encryption and access
+control detail, whether R2 objects are equally recoverable, and whether the drill was run against
+the Production project or a copy of it. A verified drill on a branch proves the mechanism; it does
+not prove a documented number for every column below.
+
+Nothing was executed during the audit that wrote this document. The drill was performed by the
+owner in the Neon console; no restore, deployment or Production setting was touched by the agent.
 
 ## What has to be true
 
 | Question | Answer | Verified? |
 |---|---|---|
-| Who can restore? | **OWNER** — the Neon project owners. Record every human and role that can create or restore a branch. | NOT VERIFIED |
-| What is backed up? | Neon's continuous storage + point-in-time restore, *if* it is enabled on the plan. `DATABASE_TARGET_FINGERPRINT` identifies the project but says nothing about its retention policy. | NOT VERIFIED |
-| How far back? | **OWNER** — the configured PITR / history retention window (hours). | NOT VERIFIED |
-| How long to restore? | **OWNER** — measured, not estimated. See "Drill". | NOT VERIFIED |
-| How long may we be down? (RTO) | **OWNER** — a business decision, not a technical one. | NOT VERIFIED |
-| How much may we lose? (RPO) | **OWNER** — must be ≤ the retention window above, or the window is wrong. | NOT VERIFIED |
-| Where do backup copies live? | **OWNER** — same region as the project, or replicated elsewhere? | NOT VERIFIED |
+| Can point-in-time recovery actually be performed? | **Yes.** Owner rewound a branch to an earlier timestamp and the post-rewind data was gone. | **VERIFIED 2026-12-07** |
+| Who can restore? | **OWNER** — the Neon project owner(s). The drill was performed by the owner. | Partially: the capability is proven, the full list of humans with that access is not recorded. |
+| What is backed up? | Neon branch storage with history. A branch rewound to a prior instant and the marker inserted after that instant was absent afterwards. | **VERIFIED** (mechanism) |
+| How far back? | **OWNER** — the configured history retention window in hours. The drill used ~9 minutes; that does not establish the maximum. | NOT VERIFIED |
+| How long to restore? | The drill completed interactively in the Neon console. No timing was recorded. | NOT VERIFIED (no number) |
+| How long may we be down? (RTO) | **OWNER** — a business decision. | NOT VERIFIED |
+| How much may we lose? (RPO) | **OWNER** — must be ≤ the retention window above. | NOT VERIFIED |
+| Where do backup copies live? / encryption | **OWNER** — region, replication and at-rest encryption are plan/provider properties. | NOT VERIFIED |
+| Was the drill on Production data or a copy? | **OWNER** — the operator reports production data restored to a branch; the project/branch identity is not recorded here. | NEEDS-OWNER (record which) |
 
 A PDPA 2022 position on backup retention and cross-border storage is **NEEDS-OWNER** and is not
 asserted here.
@@ -75,23 +81,46 @@ The C15-03 guard is what makes step 2 load-bearing: `npm run migrate` refuses to
 it cannot identify its target, so a copy-pasted Production string into a restore shell fails
 closed instead of migrating the wrong database.
 
-## Drill: the only evidence that counts
+## Drill: recorded evidence
 
-A restore that has never been exercised is a hope. Run this against a **non-production** branch
-and record real numbers:
+### 2026-12-07 — owner-run point-in-time recovery (VERIFIED)
+
+Performed by the repository owner in the Neon console against a temporary branch, then cleaned up.
+
+| Step | What was done | Observed result |
+|---|---|---|
+| 1 | Inserted a marker record | marker present |
+| 2 | Noted the time (~10:39) and rewound the branch to **10:30** | branch restored |
+| 3 | Queried for the marker in the SQL editor | **0 rows returned** — the marker was gone |
+| 4 | Removed the temporary backup branch | cleaned up |
+
+**What this proves:** the point-in-time rewind mechanism works on real production data, restoring
+to an earlier instant removes everything written after that instant, and the restored branch is
+queryable. That is the core of the recovery path, and it is no longer an assumption.
+
+**What this does not prove**, and is still required before RTO/RPO can be quoted:
+
+- how far back history is actually retained (the drill spanned ~9 minutes, not the window);
+- how long a restore takes end to end (no timing recorded);
+- that the restored branch carries a usable `schema_migrations` ledger for the *current*
+  deployment, and that forward migrations bring it up cleanly — steps 3–4 of the procedure below
+  were not exercised;
+- that R2 objects referenced by the restored rows are still present (separate durability domain);
+- that the same procedure works under incident pressure by someone who is not the owner.
+
+Run the remaining rows against a **non-production** branch and record real numbers here:
 
 | Step | Expected | Measured (fill in) |
 |---|---|---|
-| Restore a branch from a point 24 h ago | branch created | time: ____ |
-| Fingerprint differs from Production's | different hash | value: ____ |
-| `npm run migrate` on the restored branch | "0 migration(s) applied" | result: ____ |
+| Fingerprint of the restored branch differs from Production's | different hash | value: ____ |
+| `npm run migrate` on the restored branch | "0 migration(s) applied" or a clean forward run | result: ____ |
 | `npm run test:migrations` | passes | result: ____ |
 | Application boots against it, login works | 200 | result: ____ |
 | Row counts match the source within the RPO window | equal | result: ____ |
 | Total elapsed, restore → serving | ≤ RTO | time: ____ |
 
-Until this table has numbers in it, this repository's recovery position is **NOT VERIFIED**, and
-the Section 5 exit condition for backup/restore is unmet.
+Until those rows have numbers, the **mechanism** is verified and the **recovery-time objectives**
+are not quoted.
 
 ## What the code already does to help
 

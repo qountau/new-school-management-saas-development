@@ -46,9 +46,18 @@ test("C12-3 the audit row records what actually ran", () => {
 });
 
 test("C12-4 without CRON_SECRET the route refuses rather than running open", () => {
-  assert.match(src, /if\s*\(!secret\)\s*return\s+NextResponse\.json\(\{\s*error:"Cron unavailable"\s*\},\{\s*status:503\s*\}\)/);
-  assert.match(src, /bearerMatches\(req\.headers\.get\("authorization"\),secret\)/);
-  assert.match(src, /status:401/);
+  // This assertion used to pin the route's OWN two-line auth. That local copy is what let a
+  // 15-character secret run a live sweep (S5-C1-01): it checked presence and equality but never
+  // the strength floor the shared guard enforces. The behaviour required is unchanged -- refuse
+  // rather than run open -- but it must come from the one guard.
+  assert.match(src, /authorizeCron\(req\)/, "the route no longer uses the shared guard");
+  assert.match(src, /if\(!auth\.ok\)return NextResponse\.json\(\{error:auth\.error\},\{status:auth\.status\}\)/,
+    "the guard's verdict is not returned to the caller");
+  assert.ok(!/process\.env\.CRON_SECRET/.test(src), "the route reads the secret itself again");
+  // The guard is what turns a missing secret into 503 and a wrong one into 401.
+  const guard = readFileSync("src/lib/cron/auth.ts", "utf8");
+  assert.match(guard, /status: 503/);
+  assert.match(guard, /status: 401/);
 });
 
 test("C12-5 both methods are still routed to the same guarded handler", () => {
@@ -95,6 +104,14 @@ const seen = [];
 const NextResponse = { json: (b, init) => ({ body: b, status: init?.status ?? 200 }) };
 const pool = { connect: async () => ({ query: async (sql) => ({ rows: [{ value: sql.includes("try_acquire") ? "lease-token" : 1 }] }), release() {} }) };
 const bearerMatches = (h, s) => h === "Bearer " + s;
+// S5-C1-01 moved the route onto the shared guard. Stub it with the real contract: a missing or
+// short secret is 503, a wrong one is 401, and only a matching 32+ character secret is ok.
+const authorizeCron = (req) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || secret.length < 32) return { ok: false, status: 503, error: "not configured", category: "cron-secret-weak" };
+  if (!bearerMatches(req.headers.get("authorization"), secret)) return { ok: false, status: 401, error: "Unauthorized", category: "cron-unauthorized" };
+  return { ok: true };
+};
 const logWorkerFailure = () => {};
 const storage = { listPage: async () => ({ keys: [], continuation: null }), remove: async () => {} };
 const executeCleanup = async (deps, dryRun) => {
@@ -117,11 +134,11 @@ export { handle, seen };
 
   const make = (method, query = "") => ({
     method,
-    headers: { get: () => "Bearer s3cret" },
+    headers: { get: () => "Bearer " + process.env.CRON_SECRET },
     nextUrl: { searchParams: new URLSearchParams(query) },
   });
 
-  process.env.CRON_SECRET = "s3cret";
+  process.env.CRON_SECRET = "s3cret".padEnd(40, "x");
   await mod.handle(make("GET"));
   await mod.handle(make("GET", "dry_run=false"));
   await mod.handle(make("POST", "dry_run=false"));

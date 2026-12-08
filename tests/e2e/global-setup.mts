@@ -64,6 +64,16 @@ export default async function setup(){
   await db.query("select public.generate_invoices_core($1,$2,$3,$4,current_date+14)",[school,feeStructure,term,student]);
   const teacherMembership=(await db.query("select m.id from public.school_memberships m join auth.users u on u.id=m.user_id where m.school_id=$1 and u.email=$2",[school,E2E_ROLE_USERS.teacher])).rows[0].id;
   await db.query("insert into public.teacher_assignments(school_id,academic_year_id,membership_id,class_id,stream_id,subject_id,is_class_teacher) values($1,$2,$3,$4,$5,$6,true)",[school,year,teacherMembership,klass,stream,subject]);
+  // FI-02 report card: a published exam with a mark for the fixture pupil, and a second pupil in
+  // the same class so the card has a real cohort (a position out of one proves nothing). Marks are
+  // entered by the teacher identity, and the exam is published, because a report card only ever
+  // shows published papers.
+  const teacherUser=(await db.query("select id from auth.users where email=$1",[E2E_ROLE_USERS.teacher])).rows[0].id;
+  const exam=(await db.query("insert into public.exams(school_id,academic_year_id,term_id,name,kind,held_on,max_marks,status,created_by) values($1,$2,$3,'E2E Midterm','exam','2026-03-10',100,'published',$4) returning id",[school,year,term,teacherUser])).rows[0].id;
+  const mate=(await db.query("insert into public.students(school_id,first_name,last_name,gender,date_of_birth) values($1,'Cohort','Mate','male','2018-02-02') returning id",[school])).rows[0].id;
+  await db.query("insert into public.student_enrollments(school_id,student_id,academic_year_id,class_id,stream_id) values($1,$2,$3,$4,$5)",[school,mate,year,klass,stream]);
+  await db.query("insert into public.exam_results(school_id,exam_id,student_id,subject_id,marks,is_current,entered_by) values($1,$2,$3,$4,68,true,$5)",[school,exam,student,subject,teacherUser]);
+  await db.query("insert into public.exam_results(school_id,exam_id,student_id,subject_id,marks,is_current,entered_by) values($1,$2,$3,$4,52,true,$5)",[school,exam,mate,subject,teacherUser]);
   await db.query("begin");await db.query("select set_config('request.jwt.claim.sub',$1,true)",[id]);await db.query("select public.create_guardian_invitation($1,$2,$3,14)",[guardian,student,createHash("sha256").update(E2E_GUARDIAN_TOKEN).digest("hex")]);await db.query("commit");
  }finally{await db.end();}
 }

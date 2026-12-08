@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import {sweepOutcome, sweepRecordedAsFailed} from "@/lib/ops/sweep-outcome";
+import {recordJobRun} from "@/lib/ops/job-run";
 import {logWorkerFailure} from "@/lib/worker-error";
 import {withWorkerRole} from "@/lib/worker-db";
 import { bearerMatches } from "@/lib/payments/bearer";
+import {authorizeCron} from "@/lib/cron/auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -20,15 +23,29 @@ export const maxDuration = 60;
  * with duration, counts and failure details.
  */
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured" }, { status: 503 });
-  if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = authorizeCron(req);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   try {
-    const r=await withWorkerRole("maintenance_service",db=>
-      db.query<{r:unknown}>("select public.run_auto_invoicing_tracked() as r")
+    const r=await recordJobRun("invoices",
+      ()=>withWorkerRole("maintenance_service",db=>
+        db.query<{r:unknown}>("select public.run_auto_invoicing_tracked() as r")
+      ),
+      undefined,
+      (res) => sweepRecordedAsFailed(sweepOutcome(res.rows[0]?.r ?? {})) ? "failed" : "ok",
     );
-    return NextResponse.json(r.rows[0]?.r ?? {});
+    // S5-16: run_auto_invoicing_tracked() already writes status='failed' into auto_invoice_runs
+    // when schools fail, so the heartbeat knew while this route answered 200. Same run, two
+    // observers, and the scheduler read the optimistic one.
+    const tally = (r.rows[0]?.r ?? {}) as Record<string, unknown>;
+    const outcome = sweepOutcome(tally);
+    if (outcome.partial) {
+      console.error("[invoices] sweep completed with failures", {
+        category: "worker-partial-failure",
+        failed_schools: outcome.failed,
+      });
+    }
+    return NextResponse.json({ ...tally, partial: outcome.partial }, { status: outcome.status });
   } catch (e) {
     logWorkerFailure("invoices",e);
     return NextResponse.json({ error: "Invoicing run failed" }, { status: 500 });

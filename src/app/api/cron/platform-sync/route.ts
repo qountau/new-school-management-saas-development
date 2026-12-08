@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { bearerMatches } from "@/lib/payments/bearer";
 import {logWorkerFailure} from "@/lib/worker-error";
+import {recordJobRun} from "@/lib/ops/job-run";
 import {
   reconcilePlatformOrder,
   platformProviderConfig,
@@ -12,6 +13,7 @@ import {
   DEFAULT_RUN_BUDGET,
   reconciliationErrorCategory,
 } from "@/lib/payments/platform-reconcile-core";
+import {authorizeCron} from "@/lib/cron/auth";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -38,9 +40,8 @@ const int = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
  *    lands in the unmatched-payments review queue (docs/finance/LATE_PAYMENT_POLICY.md).
  */
 export async function GET(req: NextRequest) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return NextResponse.json({ error: "CRON_SECRET is not configured" }, { status: 503 });
-  if (!bearerMatches(req.headers.get("authorization"), secret)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const auth = authorizeCron(req);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
   if (!platformProviderConfig()) return NextResponse.json({ error: "Platform payment provider is not configured" }, { status: 503 });
 
   const maxOrders = int(process.env.RECONCILE_MAX_ORDERS, DEFAULT_RUN_BUDGET.maxCalls);
@@ -73,21 +74,26 @@ export async function GET(req: NextRequest) {
 
   const tally = { claimed: claimed.length, settled: 0, already_paid: 0, needs_review: 0, failed: 0, pending: 0, errors: 0, deferred: 0, cleanup_failed: !cleanupOk };
 
-  for (const order of claimed) {
-    if (!(await limiter.acquire())) { tally.deferred++; continue; }   // lease expires; picked up next run
-    try {
-      const r = await reconcilePlatformOrder(order, "cron");
-      if (r.state === "settled") tally.settled++;
-      else if (r.state === "already_paid") tally.already_paid++;
-      else if (r.state === "needs_review") tally.needs_review++;
-      else if (r.state === "failed") tally.failed++;
-      else if (r.state === "pending") tally.pending++;
-      else tally.errors++;
-    } catch (e) {
-      tally.errors++;
-      console.error("[platform-reconcile] order failed", { category: reconciliationErrorCategory(e) });
-    }
-  }
+  // S5-11: report the run itself, counts only. The record is written on its own connection by
+  // the wrapper, so it survives the failure path below rather than rolling back with it.
+  return recordJobRun("platform-sync", async () => {
 
-  return NextResponse.json(tally);
+    for (const order of claimed) {
+      if (!(await limiter.acquire())) { tally.deferred++; continue; }   // lease expires; picked up next run
+      try {
+        const r = await reconcilePlatformOrder(order, "cron");
+        if (r.state === "settled") tally.settled++;
+        else if (r.state === "already_paid") tally.already_paid++;
+        else if (r.state === "needs_review") tally.needs_review++;
+        else if (r.state === "failed") tally.failed++;
+        else if (r.state === "pending") tally.pending++;
+        else tally.errors++;
+      } catch (e) {
+        tally.errors++;
+        console.error("[platform-reconcile] order failed", { category: reconciliationErrorCategory(e) });
+      }
+    }
+
+    return tally;
+  }).then((t) => NextResponse.json(t));
 }

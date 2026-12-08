@@ -8,11 +8,14 @@ import { requireSchool } from "@/lib/context";
 import { one, withUser } from "@/lib/db";
 import { EXAM_KINDS, EXAM_STATUSES } from "@/dal/exams";
 import { dateStr, optText, text, uuid } from "@/lib/validation";
+import { todayIn } from "@/lib/format";
 
 const createSchema = z.object({
   name: text(2, 120),
   kind: z.enum(EXAM_KINDS, { message: "v.required" }),
-  held_on: dateStr.refine((v) => v <= new Date(Date.now() + 60 * 3600_000).toISOString().slice(0, 10), { message: "v.date" }),
+  // Bounded AFTER parse, in the school's timezone: an exam cannot be dated in the future, and
+  // "today" must be the school's today, not the server's UTC today (finding S6-04).
+  held_on: dateStr,
   max_marks: z.string({ message: "v.required" }).regex(/^\d{1,3}(\.\d{1,2})?$/, { message: "v.number" })
     .transform(Number).refine((v) => v >= 1 && v <= 1000, { message: "v.number" }),
 });
@@ -22,6 +25,8 @@ export async function createExamAction(_p: ActionState, fd: FormData): Promise<A
     const ctx = await requireSchool("results.enter_marks");
     const p = parseForm(createSchema, fd);
     if (!p.ok) return p.state;
+    if (p.data.held_on > todayIn(ctx.settings.timezone))
+      return { ok: false, errors: { held_on: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
     const year = await withUser(ctx.userId, (db) => one<{ id: string }>(db, "select id from public.academic_years where school_id = $1 and is_current", [ctx.schoolId]));
     if (!year) return failed("exam.noYear");
     await withUser(ctx.userId, (db) =>

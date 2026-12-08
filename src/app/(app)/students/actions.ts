@@ -10,10 +10,19 @@ import { randomBytes } from "node:crypto";
 import { one, withUser } from "@/lib/db";
 import { createStudent, updateStudentStatus } from "@/dal/students";
 import { need } from "@/dal/guard";
+import { todayIn } from "@/lib/format";
 import { dateStr, email, optEmail, optPhone, optText, text, uuid } from "@/lib/validation";
 import { hashGuardianInvitationToken } from "@/lib/guardian-invitations";
 
-const today = () => new Date().toISOString().slice(0, 10);
+/**
+ * Today's date in the SCHOOL's timezone, not the server's (Section 6 finding S6-04).
+ *
+ * `new Date().toISOString()` is UTC. Tanzania is UTC+3, so between 21:00 and 24:00 local time the
+ * UTC date is still yesterday — a student born today was rejected as "a future date" during that
+ * window, and the error pointed at a field the user had filled in correctly. Reading the clock in
+ * the same timezone the rest of the app renders dates in removes the window entirely.
+ */
+const today = (tz: string) => todayIn(tz);
 const RELATIONSHIPS = ["mother", "father", "guardian", "grandparent", "sibling", "other"] as const;
 
 const studentSchema = z.object({
@@ -21,7 +30,9 @@ const studentSchema = z.object({
   middle_name: optText(80),
   last_name: text(1, 80),
   gender: z.enum(["female", "male"], { message: "v.required" }),
-  date_of_birth: dateStr.refine((v) => v <= today() && v > "1990-01-01", { message: "v.date" }),
+  // The future-date bound depends on the SCHOOL's clock, so it is applied after parse (below),
+  // where the context that knows the timezone is available.
+  date_of_birth: dateStr.refine((v) => v > "1990-01-01", { message: "v.date" }),
   nationality: optText(60),
   address: optText(300),
   previous_school: optText(200),
@@ -38,6 +49,8 @@ export async function createStudentAction(_p: ActionState, fd: FormData): Promis
     const ctx = await requireSchool("students.create");
     const p = parseForm(studentSchema, fd);
     if (!p.ok) return p.state;
+    if (p.data.date_of_birth > today(ctx.settings.timezone))
+      return { ok: false, errors: { date_of_birth: "v.date" }, messageKey: "err.fixFields", ts: Date.now() };
     if (p.data.stream_id && !p.data.class_id)
       return { ok: false, errors: { class_id: "v.required" }, messageKey: "err.fixFields", ts: Date.now() };
     const id = await createStudent(ctx, p.data);
@@ -61,15 +74,27 @@ export async function editStudentAction(_p: ActionState, fd: FormData): Promise<
       nationality: optText(60),
       address: optText(300),
       previous_school: optText(200),
+      // The version the edit form was rendered from. Absent for callers that do not render a form,
+      // which keeps their behaviour unchanged.
+      expected_updated_at: z.string().max(40).optional(),
     });
 
     const p = parseForm(editSchema, fd);
     if (!p.ok) return p.state;
     const d = p.data;
 
-    await withUser(ctx.userId, (db) =>
-      db.query("select public.update_student($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-        [d.id, d.first_name, d.middle_name ?? null, d.last_name, d.gender, d.date_of_birth, d.nationality ?? null, d.address ?? null, d.previous_school ?? null]));
+    try {
+      await withUser(ctx.userId, (db) =>
+        db.query("select public.update_student($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [d.id, d.first_name, d.middle_name ?? null, d.last_name, d.gender, d.date_of_birth,
+           d.nationality ?? null, d.address ?? null, d.previous_school ?? null,
+           d.expected_updated_at ?? null]));
+    } catch (e) {
+      // 40001: someone saved this student between this form being loaded and submitted. Refuse and
+      // say so — a silent overwrite is how one teacher's correction disappears (finding S6-10).
+      if ((e as { code?: string }).code === "40001") return failed("err.staleRecord");
+      throw e;
+    }
 
     revalidatePath(`/students/${d.id}`);
     revalidatePath("/students");
@@ -166,47 +191,6 @@ export async function linkPortalAction(_p: ActionState, _fd: FormData): Promise<
   return safe(async () => {
     await requireSchool(["guardians.manage", "students.update"]);
     return { ok: false, messageKey: "err.forbidden", ts: Date.now() };
-  });
-}
-
-const enrollSchema = z.object({
-  student_id: uuid,
-  class_id: uuid,
-  academic_year_id: uuid,
-});
-
-export async function enrollStudentAction(_p: ActionState, fd: FormData): Promise<ActionState> {
-  return safe(async () => {
-    const ctx = await requireSchool("students.update");
-    const p = parseForm(enrollSchema, fd);
-    if (!p.ok) return p.state;
-
-    let alreadyEnrolled = false;
-
-    await withUser(ctx.userId, async (db) => {
-      const existing = await one(
-        db,
-        "select id from public.student_enrollments where school_id = $1 and student_id = $2 and academic_year_id = $3",
-        [ctx.schoolId, p.data.student_id, p.data.academic_year_id]
-      );
-
-      if (existing) {
-        alreadyEnrolled = true;
-        return; 
-      }
-
-      await db.query(
-        "insert into public.student_enrollments (school_id, student_id, academic_year_id, class_id, stream_id) values ($1, $2, $3, $4, $5)",
-        [ctx.schoolId, p.data.student_id, p.data.academic_year_id, p.data.class_id, null]
-      );
-    });
-
-    if (alreadyEnrolled) {
-      return { ok: false, message: "Student is already enrolled for this academic year.", ts: Date.now() };
-    }
-
-    revalidatePath(`/students/${p.data.student_id}`);
-    return done("msg.saved");
   });
 }
 

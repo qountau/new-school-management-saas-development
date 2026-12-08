@@ -1,0 +1,108 @@
+{
+  "baseline": "72ea17b8cfad709b7102c8922b579777311c82f0",
+  "cycles": 4,
+  "clean_cycles": 0,
+  "status": "closed",
+  "records": [
+    {
+      "id": "S5-C1-01",
+      "severity": "High",
+      "cycle": 1,
+      "title": "r2-cleanup kept its own auth and never enforced the 32-character secret floor; a 15-character secret ran a live delete sweep",
+      "site": "src/app/api/cron/r2-cleanup/route.ts",
+      "state": "fixed",
+      "tests": [
+        "tests/unit/section5-cycle5-cron-secret-strength.test.mjs",
+        "tests/unit/section4-cycle12-cleanup-cron.test.mjs"
+      ],
+      "sabotage": "old two-line auth restored -> live sweep ran again (run rows 15->16)"
+    },
+    {
+      "id": "S5-C1-02",
+      "severity": "High",
+      "cycle": 1,
+      "title": "a slow storage provider (24 s per call x 20 serial deletions) outlived maxDuration, killing the worker with its run stuck at 'running' and the lease held",
+      "site": "src/lib/storage/cleanup-runner.ts",
+      "state": "fixed",
+      "tests": [
+        "tests/unit/section5-cycle1-cleanup-budget.test.mjs"
+      ],
+      "sabotage": "budget check removed -> 20 deletions attempted, never reports outOfTime (1 red)"
+    },
+    {
+      "id": "S5-C1-03",
+      "severity": "Medium",
+      "cycle": 1,
+      "title": "MIGRATION_ALLOW_UNVERIFIED_TARGET admitted a production host; the acknowledgement had no locality check",
+      "site": "scripts/migrate.mjs",
+      "state": "fixed",
+      "tests": [
+        "tests/unit/section5-cycle1-migration-target.test.mjs"
+      ],
+      "sabotage": "locality branch disabled -> remote+ack accepted again (1 red)"
+    },
+    {
+      "id": "S5-C2-01",
+      "severity": "High",
+      "cycle": 2,
+      "title": "mark_lapsed_subscriptions_past_due was called in the application role, where it is deliberately not granted, so the renewal worker failed on its first statement on every run and answered a bare 500",
+      "site": "src/app/api/cron/platform-renewals/route.ts (moved to the worker role; no grant changed)",
+      "state": "fixed",
+      "tests": [
+        "tests/db/section5-cycle2-renewal-sweep.test.mjs"
+      ],
+      "sabotage": "call moved back to the app role -> 500 again, route test red; grant handed to authenticated -> worker-lockdown suite red"
+    },
+    {
+      "id": "S5-C2-02",
+      "severity": "Low",
+      "cycle": 2,
+      "title": "the heartbeat regression test asserted a real job had never run, so it went red on any database where the cron had ever been invoked",
+      "site": "tests/db/section5-cycle3-job-runs.test.mjs",
+      "state": "fixed",
+      "tests": [
+        "tests/db/section5-cycle3-job-runs.test.mjs"
+      ],
+      "sabotage": "n/a (fixture isolation): verified by running on a database holding real runs"
+    }
+  ],
+  "cycles_without_findings": [
+    3,
+    4
+  ],
+  "artifacts": [
+    {
+      "cycle": 3,
+      "path": "tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs",
+      "what": "37 security-definer functions aimed at a foreign tenant's school; all refuse, the victim school is unchanged",
+      "sabotage": "update_school_settings replaced without its membership check -> 3/4, restored -> 4/4"
+    },
+    {
+      "cycle": 4,
+      "path": "tests/db/section5-cycle4-idempotency-and-audit-trail.test.mjs",
+      "what": "idempotency keys are per-school and a mismatched replay raises; every audit table is write-once, by trigger or by absence of every write privilege",
+      "sabotage": "unscoped idempotency lookup -> 1 red (cross-tenant denial); UPDATE/DELETE granted on platform_audit_logs -> 1 red; restored 5/5"
+    }
+  ],
+  "section": 5,
+  "closed_cycles": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "stop_rule": "two consecutive cycles with no findings",
+  "gates": {
+    "tsc": "clean",
+    "eslint": "clean",
+    "unit": "512/512",
+    "db": "867/867",
+    "build": "ok"
+  },
+  "commits": {
+    "cycle1": "5bbcac9",
+    "cycle2": "682f4b5",
+    "cycle3": "15b1452",
+    "cycle4": "d9b531d"
+  }
+}

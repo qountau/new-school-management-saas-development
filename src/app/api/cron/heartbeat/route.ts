@@ -20,12 +20,26 @@ export const runtime = "nodejs";
  * that is the monitor's job, and the expectation table below is what the monitor compares
  * against. See docs/operations/SCHEDULED-JOBS.md.
  */
+/**
+ * Finding S5-11: this table used to list three jobs, so `status: "ok"` was returned while the SMS
+ * dispatcher, the reminder sweep, the platform reconciliation, the renewal sweep and the late-fee
+ * charge had not run for a week. Every Vercel schedule now has an expectation, because a job that
+ * is absent from this table is a job whose death produces "ok".
+ *
+ * `dispatch` is deliberately absent: it is a meta-job that triggers `retention` and `r2-cleanup`,
+ * which have their own expectations. Listing it would double-count the same silence.
+ */
 export const JOBS: Record<string, JobExpectation> = {
   // Live purge + cleanup, driven by /api/cron/dispatch once a day at 04:00 UTC.
   retention: { interval_hours: 24, grace_hours: 6 },
   "r2-cleanup": { interval_hours: 24, grace_hours: 6 },
-  // Daily at 02:00 UTC.
+  // Own schedules, all daily.
   invoices: { interval_hours: 24, grace_hours: 6 },
+  sms: { interval_hours: 24, grace_hours: 6 },
+  reminders: { interval_hours: 24, grace_hours: 6 },
+  "platform-sync": { interval_hours: 24, grace_hours: 6 },
+  "platform-renewals": { interval_hours: 24, grace_hours: 6 },
+  "late-fees": { interval_hours: 24, grace_hours: 6 },
 };
 
 export async function GET() {
