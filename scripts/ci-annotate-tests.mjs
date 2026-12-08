@@ -34,16 +34,20 @@ for await (const line of rl) {
     continue;
   }
   if (collecting) {
-    // The TAP block's indented text under `error:` is where the real cause lives. Skip the YAML
-    // block marker itself, and stop when the block's keys start.
-    if (/^\s*(operator|stack|code|location|failureType|duration_ms|type):/.test(line)) {
-      collecting = null;
-    } else {
-      const text = line.replace(/^\s+/, "").trim();
-      if (text && text !== "|-" && text !== "---" && !/^(error|expected|actual):$/.test(text)) {
-        collecting.message.push(text.replace(/^(error|expected|actual):\s*/, ""));
-      }
-    }
+    // TAP puts the assertion's text in the `error: |-` block, but the block's other keys
+    // (code, operator, stack, ...) may come BEFORE or AFTER it. Collect every indented payload
+    // line until the test block ends; the keys are filtered out below.
+    const trimmed = line.trim();
+    if (/^not ok \d+ - /.test(trimmed) || trimmed === "...") { collecting = null; continue; }
+    if (/^(code|operator|failureType|type|location|duration_ms|name|expected|actual|severity|errno|errmsg):/.test(trimmed)) continue;
+    if (/\d+ !== \d+$/.test(trimmed) && collecting.message.length) continue; // assertion noise after the cause
+    if (/^\s*stack:/.test(line)) { collecting.inStack = true; continue; }
+    if (collecting.inStack && /^\s{4,}\S/.test(line)) continue; // the stack's indented frames
+    collecting.inStack = false;
+    const text = trimmed
+      .replace(/^(error|expected|actual):\s*/, "")
+      .replace(/^\|-?$/, "");
+    if (text && text !== "---" && text !== "...") collecting.message.push(text);
   }
 }
 

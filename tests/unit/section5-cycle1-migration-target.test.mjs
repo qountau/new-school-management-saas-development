@@ -55,7 +55,9 @@ function localDatabaseAvailable() {
 const HAS_LOCAL_DB = await localDatabaseAvailable();
 
 const PROD = "postgres://u:p@ep-prod-abc123.us-east-2.aws.neon.tech/school";
-const LOCAL = "postgres://postgres@127.0.0.1:55432/sec4d";
+// Overridable so the no-database path can be exercised on a machine that has a database. Both
+// the probe and the runner must see the same target, otherwise the simulation is not faithful.
+const LOCAL = `postgres://postgres@127.0.0.1:${process.env.MIGRATION_TARGET_PROBE_PORT ?? 55432}/sec4d`;
 
 test("S5C1-03 the acknowledgement alone does not admit a remote database", () => {
   const r = migrate({
@@ -91,7 +93,10 @@ test("S5C1-03 a local database stays frictionless", () => {
   // The property is about the GATE, not about a database being reachable. A local target is
   // admitted, so the run must get past the three refusals and fail only when it tries to connect.
   const r = migrate({ DATABASE_URL_UNPOOLED: LOCAL, MIGRATION_ALLOW_UNVERIFIED_TARGET: "1", DATABASE_TARGET_FINGERPRINT: "" });
-  assert.doesNotMatch(r.output, /REFUSED/, "a disposable local database was refused");
+  // Match the runner's exact refusal prefix. NOT /REFUSED/: "connect ECONNREFUSED" contains it,
+  // and that is precisely the no-database case this test must let through. (MEASURED: the first
+  // version of this fix still failed in CI for that reason alone.)
+  assert.doesNotMatch(r.output, /MIGRATIONS REFUSED/, "a disposable local database was refused");
   assert.doesNotMatch(r.output, /only applies to a local database/);
   assert.doesNotMatch(r.output, /does not match DATABASE_TARGET_FINGERPRINT/);
   if (r.status !== 0) {
