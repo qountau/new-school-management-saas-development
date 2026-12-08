@@ -278,9 +278,86 @@ Gate at close: `tsc`, `eslint`, `check:rls`, `build` clean; `npm test` **504/0**
 
 ### Standing items this audit did NOT close
 
-- **S2-C2-01** (live-checkout overbooking) needs a decision, not a patch.
-- **S2-C1-02** (self-reversal) is a policy question for the owner.
+- **S2-C2-01** (live-checkout overbooking) — **decided and fixed, see below**.
+- **S2-C1-02** (self-reversal) — **decided and fixed, see below**.
 - The dispatcher's target host is inferred from the request rather than configured (hardening).
 - `r2-cleanup` answers 500 every run when no storage is configured, with no run row (monitoring).
 - Everything on the earlier "not verified" list: live Beem/SMTP/AzamPay calls, real R2 durability, Neon
   restore, production-scale timing.
+
+---
+
+## The owner's two decisions, and what implementing them changed
+
+Both open items were put to the owner, decided, and implemented in one migration,
+`db/migrations/20261203000142_owner_decisions_s2_gateway_and_refunds.sql`. Both fixes
+rewrite the whole function body from the live definition; nothing else in either
+function was retyped.
+
+### S2-C2-01 — one live payment request per debt
+
+**Owner's words:** return an existing `pending`/`processing` order instead of creating
+a duplicate; a school should never generate multiple payment links for the same debt.
+
+**What the fix does.** `create_gateway_order` takes an advisory lock on the pupil (and
+on the invoice, when one was given), then looks for *any* live checkout that covers the
+debt — the invoice's own order, or the pupil's whole-balance order. If one exists it is
+returned with `reused = true`, and nothing is expired. The reply now also carries
+`scope` (`invoice` | `pupil`), `amount` (of the order actually returned),
+`requested_amount`, and `different_amount`.
+
+**Measured before:** three live checkouts totalling 100,000 against 50,000 owed on one
+invoice; a 30,000 invoice link and a 50,000 whole-pupil link both live against the same
+50,000. **Measured after:** one live checkout for the pupil, 30,000 — the invoice link
+is returned to the whole-pupil request and the whole-pupil link is returned to a later
+per-invoice request.
+
+**Consequence worth naming.** Asking for 40,000 while a 30,000 link is open no longer
+gets you a 40,000 link. The server action
+(`finance/payments/online/actions.ts`) therefore refuses with a new message,
+`err.gatewayOrderOpen`, instead of quietly showing a link for a different amount —
+before this, the action would have opened a checkout at the returned order's amount.
+
+**Two defects found while implementing, both fixed:**
+- The pupil guard only ran for whole-pupil requests, so a whole-pupil link was invisible
+  to a later per-invoice call. The regression test caught it; the lookup is now one
+  query serving both cases.
+- `order by initiated_at desc` alone is not deterministic inside one transaction, where
+  every row shares `now()`. The wrong order came back. Tie-broken on `order_id`.
+
+### S2-C1-02 — separation of duties on refunds
+
+**Owner's words:** the same rule expenses have; nobody refunds a payment they recorded
+themselves, unless they are the `school_owner`.
+
+**What the fix does.** `reverse_payment` refuses `kind = 'refund'` with `42501` when
+`payments.recorded_by = auth.uid()` and the caller does not hold `school_owner`.
+`kind = 'reversal'` (an entry made in error, no money moved) stays available to the
+recorder, which is the distinction the UI already draws between "Refund to payer" and
+"Reversal".
+
+**Measured (four cases, all now correct):** recorder with `approve_refund` refunding
+their own payment → refused; `school_owner` refunding their own → allowed; a second
+person refunding somebody else's → allowed; recorder reversing their own entry → allowed.
+
+### Regression tests
+
+| Test | Covers | Sabotage (what went red) |
+|---|---|---|
+| `tests/db/section2-money-integrity.test.mjs` — "a different amount still returns the open order" | reuse whatever the amount, `scope`, `amount`/`requested_amount`, nothing expired, the link still settles | supersede restored → 3 red |
+| same file — "a whole-pupil link does not stack on top of an invoice link" | both directions, one live checkout, never above the debt | pupil-scope clause dropped → 1 red, exactly this test |
+| `tests/db/section2-refund-separation-of-duties.test.mjs` (5 tests) | self-refund refused; owner exempt; another approver allowed; reversal still allowed; the rule is expressed in the function | refusal removed → 2 red |
+
+### Gate after these changes
+
+`tsc`, `eslint` clean; `npm test` **503/0** (1 skipped) — the only baseline that moved
+is the dictionary-size assertion in `section6-cycle2-i18n.test.mjs`, raised from 1046 to
+1047 for `err.gatewayOrderOpen`, which the test asks you to do deliberately.
+`npm run test:db` **852/0**, `check:rls` passed, `build` clean. This commit is the Section 5 baseline.
+
+Two tests outside the new ones had to change, both because the owner's rule made their
+fixtures illegal rather than because the product broke: `online-payments.test.mjs` opened
+a second checkout against the same debt in four places (now one invoice per case), and
+`section6-cycle19-export-totals.test.mjs` had a user approve their own refund (now a
+second finance user does). A third, `section4-upload-abuse.test.mjs`, needed the
+`UPLOAD_INTENT_SECRET` the gate environment was not setting — environment, not product.

@@ -37,13 +37,17 @@ const TAG = randomUUID().slice(0, 8);
 const SCHOOL = randomUUID();
 const QUIET = randomUUID();
 const USER = randomUUID();
+// S2-C1-02: a refund must be approved by somebody other than the person who recorded
+// the payment. This fixture needs a second finance user for exactly that reason.
+const APPROVER = randomUUID();
 let PUPIL, QPUPIL, INVOICE, QINVOICE;
 
-const asRole = async () => {
+const asRole = async () => asRoleAs(USER);
+const asRoleAs = async (who) => {
   const c = await pool.connect();
   await c.query("begin");
   await c.query("set local role authenticated");
-  await c.query("select set_config('request.jwt.claim.sub',$1,true)", [USER]);
+  await c.query("select set_config('request.jwt.claim.sub',$1,true)", [who]);
   await c.query("select set_config('app.money_backdate_reason','cycle 19 export totals',$1)", [true]);
   return c;
 };
@@ -57,12 +61,16 @@ before(async () => {
     await c.query("insert into public.school_settings (school_id) values ($1)", [s]);
   }
   await c.query("insert into auth.users (id,email) values ($1,$2) on conflict (id) do nothing", [USER, `c19-${TAG}@example.invalid`]);
+  await c.query("insert into auth.users (id,email) values ($1,$2) on conflict (id) do nothing", [APPROVER, `c19-approver-${TAG}@example.invalid`]);
   const perms = (await c.query("select key from public.permissions where key like 'finance.%'")).rows.map((r) => r.key);
   for (const s of [SCHOOL, QUIET]) {
     const m = (await c.query("insert into public.school_memberships (school_id,user_id,status) values ($1,$2,'active') returning id", [s, USER])).rows[0].id;
     const r = (await c.query("insert into public.roles (school_id,key,name) values ($1,'school_admin','Administrator') returning id", [s])).rows[0].id;
     await c.query("insert into public.role_permissions (school_id,role_id,permission_id) select $1,$2,p.id from public.permissions p where p.key = any($3::text[])", [s, r, perms]);
     await c.query("insert into public.membership_roles (school_id,membership_id,role_id) values ($1,$2,$3)", [s, m, r]);
+    // the second signature: same permissions, a different person
+    const m2 = (await c.query("insert into public.school_memberships (school_id,user_id,status) values ($1,$2,'active') returning id", [s, APPROVER])).rows[0].id;
+    await c.query("insert into public.membership_roles (school_id,membership_id,role_id) values ($1,$2,$3)", [s, m2, r]);
   }
   await c.query("commit");
   c.release();
@@ -79,11 +87,16 @@ before(async () => {
   await c2.query("select public.record_payment($1,$2,40000,'cash',$3,'2026-11-15','Office',$4,$5)", [SCHOOL, PUPIL, `RC-${TAG}-a`, `k-${TAG}-a`, INVOICE]);
   const rev = (await c2.query("select public.record_payment($1,$2,20000,'cash',$3,'2026-11-16','Office',$4,$5) p",
     [SCHOOL, PUPIL, `RC-${TAG}-b`, `k-${TAG}-b`, INVOICE])).rows[0].p;
-  await c2.query("select public.reverse_payment($1,$2,$3,$4,$5)", [SCHOOL, rev, "refund", "cycle 19 export totals", "MPESA-REV-C19"]);
   // the quiet school: one plain receipt, never reversed
   await c2.query("select public.record_payment($1,$2,30000,'cash',$3,'2026-11-15','Office',$4,$5)", [QUIET, QPUPIL, `RC-${TAG}-q`, `k-${TAG}-q`, QINVOICE]);
   await c2.query("commit");
   c2.release();
+  // S2-C1-02: the recorder above cannot approve their own refund, so a second finance
+  // user does it -- which is the two-signature flow the rule is meant to force.
+  const c3 = await asRoleAs(APPROVER);
+  await c3.query("select public.reverse_payment($1,$2,$3,$4,$5)", [SCHOOL, rev, "refund", "cycle 19 export totals", "MPESA-REV-C19"]);
+  await c3.query("commit");
+  c3.release();
 });
 
 after(async () => {

@@ -17,16 +17,18 @@
       "severity": "Low",
       "cycle": 1,
       "title": "Expenses block self-approval; payments allow self-reversal for a holder of approve_refund",
-      "state": "recorded",
-      "test": null
+      "state": "fixed",
+      "test": "tests/db/section2-refund-separation-of-duties.test.mjs",
+      "decision": "owner: nobody refunds a payment they recorded themselves unless school_owner"
     },
     {
       "id": "S2-C2-01",
       "severity": "Medium",
       "cycle": 2,
       "title": "create_gateway_order caps each order but not the invoice's live checkout total",
-      "state": "recorded",
-      "test": null
+      "state": "fixed",
+      "test": "tests/db/section2-money-integrity.test.mjs",
+      "decision": "owner: return the existing pending/processing order instead of a duplicate"
     },
     {
       "id": "S2-C2-02",
@@ -36,5 +38,10 @@
       "state": "fixed",
       "test": "tests/db/section2-deep-c2-unmatched-dismissal.test.mjs"
     }
-  ]
+  ],
+  "owner_decisions": [
+    "S2-C1-02",
+    "S2-C2-01"
+  ],
+  "migration": "db/migrations/20261203000142_owner_decisions_s2_gateway_and_refunds.sql"
 }
