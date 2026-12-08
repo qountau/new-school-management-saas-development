@@ -69,15 +69,39 @@ test("S5C5-3 the refusal never echoes the secret or its length", () => {
 
 test("S5C5-4 every cron route uses the shared guard, not its own copy", () => {
   // Twelve routes each with their own `if (!secret)` is how a floor gets added to eleven of them.
+  //
+  // This test previously matched /const secret = process\.env\.CRON_SECRET/ — with spaces around
+  // the `=`. `r2-cleanup` writes it without spaces (`const secret=process.env.CRON_SECRET;`), so
+  // the one route that had never been converted passed the check, kept its own auth, and kept
+  // accepting a 15-character secret for a live delete sweep. Matching any whitespace is not the
+  // real fix; requiring the guard is. Both are asserted now (S5-C1-01).
   const routes = [
     "sms", "platform-sync", "invoices", "reminders", "platform-renewals",
-    "late-fees", "dispatch", "retention", "r2-cleanup", "heartbeat",
+    "late-fees", "dispatch", "retention", "r2-cleanup",
   ];
   for (const r of routes) {
     const src = code(`src/app/api/cron/${r}/route.ts`);
-    assert.ok(!/const secret = process\.env\.CRON_SECRET/.test(src),
-      `${r} reads CRON_SECRET itself instead of using the shared guard`);
+    // Reading the secret is allowed only to FORWARD it (dispatch hands the validated value to
+    // the jobs it calls). Deciding on it is the guard's job, and that is what this forbids.
+    assert.ok(!/if\s*\(\s*!\s*(process\.env\.)?CRON_SECRET|CRON_SECRET\s*\.length|const secret\s*=/.test(src),
+      `${r} decides on CRON_SECRET itself instead of using the shared guard`);
+    assert.match(src, /authorizeCron\(/, `${r} does not call the shared guard`);
   }
+  // The comparison helper is the guard's business, not a route's. A leftover import is dead
+  // code, not a defect, so what is forbidden is CALLING it.
+  for (const r of routes) {
+    const src = code(`src/app/api/cron/${r}/route.ts`);
+    assert.ok(!/bearerMatches\s*\(/.test(src), `${r} still compares the bearer itself`);
+  }
+});
+
+test("S5C5-4b the heartbeat stays unauthenticated on purpose, and says so", () => {
+  // A monitor holding the capability to run retention is a worse target than retention.
+  const src = code("src/app/api/cron/heartbeat/route.ts");
+  assert.ok(!/authorizeCron/.test(src), "the heartbeat now requires the cron secret");
+  // The comment is stripped above, so look at the raw file for the rationale.
+  const raw = readFileSync("src/app/api/cron/heartbeat/route.ts", "utf8");
+  assert.match(raw, /Deliberately UNAUTHENTICATED/i, "the deliberate exception must stay documented");
 });
 
 test("S5C5-5 the guard is still constant-time and still refuses a missing header", () => {

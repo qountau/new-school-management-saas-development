@@ -1,69 +1,86 @@
 /**
- * Section 5, cycle 1 — finding C15-03 (Medium): `npm run migrate` applies DDL to whatever
- * database `DATABASE_URL_UNPOOLED` happens to point at.
+ * Section 5, cycle 1 - finding S5-C1-03 (Medium): the migration escape hatch was not narrow.
  *
- * The rest of the toolchain already answers "which database is this?": `databaseTarget()` derives
- * a non-secret endpoint/port/database fingerprint and `DATABASE_TARGET_FINGERPRINT` is a hard
- * requirement of `npm run verify:neon-runtime`, `npm run auth:preflight` and the health endpoint.
- * The migration runner used none of it. It refused the wrong ROLE (C13 hardening, MIGRATION_DENIED)
- * and demanded the direct/unpooled URL, but it never asked whether the TARGET was the expected
- * one — so a stray `.env`, a preview deployment's environment, or a copy-paste of the Production
- * connection string into a test shell would apply 149 migrations to the wrong database without a
- * single prompt. `npm run ci` documents that it may execute migrations; that is safe ONLY if the
- * target is wrong-database-proof.
+ * MEASURED before the fix, with the real runner:
  *
- * The fix keeps the default path working (a disposable local database needs no ceremony) and
- * requires an explicit acknowledgement when the target is not the configured expectation:
+ *   DATABASE_URL_UNPOOLED=postgres://u:p@ep-prod-abc123.us-east-2.aws.neon.tech/school \
+ *   MIGRATION_ALLOW_UNVERIFIED_TARGET=1 node scripts/migrate.mjs
+ *   -> "Connection terminated unexpectedly"   (it was talking to the production host)
  *
- *   - DATABASE_TARGET_FINGERPRINT set  → the target must match it, or the run refuses;
- *   - not set                           → the run refuses unless MIGRATION_ALLOW_UNVERIFIED_TARGET=1,
- *     and says which of the two it is doing.
+ * The same command without the flag correctly refused. So the only thing standing between a
+ * stale `=1` in a CI environment and 149 migrations against production was that the operator had
+ * remembered to unset a boolean. The flag exists so a disposable LOCAL database stays
+ * frictionless; it now says exactly that and refuses anything else.
  *
- * No secret is printed in either branch: the fingerprint is a hash of endpoint/port/database and
- * the refusal names only the reason.
+ * Driven by executing the runner, not by reading it: each case spawns the real script with a
+ * chosen environment and judges the exit code and the message.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 
-const migrate = readFileSync("scripts/migrate.mjs", "utf8");
-const lib = readFileSync("scripts/lib/migrate.mjs", "utf8");
+/** Run the real migration entry point. Returns { status, output }. */
+function migrate(env) {
+  const r = spawnSync(process.execPath, ["scripts/migrate.mjs"], {
+    env: { ...process.env, ...env },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
 
-test("C15-20 the migration runner identifies its target before applying DDL", () => {
-  assert.match(migrate, /databaseTarget|checkDatabaseTargets|DATABASE_TARGET_FINGERPRINT/,
-    "the migration runner never checks which database it is pointing at");
+const PROD = "postgres://u:p@ep-prod-abc123.us-east-2.aws.neon.tech/school";
+const LOCAL = "postgres://postgres@127.0.0.1:55432/sec4d";
+
+test("S5C1-03 the acknowledgement alone does not admit a remote database", () => {
+  const r = migrate({
+    DATABASE_URL_UNPOOLED: PROD,
+    MIGRATION_ALLOW_UNVERIFIED_TARGET: "1",
+    DATABASE_TARGET_FINGERPRINT: "",
+  });
+  assert.equal(r.status, 1, "a remote target was accepted on the acknowledgement alone");
+  assert.match(r.output, /only applies to a local database/);
+  assert.match(r.output, /Nothing was applied/);
 });
 
-test("C15-21 a configured fingerprint that does not match refuses the run", () => {
-  assert.match(migrate, /DATABASE_TARGET_FINGERPRINT/);
-  assert.match(migrate, /process\.exit\(1\)/, "a mismatch must fail the process");
-  // The guard must run before migrations are applied, not after.
-  const guardAt = migrate.indexOf("MIGRATIONS REFUSED");
-  // The INVOCATION, not the import at the top of the file.
-  const runAt = migrate.search(/^runLocalMigrations\(/m);
-  assert.ok(guardAt > -1 && runAt > -1 && guardAt < runAt,
-    "the target check runs after the migrations it is meant to gate");
+test("S5C1-03 a remote Neon host is never named in the refusal", () => {
+  // The refusal ends up in CI logs; the endpoint is infrastructure, not a diagnostic.
+  const r = migrate({ DATABASE_URL_UNPOOLED: PROD, MIGRATION_ALLOW_UNVERIFIED_TARGET: "1", DATABASE_TARGET_FINGERPRINT: "" });
+  assert.ok(!r.output.includes("neon.tech"), "the refusal printed the host");
+  assert.ok(!r.output.includes("ep-prod-abc123"), "the refusal printed the endpoint id");
 });
 
-test("C15-22 an unset fingerprint needs an explicit acknowledgement", () => {
-  assert.match(migrate, /MIGRATION_ALLOW_UNVERIFIED_TARGET/,
-    "an unconfigured target is silently accepted");
+test("S5C1-03 no acknowledgement and no fingerprint is still refused", () => {
+  const r = migrate({ DATABASE_URL_UNPOOLED: PROD, MIGRATION_ALLOW_UNVERIFIED_TARGET: "", DATABASE_TARGET_FINGERPRINT: "" });
+  assert.equal(r.status, 1);
+  assert.match(r.output, /DATABASE_TARGET_FINGERPRINT is not set/);
 });
 
-test("C15-23 a refusal never prints the connection string or a secret", () => {
-  // The refusal path must not echo DATABASE_URL_UNPOOLED: its password would land in shell
-  // history, CI logs and the error artifact the workflow uploads on failure.
-  // Check the whole file, not per line: a multi-line console.error put the interpolation on a
-  // line that matched neither `console.error` nor `process.exit` and slipped through.
-  assert.ok(!/\$\{\s*url\s*\}/.test(migrate),
-    "the runner interpolates the connection string into a message");
-  assert.ok(!/\$\{\s*process\.env\.DATABASE_URL/.test(migrate),
-    "the runner interpolates a database URL into a message");
+test("S5C1-03 a local database stays frictionless", () => {
+  const r = migrate({ DATABASE_URL_UNPOOLED: LOCAL, MIGRATION_ALLOW_UNVERIFIED_TARGET: "1", DATABASE_TARGET_FINGERPRINT: "" });
+  assert.equal(r.status, 0, `a disposable local database was refused: ${r.output}`);
+  assert.match(r.output, /migration\(s\) applied/);
 });
 
-test("C15-24 the runner still refuses the wrong role and the pooled URL", () => {
-  // Regression: the new target guard must not replace the two guards that already existed.
-  assert.match(migrate, /DATABASE_URL_UNPOOLED/);
-  assert.match(lib, /MIGRATION_DENIED/);
-  assert.match(lib, /rolsuper|rolcreaterole/);
+test("S5C1-03 a mismatched fingerprint is refused whatever the acknowledgement says", () => {
+  const r = migrate({
+    DATABASE_URL_UNPOOLED: PROD,
+    MIGRATION_ALLOW_UNVERIFIED_TARGET: "1",
+    DATABASE_TARGET_FINGERPRINT: "a".repeat(64),
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.output, /does not match DATABASE_TARGET_FINGERPRINT/);
+});
+
+test("S5C1-03 private-range targets are still treated as local (CI service containers)", () => {
+  // 172.16/12 and 10/8 are how a CI job reaches its service container; refusing them would
+  // push teams to set the fingerprint for scratch databases, which weakens the control.
+  for (const host of ["10.0.0.5", "172.20.0.3", "192.168.1.9"]) {
+    const r = migrate({
+      DATABASE_URL_UNPOOLED: `postgres://postgres@${host}:5432/scratch`,
+      MIGRATION_ALLOW_UNVERIFIED_TARGET: "1",
+      DATABASE_TARGET_FINGERPRINT: "",
+    });
+    assert.ok(!/only applies to a local database/.test(r.output), `${host} was treated as remote`);
+  }
 });

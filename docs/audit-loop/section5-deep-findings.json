@@ -1,0 +1,38 @@
+{
+  "baseline": "72ea17b8cfad709b7102c8922b579777311c82f0",
+  "cycles": 1,
+  "clean_cycles": 0,
+  "status": "IN PROGRESS",
+  "records": [
+    {
+      "id": "S5-C1-01",
+      "severity": "High",
+      "cycle": 1,
+      "title": "r2-cleanup kept its own auth and never enforced the 32-character secret floor; a 15-character secret ran a live delete sweep",
+      "site": "src/app/api/cron/r2-cleanup/route.ts",
+      "state": "fixed",
+      "tests": ["tests/unit/section5-cycle5-cron-secret-strength.test.mjs", "tests/unit/section4-cycle12-cleanup-cron.test.mjs"],
+      "sabotage": "old two-line auth restored -> live sweep ran again (run rows 15->16)"
+    },
+    {
+      "id": "S5-C1-02",
+      "severity": "High",
+      "cycle": 1,
+      "title": "a slow storage provider (24 s per call x 20 serial deletions) outlived maxDuration, killing the worker with its run stuck at 'running' and the lease held",
+      "site": "src/lib/storage/cleanup-runner.ts",
+      "state": "fixed",
+      "tests": ["tests/unit/section5-cycle1-cleanup-budget.test.mjs"],
+      "sabotage": "budget check removed -> 20 deletions attempted, never reports outOfTime (1 red)"
+    },
+    {
+      "id": "S5-C1-03",
+      "severity": "Medium",
+      "cycle": 1,
+      "title": "MIGRATION_ALLOW_UNVERIFIED_TARGET admitted a production host; the acknowledgement had no locality check",
+      "site": "scripts/migrate.mjs",
+      "state": "fixed",
+      "tests": ["tests/unit/section5-cycle1-migration-target.test.mjs"],
+      "sabotage": "locality branch disabled -> remote+ack accepted again (1 red)"
+    }
+  ]
+}
