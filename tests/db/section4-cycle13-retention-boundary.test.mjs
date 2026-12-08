@@ -139,9 +139,22 @@ test("C13-4 bodies are replaced, not nulled, and young rows are untouched", asyn
 });
 
 test("C13-5 audit logs are reported, never deleted", async () => {
-  const before = (await q("select count(*)::int n from public.audit_logs")).rows[0].n;
+  // MEASURED in CI: this used to compare a GLOBAL row count before and after, and failed with
+  // 2186 !== 2185 when a row appeared in between. That row was not the retention job's doing —
+  // `audit_logs` carries an append-only trigger, and every suite that inserts a school (or
+  // updates a membership) writes one. Comparing whole-table counts measures the other suites,
+  // not the function, and on a quiet machine the result is 0 !== 0 and proves nothing.
+  //
+  // Two assertions replace it: the reported number matches the rows that ARE past retention, and
+  // the rows present before the call are all still present after it.
+  const before = new Set((await q("select id from public.audit_logs")).rows.map((r) => r.id));
+  const expected = (await q(
+    "select count(*)::int n from public.audit_logs where created_at < now() - interval '365 days'"
+  )).rows[0].n;
   const reported = (await q("select public.report_audit_logs_past_retention(365) v")).rows[0].v;
-  const after = (await q("select count(*)::int n from public.audit_logs")).rows[0].n;
-  assert.equal(after, before, "the retention job deleted audit rows");
-  assert.ok(Number(reported) >= 0);
+  assert.equal(Number(reported), expected, "the reported count does not match the rows past retention");
+
+  const surviving = new Set((await q("select id from public.audit_logs")).rows.map((r) => r.id));
+  const deleted = [...before].filter((id) => !surviving.has(id));
+  assert.deepEqual(deleted, [], "the retention job deleted audit rows");
 });

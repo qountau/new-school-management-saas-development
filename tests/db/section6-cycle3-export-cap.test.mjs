@@ -111,8 +111,19 @@ test("S6C3-3 a school past the cap gets a deterministic prefix, not an error", a
   assert.equal(a.length, 500, "the cap did not reach the database");
   // Deterministic: same first 500 rows on a second run, in the export's own order.
   assert.deepEqual(a.map((r) => r.invoice_number), b.map((r) => r.invoice_number));
-  const sorted = [...a.map((r) => r.invoice_number)].sort();
-  assert.deepEqual(a.map((r) => r.invoice_number), sorted, "the truncated prefix is not in the declared order");
+
+  // The prefix must be the FIRST rows of the declared order — so ask the database what that order
+  // is, with the same query and no cap, and compare. MEASURED in CI: comparing against a
+  // JavaScript `.sort()` failed because that compares by UTF-16 code unit while PostgreSQL orders
+  // text by the database's collation (this database is `C`, the CI service container is the
+  // image's default). The product never promised byte order; it promised its own ORDER BY. This
+  // version holds under any collation and is the stronger statement.
+  const { rows: all } = await pool.query(injected.invoices.sql.replace(/limit \d+$/i, "limit 100000"), [SCHOOL]);
+  assert.deepEqual(
+    a.map((r) => r.invoice_number),
+    all.slice(0, a.length).map((r) => r.invoice_number),
+    "the truncated prefix is not a prefix of the export's own order",
+  );
 });
 
 test("S6C3-4 the full export is reachable when the school is under the cap", async () => {
