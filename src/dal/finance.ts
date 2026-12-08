@@ -83,10 +83,17 @@ export async function listInvoices(ctx: SchoolCtx, f: { q?: string; status?: str
 export async function invoiceDetail(ctx: SchoolCtx, id: string) {
   if (!isUuid(id)) return null;
   return withUser(ctx.userId, async (db) => {
-    const head = await one<InvoiceRow & { status: string; notes: string | null; void_reason: string | null; total_amount: string; adjustments_increase: string; adjustments_decrease: string }>(db,
+    // S2-C1-01: whether this invoice can be voided is a property of its payment HISTORY,
+    // not of its balance. `paid_amount` counts confirmed payments only, so an invoice that
+    // was paid in full and then refunded reads paid_amount = 0 while void_invoice still
+    // refuses it — the page rendered a Void button that could only fail. The predicate now
+    // travels WITH the row, so the button and the function answer the same question.
+    const head = await one<InvoiceRow & { status: string; notes: string | null; void_reason: string | null; total_amount: string; adjustments_increase: string; adjustments_decrease: string; has_payment_history: boolean }>(db,
       `select b.invoice_id, b.invoice_number, b.student_id, s.first_name, s.last_name, s.admission_number, b.issued_on, b.due_on,
               b.amount_due::text, b.paid_amount::text, b.balance::text, b.payment_status, b.currency, b.status, i.notes, i.void_reason,
-              b.total_amount::text, b.adjustments_increase::text, b.adjustments_decrease::text
+              b.total_amount::text, b.adjustments_increase::text, b.adjustments_decrease::text,
+              exists (select 1 from public.payment_allocations pa
+                       where pa.school_id = b.school_id and pa.invoice_id = b.invoice_id) as has_payment_history
        from public.invoice_balances b join public.invoices i on i.school_id = b.school_id and i.id = b.invoice_id
        join public.students s on s.school_id = b.school_id and s.id = b.student_id where b.school_id = $1 and b.invoice_id = $2`, [ctx.schoolId, id]);
     if (!head) return null;

@@ -19,6 +19,10 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const m = (v: string) => formatMoney(v, h.currency.trim(), ctx.lang);
   const df = ctx.settings.dateFormat;
   const open = h.status === "issued";
+  // S2-C1-01: the server decides this, not the balance. `void_invoice` refuses any invoice
+  // that has payment history (reversed payments included), so the button must follow the
+  // same fact; gating it on paid_amount === 0 offered a Void that always failed after a refund.
+  const canVoid = h.has_payment_history === false;
 
   return (
     <>
@@ -34,7 +38,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
                 <TextField name="amount" label={`${t("fin.amount")} (${h.currency.trim()})`} required inputMode="decimal" />
                 <TextAreaField name="reason" label={t("att.reason")} required maxLength={300} />
               </ActionDialog>
-              {Number(h.paid_amount) === 0 && (
+              {canVoid && (
                 <ActionDialog action={voidInvoiceAction} variant="danger" title={t("fin.voidInvoice")} description={t("fin.voidHint")} trigger={t("fin.voidInvoice")} submitLabel={t("fin.voidInvoice")} triggerClassName="btn btn-secondary btn-sm text-danger">
                   <input type="hidden" name="invoice_id" value={h.invoice_id} /><TextAreaField name="reason" label={t("att.reason")} required maxLength={300} />
                 </ActionDialog>)}

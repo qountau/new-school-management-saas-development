@@ -90,3 +90,77 @@ recorded so the owner can decide, and the current behaviour is now on the record
 
 **2 findings (1 Medium, 1 Low). Not clean.**
 
+
+---
+
+## Cycle 2 — the queue that holds real money
+
+Cycle 1's S2-C1-02 recorded that payments lack the separation of duties that expenses have. Following
+that thread into where money *leaves* the books turned up something worse than the thread itself.
+
+### Findings
+
+**S2-C2-01 (Medium) — `create_gateway_order` guards a single order, not the invoice's live total.**
+
+The ceiling is checked against the invoice's whole outstanding balance on every call
+(`if v_outstanding < p_amount then raise`), and the "one open order" rule only looks at the *same
+invoice*. So a parent can hold several live checkouts for one invoice whose sum exceeds what is owed,
+and for a pupil with two invoices they can hold one per invoice **plus** a whole-pupil checkout.
+
+```js
+// two invoices for one pupil: 30,000 and 20,000
+create_gateway_order(S, st, inv1, 30000, ...);   // pending, 30,000
+create_gateway_order(S, st, inv2, 20000, ...);   // pending, 20,000
+create_gateway_order(S, st, null, 50000, ...);   // pending, 50,000  <-- pupil owes 50,000
+// live orders: 3 totalling 100,000.00
+```
+
+Money is not lost — `settle_verified_gateway_order` refuses an amount above the balance and parks a
+charge that arrives against a superseded order as `unmatched_payments` with reason `over_payment`,
+which is exactly the queue S2-C2-02 is about. But the same fee can be collected twice through two live
+checkouts, and the only thing standing between the parent's money and a manual credit is a review queue.
+**Not fixed in this cycle**: the fix is a product decision (expire the invoice's other pending orders
+when a new one is minted, or count them in the ceiling), and it must not break whole-pupil checkout.
+Recorded with the measurement so the decision is made deliberately.
+
+**S2-C2-02 (High) — `dismissed` let the bursar write off money the headmaster alone can return.**
+
+`resolve_unmatched_payment` gates `refund_required` behind a verified provider amount (and
+`complete_unmatched_refund` behind `finance.approve_refund`) and gates `applied` behind a real confirmed
+payment that matches the provider's evidence. `dismissed` — which writes real money off the books —
+required only `finance.record_payment`:
+
+```js
+// as the accountant: finance.record_payment, deliberately NOT finance.approve_refund
+select public.resolve_unmatched_payment(u, 'dismissed', 'wrote it off at the desk');
+// -> {"status":"dismissed"}
+// and then, as the headmaster:
+select public.resolve_unmatched_payment(u, 'refund_required', 'return it to the parent');
+// -> 55000 Already resolved
+```
+
+One button, held by the desk that takes the cash, erased a provider-confirmed surplus permanently.
+**Fixed**: `dismissed` now requires `finance.approve_refund`, the same permission that signs a refund.
+The body is the live definition with one guard added, nothing else touched. Sabotaged by deleting the
+guard: S2C2D-1 reddens, everything else stays green.
+
+Not added, deliberately: a self-approval block here. A single-bursar school must still clear its own
+queue, and the `reversal` kind of `reverse_payment` (money recorded in error, no cash moved) genuinely
+belongs to the record_payment holder.
+
+### Also tested in cycle 2, and held
+
+| Attack | Result |
+|---|---|
+| Fractional online amount (1500.50) | refused 22023 before an order is minted |
+| Order above the invoice's outstanding balance | refused 22023 "exceeds the outstanding balance" |
+| Order against another pupil's invoice | refused P0002 |
+| Order against a VOIDED invoice | refused P0002 |
+| Replay the same order request | `{"reused":true, same order_id}` — idempotent, no second order |
+| Different amount on the same invoice | first order expired `superseded_by_new_order_for_<amount>` with a gateway event, charge routed to over_payment |
+| Order with a phone number missing `+` | refused by `gateway_orders_buyer_phone_check` — fails closed |
+
+### Cycle 2 result
+
+**2 findings (1 Medium, 1 High). The High is fixed and sabotage-verified; the Medium is recorded for a
+product decision. Not clean.**
