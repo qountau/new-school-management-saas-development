@@ -85,6 +85,11 @@ test("a parent sees their child's card and cannot reach another family's child b
 });
 
 test("a teacher reaches only the pupils in assigned classes and is refused the rest",async({browser})=>{
+ // MEASURED (CI run 48123132286): the last assertion in this test looked for the "View report card"
+ // link on a page this test had not loaded — it navigated to `/students/<outsider>/report-card`
+ // (the card itself, which the teacher is refused) and then looked for a link that only exists on
+ // `/students/<outsider>` (the profile). The comment above it says the button must follow the
+ // claim, which is a claim about the PROFILE page. Fixed here rather than by loosening the app.
  const f=await schoolFixture();
  // A pupil in a class the teacher is not assigned to.
  const klass=(await query<{id:string}>(`insert into public.classes(school_id,name,level_group,level_order) values($1,'E2E Standard 2','primary',2) returning id`,[f.school_id]))[0].id;
@@ -110,7 +115,7 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
  // on a pupil in a class they do not teach it is not, even though they hold results.view.
  await teacher.goto(`/students/${f.student_id}`);
  await expect(teacher.getByRole("link",{name:/view report card/i})).toBeVisible();
- await teacher.goto(`/students/${outsider.id}/report-card`);
+ await teacher.goto(`/students/${outsider.id}`);
  await expect(teacher.getByRole("link",{name:/view report card/i})).toHaveCount(0);
  await teacher.close();
 });

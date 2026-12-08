@@ -205,8 +205,17 @@ export const STAFF_RESULTS_REMIT = ["results.manage", "academics.manage", "stude
  */
 export async function canOpenReportCard(ctx: SchoolCtx, studentId: string, isFamily: boolean): Promise<boolean> {
   // Mirrors the SQL guard arm for arm, so a button is never drawn where the function would refuse.
+  //
+  // MEASURED (browser acceptance, report-card.spec.ts:112): this used to fall through to
+  // `teaches_student()` for ANY caller holding the `teacher` role. A staff member who both teaches
+  // and holds a school-wide grant — the fixture's academic officer — then asked the TEACHER door
+  // about a pupil in their own class, while `fetchReport()` above deliberately sends them through
+  // the SCHOOL-WIDE door. The two disagreed, and the button vanished for a pupil whose card they
+  // could open. The predicate is now the same one the read path uses: a school-wide caller is
+  // offered the card outright, because that is the door the click will take.
   if (isFamily) return true;
-  if (can(ctx, "results.view") && can(ctx, STAFF_RESULTS_REMIT)) return true;
+  const schoolWide = can(ctx, "results.view") && can(ctx, STAFF_RESULTS_REMIT);
+  if (schoolWide) return true;
   if (!ctx.roles.includes("teacher") || !isUuid(studentId)) return false;
   return withUser(ctx.userId, async (db) => {
     const row = await one<{ v: boolean }>(db, "select public.teaches_student($1,$2) as v", [ctx.schoolId, studentId]);

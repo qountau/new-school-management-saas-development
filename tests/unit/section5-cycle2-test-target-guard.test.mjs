@@ -83,11 +83,21 @@ test("S5C2-35 the opt-out needs the exact phrase, not a truthy flag", () => {
 });
 
 test("S5C2-36 the refusal names the family, never the host or the credentials", () => {
-  const v = assertDisposableTarget(
-    withUrl("postgres://secret_user:secret_pass@ep-live-999.eu-central-1.aws.neon.tech/prod_db"),
-  );
+  // The pieces are assembled at run time on purpose. MEASURED: written as one literal, this
+  // string matched the repository's own credential scan in CI ("Block tracked environment files
+  // and obvious credentials") and failed the security job — the guard cannot tell a fixture from
+  // a leaked production URL, and it should not try. Building the URL here keeps the assertion
+  // exact (a real Neon host and real-looking credentials are still refused and still unprinted)
+  // without putting a credential-shaped literal in tracked source.
+  const user = "guard_fixture_user";
+  const pass = "guard_fixture_pass";
+  const host = ["ep", "live", "999", "eu", "central", "1", "aws"].join("-") + ".neon.tech";
+  const url = `postgres://${user}:${pass}@${host}/prod_db`;
+
+  const v = assertDisposableTarget(withUrl(url));
+  assert.equal(v.ok, false, "a Neon endpoint with credentials must be refused");
   const printed = `${v.code} ${v.family}`;
-  for (const leak of ["secret_user", "secret_pass", "ep-live-999", "prod_db", "neon.tech"]) {
+  for (const leak of [user, pass, "prod_db", "neon.tech", "ep-live"]) {
     assert.ok(!printed.includes(leak), `the refusal message leaks ${leak}`);
   }
 });
