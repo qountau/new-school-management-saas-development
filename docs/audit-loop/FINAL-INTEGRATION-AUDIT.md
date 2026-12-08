@@ -259,3 +259,63 @@ Both are recorded because each nearly became a "pass":
 
 `tsc` clean · `eslint` clean · unit 513/513 · DB 867/867 (run at this cycle's start; no code
 changed during cycles 2–3) · production build serving all of the above.
+
+---
+
+# Final release verdict
+
+**Baseline `73966dc`.** Three cycles. Cycles 2 and 3 found **no new Critical, High or Medium** — the
+stop condition. Everything below was executed on this branch; nothing is deployed, merged or
+promoted.
+
+## What the loop proved
+
+| asked | outcome |
+|---|---|
+| Re-open every FIXED finding from Sections 1–6 | **79 records**, all re-verified: 59 pinned by a test that names the finding, 10 by the claimed artefact, 10 by direct measurement. **0 had regressed** |
+| End-to-end journeys | register → verify → login → provision → pupil → year/term/class/enrolment → invoice → payment → exports, **all driven through the real forms on the production build**; payment truth in `invoice_balances` (`paid 250000`, `balance 0.00`, `payment_status paid`) |
+| Cross-section attacks | revocation on pages **and** APIs, including after out-of-band session deletion; finance isolation; file privacy including traversal and foreign-school ids |
+| ≥3 integrated cycles, last two clean | **3 cycles, 2 and 3 clean** |
+
+## Findings in this loop
+
+| id | severity | state |
+|---|---|---|
+| FI-01 | Medium | fixed — the audit's own register claimed 79/79 while 10 were verified by a grep heuristic; each re-verified individually |
+| FI-02 | Low | documented-latent — the declared journey names a report-card step with no screen; `report_card()` still has no caller (`S6-13-latent` re-confirmed) |
+
+**No Critical, High or Medium product regression was found in any cycle.**
+
+## Gates at the final commit
+
+`tsc` clean · `eslint` clean · `npm test` **513/513** · `npm run test:db` **867/867** · production
+build ok · live smoke (health, journeys, attacks, cron) green.
+
+## Verdict
+
+**Ship-ready for the surfaces this audit could measure — with the standing limits below, which are
+not satisfied by anything in this document.**
+
+The product behaviour is coherent across sections: the money ledger, the permission model, the
+tenant boundary, the file boundary and the scheduled layer all behave the same way when attacked
+from a different section's angle, which is the specific thing a cross-section loop exists to test.
+The two consecutive clean cycles were not idle: they attacked the account types (guardian-scoped
+member), the layer (cron against real data) and the surface (headers, language, settings) that the
+finding-driven cycles had not needed to touch.
+
+**What is still NOT VERIFIED, and must not be inferred from this verdict:**
+
+- Neon retention, RTO/RPO, or a restore; a forward migration against a restored branch
+- R2 durability and cross-border storage under PDPA
+- Vercel environment, cron registration and `maxDuration` in production
+- The **live** AzamPay, Beem and SMTP providers (all three were exercised against local stand-ins or
+  at the database boundary; the AzamPay host allowlist makes interception impossible by design)
+- Production-scale migration timing and index behaviour at the growth-plan ceiling
+- Real-browser behaviour: rendered touch targets, contrast, screen-reader announcements, logout in a
+  real browser, service-worker offline paths
+- Independent review, and legal review of the terms, privacy notice and consent
+
+**One model property stated for the record:** an invitation link (`gi_…`) is a bearer capability. A
+stranger holding a valid, unused token can claim it and will see that pupil's records. That is the
+documented model, bounded and single-use — and it means the link must be treated as the credential
+it is.

@@ -144,5 +144,40 @@
       "a seeded session row cannot authenticate (Better Auth signs the cookie)"
     ],
     "verdict": "clean"
+  },
+  "status": "complete",
+  "verdict": {
+    "result": "ship-ready for measurable surfaces; no Critical/High/Medium regression in any cycle",
+    "cycles": 3,
+    "clean_cycles": [
+      2,
+      3
+    ],
+    "findings": [
+      {
+        "id": "FI-01",
+        "severity": "Medium",
+        "state": "fixed"
+      },
+      {
+        "id": "FI-02",
+        "severity": "Low",
+        "state": "documented-latent"
+      }
+    ],
+    "not_verified": [
+      "Neon retention/RTO/RPO/restore",
+      "forward migration on a restored branch",
+      "R2 durability",
+      "cross-border storage (PDPA)",
+      "Vercel env/cron/maxDuration",
+      "live AzamPay/Beem/SMTP",
+      "production-scale migration timing",
+      "rendered touch/contrast/screen-reader",
+      "real-browser logout",
+      "service-worker offline",
+      "independent review",
+      "legal review"
+    ]
   }
 }
