@@ -26,13 +26,9 @@ const TABS = ["overview", "attendance", "results", "fees", "guardians", "documen
 type Tab = (typeof TABS)[number];
 
 export default async function StudentProfile({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
-  // TEMPORARY diagnostic (removed once the CI-only truncation is located): each marker that
-  // reaches the server log tells us the last step this page completed.
-  console.log("[students/[id]] ENTER");
   const ctx = await requireSchool();
   const t = await getT();
   const { id } = await params;
-  const trace = (step: string) => console.log(`[students/[id]] ${step} (${id})`);
   const student = (await getStudent(ctx, id)) ?? notFound();
 
   const [years, classes] = await withUser(ctx.userId, async (db) => {
@@ -81,14 +77,12 @@ export default async function StudentProfile({ params, searchParams }: { params:
     console.error(`[students/[id]] remark lookup failed for ${id}`, error);
   }
   const showRemark = canWriteRemarkForPupil || (existingRemark !== null && can(ctx, "results.manage_remarks"));
-  trace(`remark block done show=${showRemark} period=${remarkPeriod ? "yes" : "no"}`);
   const sp = await searchParams;
   const tab: Tab = (TABS as readonly string[]).includes(sp.tab ?? "") && allowed[sp.tab as Tab] ? (sp.tab as Tab) : "overview";
   const name = fullName(student);
   const df = ctx.settings.dateFormat;
   const money = (v: string) => formatMoney(v, ctx.settings.currency, ctx.lang);
 
-  trace(`pre-render tab=${tab} perms=${[...ctx.perms].filter((p) => p.startsWith("students.") || p.startsWith("guardians.") || p.startsWith("results.")).sort().join(",")} roles=${ctx.roles.join(",")}`);
   const base = `/students/${id}`;
   const tabs = TABS.filter((x) => allowed[x]).map((x) => ({ id: x, href: x === "overview" ? base : `${base}?tab=${x}`, label: t(`stu.tab.${x}` as Key) }));
 

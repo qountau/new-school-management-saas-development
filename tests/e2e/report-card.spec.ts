@@ -114,41 +114,25 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
  // The button follows the claim, not the permission: on a pupil in their class it is offered,
  // on a pupil in a class they do not teach it is not, even though they hold results.view.
  await teacher.goto(`/students/${f.student_id}`);
- {
-  // If this fails, say WHAT the page was. "element(s) not found" does not distinguish a hidden
-  // button from a refused page, a server error, or a language change — and each has a different
-  // cause. The refusal copy is the discriminator: the card page renders it when it declines.
+{
+  // The profile STREAMS: the shell arrives first and the content replaces a Suspense fallback
+  // when the server work finishes. MEASURED in CI: the fallback was still on screen when a
+  // one-shot `isVisible()` was asked, which labelled a slow page as a missing button for two
+  // runs. Wait, and only if waiting is not enough, say exactly what the page looked like.
   const link = teacher.getByRole("link",{name:/view report card/i});
-  if (!(await link.isVisible().catch(() => false))) {
+  try {
+   await expect(link).toBeVisible({ timeout: 30_000 });
+  } catch (failure) {
    const full = (await teacher.locator("body").innerText()).replace(/\s+/g, " ");
-   // The TAIL, not the head: an error message or a refusal appears where the content should have
-   // been, and the head is the same navbar on every page.
    const body = full.length > 320 ? `…${full.slice(-320)}` : full;
-   const links = (await teacher.getByRole("link").allInnerTexts()).map((s) => s.trim()).filter(Boolean).join(" | ");
-   const paragraphs = await teacher.locator("article, main, p").count();
-   // The markup, not the text: an element that renders empty is invisible to innerText but
-   // obvious in the HTML (a skeleton, a null, or a tag cut short by a streamed error).
-   const mainHtml = (await teacher.locator("main").first().innerHTML().catch(() => "")).replace(/\s+/g, " ").slice(-700);
-   // Is the CLAIM the problem, or only the button? The card and the button answer the same
-   // question from different code paths, so asking both distinguishes them.
-   // Did the page settle? The shell is streamed first and the content replaces the Suspense
-   // fallback; a request that never settles leaves exactly the body above. Ask, and wait.
-   const settled = await teacher.waitForFunction(
-    () => !document.querySelector('[aria-busy="true"]'),
-    undefined,
-    { timeout: 15_000 },
-   ).then(() => true).catch(() => false);
-   const card = await teacher.goto(`/students/${f.student_id}/report-card`).catch(() => null);
-   const cardOk = card ? (await teacher.getByRole("article").count()) > 0 : false;
-   // The card's own content tells us WHICH door answered: the card renders for a school-wide
-   // caller and for a teacher of the class, and if only one of them yields the marks, the other
-   // is being used — which is exactly what the button must predict.
-   const cardText = cardOk ? (await teacher.getByRole("article").innerText()).replace(/\s+/g, " ").slice(0, 200) : "";
+   const links = (await teacher.getByRole("link").allInnerTexts()).map((x) => x.trim()).filter(Boolean).join(" | ");
+   const mainHtml = (await teacher.locator("main").first().innerHTML().catch(() => "")).replace(/\s+/g, " ").slice(-400);
+   const stillLoading = await teacher.locator('[aria-busy="true"]').count();
    throw new Error(
-    `no "view report card" link on /students/${f.student_id} for the teacher.\n` +
-    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n  settled: ${settled}\n` +
-    `  the card page itself renders an article: ${cardOk}\n  card: ${cardText}\n` +
-    `  links: ${links}\n  body: ${body}\n  main-tail: ${mainHtml}`,
+    `no "view report card" link on /students/${f.student_id} for the teacher, after 30s.\n` +
+    `  url: ${teacher.url()}\n  suspense fallback still on screen: ${stillLoading > 0}\n` +
+    `  links: ${links}\n  body: ${body}\n  main-tail: ${mainHtml}\n` +
+    `  cause: ${(failure as Error).message.split("\n")[0]}`,
    );
   }
  }
