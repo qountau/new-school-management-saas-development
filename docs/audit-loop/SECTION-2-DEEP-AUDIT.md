@@ -1,0 +1,92 @@
+# Section 2 — Financial Integrity, deep adversarial re-audit
+
+**Baseline SHA: `a5924f077cebc47d34d61a00ee9a9752d59b644f`** (the commit that closed Section 6).
+
+Scope: the financial DALs (`src/dal/finance.ts`, `unmatched-payments.ts`, `platform.ts`), the money SQL
+functions (`record_payment`, `reverse_payment`, `adjust_invoice`, `void_invoice`, `close_financial_period`,
+`record_platform_payment`, `settle_verified_*`, `create_gateway_order`), the expense approval workflow,
+the cron dispatcher, and the finance RLS policies and triggers.
+
+Rules observed: no new features; complete function bodies rewritten when a fix is needed; every finding
+carries the exact command that reproduces it; every fix is sabotage-tested.
+
+---
+
+## Cycle 1 — concurrency, replay, state machine, maths, privilege
+
+Every probe ran as the application role (`set local role authenticated`) with a real membership and a
+real role, on a disposable database. Actor permissions mirror the product's seeded roles: accountant/
+bursar = `students.view, finance.view, finance.manage_fees, finance.record_payment, finance.manage_expenses,
+reports.view, reports.export`; headmaster adds `finance.approve_refund`.
+
+### What held
+
+| Attack | Command (shape) | Result |
+|---|---|---|
+| Two concurrent payments, one invoice, different idempotency keys | `record_payment(S, st, 40000, 'cash', rc, '2026-11-15', 'Office', key, inv)` on two connections | second **refused 22023**, final `paid = 0`, `balance = 100000` — no double allocation |
+| Webhook replay ×10, same idempotency key | same call, same `key`, ten times in one transaction | **1** payment id returned, **1** row, **1** receipt; total 10000.00 not 100000.00 |
+| Payment into a VOIDED invoice (invoice arg given) | `record_payment(...inv)` after `void_invoice` | refused **22023** |
+| Payment into a voided invoice by omitting the invoice arg | `record_payment(S, st, 10000, 'cash', rc, '2026-11-15', 'Office', key)` | accepted as an **unallocated receipt**, allocations to the voided invoice = **0** — correct: nothing reached the void |
+| Reverse an already-reversed payment | `reverse_payment` twice | refused **22023 "Payment is already reversed"** |
+| Two concurrent reversals of one payment | two connections, `reverse_payment` | one waits on the row, the other returns 22023; reversal rows = **1** |
+| Zero amount | `record_payment(..., 0, ...)` | refused 22023 |
+| Negative amount | `record_payment(..., -5000, ...)` | refused 22023 |
+| Exact half / three decimals (50.005) | `record_payment(..., 50.005, ...)` | refused 22023 "at most 2 decimals" |
+| Smallest unit 0.01 | `record_payment(..., 0.01, ...)` | accepted |
+| Overflow 99999999999999.99 and 1e20 | `record_payment(...)` | refused **22003 numeric field overflow** — the transaction aborts rather than storing a rounded figure |
+| Closed period bypassed by session timezone | `set local timezone = 'Pacific/Kiritimati'` then `money_period_is_closed` and a September payment | guard still `closed`, payment refused **22023** — the guard uses the school's zone, not the session's |
+| Bursar calls `reverse_payment` directly (privilege escalation) | `reverse_payment` as an accountant-only actor | refused **42501 Permission denied** — the refund permission is enforced inside the function, not only in the UI |
+| Expense: approve the same pending expense twice | `decide_expense(exp,'approved','...')` twice | second refused **55000 "Only a pending expense can be decided"** |
+| Expense: approve your own spend | same human records and approves | refused **42501 "You cannot decide an expense you recorded yourself"** |
+
+### Findings
+
+**S2-C1-01 (Medium) — the Void button is offered on a fully refunded invoice and always fails.**
+
+`invoice_balances.paid_amount` counts only `confirmed` payments, so a fully refunded invoice reads
+`paid_amount = 0`. The invoice page shows Void whenever `paid_amount === 0`
+(`src/app/(app)/finance/invoices/[id]/page.tsx:37`), but `void_invoice` refuses on *any* allocation,
+reversed ones included. Measured:
+
+```js
+// as the bursar: pay 60,000 in full, commit, then the headmaster refunds it
+select public.record_payment(S, st, 60000, 'cash', 'RC-F', '2026-11-15', 'Office', 'f-key-pad8', inv);
+select public.reverse_payment(S, pid, 'refund', 'parent withdrew, refund the fees', 'MPESA-F-1');
+// what invoiceDetail() returns for the page:
+{ paid_amount: '0', balance: '60000.00', payment_status: 'overdue', status: 'issued' }
+// payment history the page lists: [{ amount: '60000.00', status: 'reversed' }]
+// the page's own condition:
+Number(paid_amount) === 0            -> true  (button rendered)
+// the click:
+select public.void_invoice(S, inv, 'raised in error, please void')  -> 22023
+```
+
+The button is rendered from one predicate and the server refuses on another, so the user is shown an
+affordance that cannot succeed and gets a message telling them to do the thing they already did. The
+other three cases agree (untouched, credited-to-zero and fully-paid invoices all behave), so this is
+specific to refunded history.
+
+**S2-C1-02 (Low, recorded for the owner) — separation of duties holds for expenses but not for payments.**
+
+A human who records a payment and also holds `finance.approve_refund` can reverse their own payment;
+the database does not object. The same human is explicitly stopped from deciding their own expense.
+Measured:
+
+```js
+// actor holds finance.record_payment + finance.approve_refund
+select public.record_payment(...);            // they record it
+select public.reverse_payment(S, own, 'reversal', 'I recorded this wrongly myself', null);
+// -> ACCEPTED
+// contrast, same human:
+select public.decide_expense(exp, 'approved', 'I approve my own');
+// -> 42501 You cannot decide an expense you recorded yourself
+```
+
+Not patched this cycle: it is a policy decision (is reversing your own entry the same power as approving
+a refund?), and in the seeded matrix the two permissions are held by different roles by default. It is
+recorded so the owner can decide, and the current behaviour is now on the record rather than assumed.
+
+### Cycle 1 result
+
+**2 findings (1 Medium, 1 Low). Not clean.**
+
