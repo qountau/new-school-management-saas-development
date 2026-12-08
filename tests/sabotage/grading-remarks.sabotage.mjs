@@ -145,21 +145,33 @@ const cases = [
     name: "a remark cannot be attributed to a colleague",
     test: "a teacher cannot attribute a remark to a colleague",
     /**
-     * GUT the author trigger: it becomes a pass-through. MEASURED, the first version of this
-     * case dropped `created_by = auth.uid()` from the INSERT policy instead — but the test's
-     * statement names a colleague who ALSO teaches the pupil, so the class predicate let it
-     * through and the forged row succeeded in both worlds. The test now attacks the UPDATE
-     * path, where this trigger is the only thing standing.
+     * GUT the signature guard for the remark's columns: it becomes a pass-through. MEASURED,
+     * the first version of this case dropped `created_by = auth.uid()` from the INSERT policy
+     * instead — but the test's statement names a colleague who ALSO teaches the pupil, so the
+     * class predicate let it through and the forged row succeeded in both worlds. The test now
+     * attacks the UPDATE path, where the guard is the only thing standing.
+     *
+     * MEASURED, second correction: this case used to replace `keep_report_remark_author()`, the
+     * V2 trigger for these two columns. Migration 20261208000001 generalised that trigger into
+     * `enforce_signature_integrity()` for every authorship column and dropped the V2 function, so
+     * the case now guts the general one — the guard that actually exists. It is restored with the
+     * full definition captured at start-up, arguments and all, because the triggers pass
+     * ('created_by','immutable') / ('updated_by','current') through tg_argv.
      */
-    break: async () => root.query(`create or replace function public.keep_report_remark_author()
+    break: async () => root.query(`create or replace function public.enforce_signature_integrity()
       returns trigger language plpgsql security definer set search_path = '' as $$
       begin return new; end $$`),
     applied: async () => {
       const { rows } = await root.query(
-        "select pg_get_functiondef(p.oid) d from pg_proc p where p.proname = 'keep_report_remark_author'");
+        "select pg_get_functiondef(p.oid) d from pg_proc p where p.proname = 'enforce_signature_integrity'");
       return /begin return new; end/.test(rows[0].d);
     },
-    restore: async () => root.query(ORIGINAL_AUTHOR_TRIGGER),
+    restore: async () => {
+      // Dropping and recreating with no arguments would break every trigger that calls it, so
+      // the captured definition is restored verbatim and the ACL pinned back afterwards.
+      await root.query(ORIGINAL_AUTHOR_TRIGGER);
+      await root.query("revoke all on function public.enforce_signature_integrity() from public, anon, authenticated");
+    },
   },
   {
     name: "the owner holds every permission",
@@ -226,8 +238,8 @@ ORIGINAL_CREATE_DEFAULT_ROLES = (await root.query(
 if (!ORIGINAL_CREATE_DEFAULT_ROLES) throw new Error("could not capture create_default_roles");
 ORIGINAL_AUTHOR_TRIGGER = (await root.query(
   "select pg_get_functiondef(p.oid) d from pg_proc p join pg_namespace n on n.oid = p.pronamespace " +
-  "where n.nspname = 'public' and p.proname = 'keep_report_remark_author'")).rows[0].d;
-if (!ORIGINAL_AUTHOR_TRIGGER) throw new Error("could not capture keep_report_remark_author");
+  "where n.nspname = 'public' and p.proname = 'enforce_signature_integrity'")).rows[0].d;
+if (!ORIGINAL_AUTHOR_TRIGGER) throw new Error("could not capture enforce_signature_integrity");
 const baseline = green("V2");
 console.log(`baseline: ${baseline.ran} tests, ${baseline.failed} failed\n`);
 
