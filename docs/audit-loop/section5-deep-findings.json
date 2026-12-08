@@ -1,6 +1,6 @@
 {
   "baseline": "72ea17b8cfad709b7102c8922b579777311c82f0",
-  "cycles": 2,
+  "cycles": 3,
   "clean_cycles": 0,
   "status": "IN PROGRESS",
   "records": [
@@ -64,6 +64,17 @@
         "tests/db/section5-cycle3-job-runs.test.mjs"
       ],
       "sabotage": "n/a (fixture isolation): verified by running on a database holding real runs"
+    }
+  ],
+  "cycles_without_findings": [
+    3
+  ],
+  "artifacts": [
+    {
+      "cycle": 3,
+      "path": "tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs",
+      "what": "37 security-definer functions aimed at a foreign tenant's school; all refuse, the victim school is unchanged",
+      "sabotage": "update_school_settings replaced without its membership check -> 3/4, restored -> 4/4"
     }
   ]
 }

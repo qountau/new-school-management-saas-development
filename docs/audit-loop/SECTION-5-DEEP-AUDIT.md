@@ -397,3 +397,96 @@ the heartbeat stops enumerating schedules at all.
 counts, `late-fees` 200, `retention` live 200 with per-step row counts, and all of them refuse a
 wrong or missing secret before doing any of it. The six sweep routes are GET-only, so a POST is
 `405` — the dispatcher could not reach them even if its table changed.
+
+---
+
+## Cycle 3 — no finding; a permanent cross-tenant matrix instead
+
+### Where I looked, and why
+
+Cycles 1 and 2 both found something in the *scheduled* half of the product, so cycle 3 went to the
+interactive half. Nothing there had been punched in this audit. The order was by blast radius:
+
+1. tables with RLS enabled but no policy, and tables with RLS **off**;
+2. policies whose qualifier is a bare `true`;
+3. `SECURITY DEFINER` functions granted to the application role;
+4. the routes with no tests at all.
+
+### What the structural sweeps said (all clean)
+
+- **RLS off:** only `schema_migrations` and `ops_scheduled_job_runs`. The second looked like a gap
+  and is not: no role has any privilege on it at all —
+  `select count(*) from public.ops_scheduled_job_runs` as `authenticated` → `42501 permission
+  denied for table`. Every access goes through the two narrow RPCs. Not a finding.
+- **RLS on with zero policies:** twelve tables, all deliberate — `platform_admins`,
+  `retention_runs`, `worker_leases`, `school_staff_invite_codes` and friends are forced-RLS worker
+  or platform tables. A table with RLS on and no policy is closed to everyone except its definer,
+  which is the intent.
+- **Bare `true` policies:** four, all reference data meant to be world-readable to signed-in users
+  (`permissions`, `subscription_plans`, `system_settings`, `retention_policy`).
+- **Definer functions with no search-path pin:** zero. All 40-odd set `search_path = ''`.
+- **A heuristic that produced a false positive, recorded so it is not repeated:** filtering definer
+  bodies for *no* mention of `is_school_member|has_permission|auth.uid()` flagged nine functions,
+  including `record_payment` and `refund_payment`. Every one of them delegates to a helper
+  (`platform_assert_admin()`, `decide_expense(…)`) that does the check. A text filter is not a
+  proof; each had to be read.
+
+### The routes with no test coverage
+
+Five: `auth/[...all]` (Better-Auth's own handler), `files/[id]`, `export/[kind]`, and the two public
+payment-status polls. Reading them:
+
+- `files/[id]` → `canReadFile` requires the database's own answer *and* the caller's context to
+  agree, and the key must be namespaced to the school (`mayReadFile`). Fine.
+- `export/[kind]` already carries Section 3/4 fixes (`Object.hasOwn`, no-store on every branch).
+- `payments/status/[token]` → `public_gateway_order` is a definer taking only the token, and the
+  token is a 32-hex capability; what it returns is the order's own summary. By design.
+
+### The matrix (this is the cycle's deliverable)
+
+The interesting question is not "does one function check membership", it is "does *every* function
+that takes a school check membership", because each one has its own helper call and any single one
+can be forgotten. So the probe became a test:
+`tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs`.
+
+Two schools, each with its own owner; the attacker owns **only** school B and is aimed at school A:
+
+- **37 functions**: every read (`report_card`, `usage_counts`, `preview_reminders`,
+  `school_access_state`, `would_remove_last_owner`, `preview_student_fees`), every write
+  (`update_school_profile`, `update_school_settings`, `set_invoicing_settings`,
+  `rotate_school_invite_code`, `update_student` — which takes **no school argument at all** —,
+  `void_invoice`, `reopen_financial_period`, file reserve/delete, `set_exam_status`,
+  `send_message`, `resend_reminder`, `record_gateway_checkout_rejection`), every money path
+  (`record_payment`, `refund_payment`, `reverse_payment`, `verify_payment`), all ten
+  `platform_*` functions, and the two settlement-token functions.
+- All 37 refuse: `42501` (no membership / no permission / not a platform admin) or `28000` (the
+  settlement token is not this caller's).
+- The two that may legitimately answer (`teaches_student`, `public_gateway_order`) must answer
+  `false` / `null` — refusing would be fine too, but disclosing would not.
+- School A is then checked to be **unchanged**: name, status, the student's name, the settings
+  prefix, and zero payments. Every one of those has its own probe, so a function that answers
+  correctly but writes anyway is still caught.
+- A fourth test asserts every probed name exists in `pg_proc`. A typo would otherwise "refuse" with
+  `42883` and the matrix would pass while testing nothing.
+
+**The matrix was sabotaged to prove it has teeth.** `update_school_settings` was replaced with a
+same-signature body containing no membership check:
+
+```
+with sabotage:  # pass 3 # fail 1
+  update_school_settings was reachable from a foreign tenant
+restored:       # pass 4 # fail 0
+```
+
+**And the first sabotage attempt was a false negative that nearly went into this file.** A regex
+rewrite of the function body silently failed to apply, the matrix passed 4/4 against the *unmodified*
+function, and that reads exactly like "the test is fine". The giveaway was having no reason to
+believe the rewrite had landed. The sabotage script now prints the property it changed
+(`membership check present: false`) before the test runs. **A sabotage that cannot be observed to
+have been applied is not a sabotage.**
+
+### Why this counts as a clean cycle
+
+No defect was found in the product this pass. Two of the four findings in this section so far were
+found by *running* something rather than reading it, so the standard does not change: cycle 4 goes
+after a class not yet touched here, and the loop stops only after a second clean cycle.
