@@ -490,3 +490,102 @@ have been applied is not a sabotage.**
 No defect was found in the product this pass. Two of the four findings in this section so far were
 found by *running* something rather than reading it, so the standard does not change: cycle 4 goes
 after a class not yet touched here, and the loop stops only after a second clean cycle.
+
+---
+
+## Cycle 4 — no finding; two properties that were true only by arrangement
+
+### Where I looked
+
+Cycle 4 took on classes with a platform-wide blast radius rather than a per-feature one:
+
+1. **idempotency keys** — if keys were globally unique rather than per school, one tenant could
+   block another tenant's payment ledger, or read it;
+2. **the audit trail as a tamper surface** — every earlier cycle treated it as a read surface;
+3. **the authenticated routes with no test** (`files/[id]`, `export/[kind]`, the public status
+   polls), which cycle 3 had only read;
+4. **probes that must not be trusted before they are checked** — twice this cycle a probe answered
+   the wrong question, and both are recorded below because the pattern keeps recurring.
+
+### Idempotency: correct, and the reason matters
+
+`payments_school_id_idempotency_key_key` is `(school_id, idempotency_key)` — already per-school. The
+risk is the *lookup*, because a duplicate branch that forgets the school filter is invisible on a
+single-tenant test database. Measured in `_record_payment_capped`:
+
+```
+perform pg_advisory_xact_lock(hashtextextended(p_school::text || ':' || p_idempotency_key, 0));
+select id, student_id, amount into v_existing
+  from public.payments
+ where school_id = p_school and idempotency_key = p_idempotency_key;
+```
+
+Both the lock and the lookup carry the school. So it is correct — and the sabotage below shows how
+much that one line is doing.
+
+### The audit trail: three tables defended by a trigger, two by privilege alone
+
+| table | append-only trigger | UPDATE/DELETE for any app role |
+|---|---|---|
+| `audit_logs` | yes | no |
+| `gateway_events` | yes | no |
+| `platform_checkout_events` | yes | no |
+| `financial_period_events` | **no** | no |
+| `platform_audit_logs` | **no** | no |
+
+Two tables that exist to make a financial or platform action defensible have no trigger — they are
+held shut only because no application role holds `UPDATE`/`DELETE` on them. Measured for
+`authenticated`, `maintenance_service`, `sms_service`, `settlement_service`: all four get
+`42501 permission denied for table`. So the trail is not editable today, **by an arrangement that a
+future migration could quietly undo** when it grants a worker role write access for a good reason.
+Not a finding; pinned with a test instead, which asserts *either* a trigger *or* the absence of every
+write privilege, so whichever protection is relied on is the one that is checked.
+
+### Probes that answered the wrong question (both nearly became findings)
+
+- **A malformed UPDATE that looked like a closed door.** Probing "can a worker role rewrite
+  `platform_audit_logs`" with `update … set 1=1 where false` returned `42601 syntax error` for all
+  twelve role/table pairs. Read row-by-row in a table, that looks uniform and reassuring. It was the
+  probe that was uniform — every row was the same parse error, and none of them was an answer. Re-run
+  with a real assignment (`set actor_user_id = actor_user_id where false`), the answers became real
+  `42501 permission denied for table`, which is the fact being asserted.
+- The cycle-3 lesson repeated in a different costume: **a probe whose failure mode resembles its
+  success mode is not a measurement.** Both times the tell was an answer that was too tidy.
+
+### Authenticated routes with no test (live)
+
+```
+/api/files/00000000-0000-4000-8000-000000000000   307 -> /login   (requireSchool redirects, no throw)
+/api/files/not-a-uuid                             307 -> /login
+/api/export/students                              401  cache=no-store
+/api/payments/status/zzzz                         404  cache=no-store
+/api/payments/platform/status/zzzz                404  cache=no-store
+```
+
+`requireSchool` redirects a signed-out caller instead of throwing through the route — the failure
+mode that would turn a missing context into a `500` — and both payment polls answer `404` with
+`no-store` on the refusal.
+
+### The deliverable
+
+`tests/db/section5-cycle4-idempotency-and-audit-trail.test.mjs` (5), including the case that a
+mismatched replay must **raise** rather than quietly keep the old amount, and that `audit_logs`
+refuses UPDATE and DELETE even from the owning role, leaving the row intact.
+
+**Sabotage, both properties:**
+
+| sabotage | result |
+|---|---|
+| drop the school filter from the idempotency lookup | 1 red: `Idempotency key was already used for a different payment` — school B was **blocked** by school A's key, which is the real consequence: a denial of service across tenants, not a data leak |
+| grant `UPDATE, DELETE` on `platform_audit_logs` to `maintenance_service` | 1 red, by design of the test: the privilege-only protection is asserted |
+| both restored | 5/5 |
+
+The first sabotage's message is worth keeping: the unscoped lookup did not return another school's
+payment — it refused the caller. The blast radius of that line is a cross-tenant denial, and the
+unique index still prevents the ledgers from mixing.
+
+### Why this is a clean cycle
+
+No product defect. The two properties found correct were pinned rather than merely observed, and the
+next cycle goes after a class not yet touched — the browser-facing reads and the money *reporting*
+surfaces — before the loop can stop.

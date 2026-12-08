@@ -1,6 +1,6 @@
 {
   "baseline": "72ea17b8cfad709b7102c8922b579777311c82f0",
-  "cycles": 3,
+  "cycles": 4,
   "clean_cycles": 0,
   "status": "IN PROGRESS",
   "records": [
@@ -67,7 +67,8 @@
     }
   ],
   "cycles_without_findings": [
-    3
+    3,
+    4
   ],
   "artifacts": [
     {
@@ -75,6 +76,12 @@
       "path": "tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs",
       "what": "37 security-definer functions aimed at a foreign tenant's school; all refuse, the victim school is unchanged",
       "sabotage": "update_school_settings replaced without its membership check -> 3/4, restored -> 4/4"
+    },
+    {
+      "cycle": 4,
+      "path": "tests/db/section5-cycle4-idempotency-and-audit-trail.test.mjs",
+      "what": "idempotency keys are per-school and a mismatched replay raises; every audit table is write-once, by trigger or by absence of every write privilege",
+      "sabotage": "unscoped idempotency lookup -> 1 red (cross-tenant denial); UPDATE/DELETE granted on platform_audit_logs -> 1 red; restored 5/5"
     }
   ]
 }
