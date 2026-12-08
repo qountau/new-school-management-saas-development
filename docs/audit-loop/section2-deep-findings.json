@@ -1,0 +1,40 @@
+{
+  "baseline": "a5924f077cebc47d34d61a00ee9a9752d59b644f",
+  "cycles": 4,
+  "clean_cycles": 2,
+  "status": "CLOSED",
+  "records": [
+    {
+      "id": "S2-C1-01",
+      "severity": "Medium",
+      "cycle": 1,
+      "title": "Void offered on a fully refunded invoice and always failed",
+      "state": "fixed",
+      "test": "tests/db/section2-deep-c1-void-affordance.test.mjs"
+    },
+    {
+      "id": "S2-C1-02",
+      "severity": "Low",
+      "cycle": 1,
+      "title": "Expenses block self-approval; payments allow self-reversal for a holder of approve_refund",
+      "state": "recorded",
+      "test": null
+    },
+    {
+      "id": "S2-C2-01",
+      "severity": "Medium",
+      "cycle": 2,
+      "title": "create_gateway_order caps each order but not the invoice's live checkout total",
+      "state": "recorded",
+      "test": null
+    },
+    {
+      "id": "S2-C2-02",
+      "severity": "High",
+      "cycle": 2,
+      "title": "dismissed wrote off a provider-confirmed surplus with only finance.record_payment",
+      "state": "fixed",
+      "test": "tests/db/section2-deep-c2-unmatched-dismissal.test.mjs"
+    }
+  ]
+}

@@ -228,3 +228,59 @@ it cannot corrupt money. Recorded here so it is not lost.
 
 **0 findings. Clean cycle 1 of 2.**
 
+
+---
+
+## Cycle 4 — platform money, the last untouched surface
+
+`record_platform_payment` and `settle_verified_platform_order` had never been attacked. Both were
+exercised as real actors: a `platform_admins` row holder and a school's own administrator, on real
+`platform_subscription_invoices`.
+
+| Attack | Result |
+|---|---|
+| The school's own admin records a platform payment | refused **42501** "Only a platform administrator can record manual platform payments" |
+| Under-payment 49,999 on a 50,000 invoice | refused **22023 Amount mismatch** |
+| Over-payment 50,001 on a 50,000 invoice | refused **22023 Amount mismatch** |
+| Zero amount | refused 22023 |
+| `mobile_money` through the manual path | refused **22023** "Mobile money settles through the verified path" — the manual route cannot fake a provider settlement |
+| Replay the same idempotency key, same amount, **different provider reference** | returns the **same payment id**; payments on file = 1; invoice `paid` |
+| Replay the same key with a **different amount** | refused 22023 (key collision) |
+| Exact amount, first call | accepted; invoice moves to `paid` with `paid_at` |
+
+The replay row deserves a note, because I first read it as a duplicate: the function's idempotency check
+compares `school_id, invoice_id, amount, method` and returns the existing id, deliberately not treating a
+different `provider_reference` as a new payment. `count(*) = 1` proves it, so it is a documented
+normalisation rather than a double-credit.
+
+### Cycle 4 result
+
+**0 findings. Clean cycle 2 of 2.**
+
+---
+
+## Status: Section 2 deep audit CLOSED
+
+Four cycles, five findings, every fix sabotage-verified:
+
+| ID | Severity | Cycle | Finding | State |
+|---|---|---|---|---|
+| S2-C1-01 | Medium | 1 | The Void button was offered on a fully refunded invoice and always failed | **fixed**, sabotage-verified both halves |
+| S2-C1-02 | Low | 1 | Expenses block self-approval; payments let a recorder with `approve_refund` reverse their own entry | recorded for the owner |
+| S2-C2-01 | Medium | 2 | `create_gateway_order` caps each order but not the invoice's live total: three live checkouts, 100,000 against 50,000 owed | recorded, needs a product decision |
+| S2-C2-02 | **High** | 2 | `dismissed` let `finance.record_payment` write off a provider-confirmed surplus, permanently, with the headmaster then locked out | **fixed**, sabotage-verified |
+| — | — | 3 | Dispatcher Host-redirect and stranded-lease hypotheses both killed by measurement | no finding |
+
+Gate at close: `tsc`, `eslint`, `check:rls`, `build` clean; `npm test` **504/0**; `npm run test:db`
+**846/0** (cycles 1–2 fixes plus the five new tests in place).
+
+**Two consecutive clean cycles (3 and 4) with zero new Critical, High or Medium findings.**
+
+### Standing items this audit did NOT close
+
+- **S2-C2-01** (live-checkout overbooking) needs a decision, not a patch.
+- **S2-C1-02** (self-reversal) is a policy question for the owner.
+- The dispatcher's target host is inferred from the request rather than configured (hardening).
+- `r2-cleanup` answers 500 every run when no storage is configured, with no run row (monitoring).
+- Everything on the earlier "not verified" list: live Beem/SMTP/AzamPay calls, real R2 durability, Neon
+  restore, production-scale timing.
