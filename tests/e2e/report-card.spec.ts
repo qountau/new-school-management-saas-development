@@ -120,11 +120,17 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
   // cause. The refusal copy is the discriminator: the card page renders it when it declines.
   const link = teacher.getByRole("link",{name:/view report card/i});
   if (!(await link.isVisible().catch(() => false))) {
-   const body = (await teacher.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 500);
+   const body = (await teacher.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
+   const links = (await teacher.getByRole("link").allInnerTexts()).map((s) => s.trim()).filter(Boolean).join(" | ");
    const paragraphs = await teacher.locator("article, main, p").count();
+   // Is the CLAIM the problem, or only the button? The card and the button answer the same
+   // question from different code paths, so asking both distinguishes them.
+   const card = await teacher.goto(`/students/${f.student_id}/report-card`).catch(() => null);
+   const cardOk = card ? (await teacher.getByRole("article").count()) > 0 : false;
    throw new Error(
     `no "view report card" link on /students/${f.student_id} for the teacher.\n` +
-    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n  body: ${body}`,
+    `  url: ${teacher.url()}\n  status-visible-blocks: ${paragraphs}\n` +
+    `  the card page itself renders an article: ${cardOk}\n  links: ${links}\n  body: ${body}`,
    );
   }
  }
