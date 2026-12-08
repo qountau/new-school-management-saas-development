@@ -589,3 +589,70 @@ unique index still prevents the ledgers from mixing.
 No product defect. The two properties found correct were pinned rather than merely observed, and the
 next cycle goes after a class not yet touched — the browser-facing reads and the money *reporting*
 surfaces — before the loop can stop.
+
+---
+
+# Section 5 — closed
+
+Four cycles. Two of them found something, two did not, and the loop stopped on the second
+consecutive clean cycle as agreed. Five findings, all fixed, all sabotage-verified.
+
+| id | sev | cycle | finding |
+|---|---|---|---|
+| S5-C1-01 | High | 1 | `r2-cleanup` accepted a local session instead of the cron secret; a 15-character `CRON_SECRET` in production would have authorised a live storage sweep |
+| S5-C1-02 | High | 1 | the cleanup loop deleted up to 20 objects at 24 s each inside a 60 s `maxDuration` — it could not finish, and the platform's retention obligation was silently unmet |
+| S5-C1-03 | High | 1 | `MIGRATION_ALLOW_UNVERIFIED_TARGET` admitted a production host, not just a local one |
+| S5-C2-01 | High | 2 | the renewal sweep called `mark_lapsed_subscriptions_past_due` in a role that is deliberately not granted it, so **no school has ever renewed automatically** and the route answered a bare 500 |
+| S5-C2-02 | Low | 2 | a heartbeat test asserted a real job had never run, so it failed on any database where the cron had ever been invoked |
+
+### What the two clean cycles cost, and what they bought
+
+Cycle 3 (cross-tenant matrix) and cycle 4 (idempotency + audit trail) found no defect. Each still
+produced a permanent test of the property it checked, because "we looked and it was fine" is not
+something a later migration can be held to:
+
+- `tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs` — **37** security-definer functions
+  aimed at a foreign tenant's school; all refuse, the victim school is verified unchanged.
+- `tests/db/section5-cycle4-idempotency-and-audit-trail.test.mjs` — idempotency keys are per school
+  and a mismatched replay raises; every audit table is write-once, by trigger **or** by the absence
+  of every write privilege.
+
+### The method finding, which outlived every individual bug
+
+Three times in this section a probe, a test or a sabotage answered the wrong question and read as
+success:
+
+- the SMS "all ambiguous" result was rows already at the attempt cap, not broken recovery;
+- a regex sabotage silently failed to apply, so a green matrix meant nothing;
+- `update … set 1=1 where false` returned twelve identical `42601`s that looked like twelve closed
+  doors.
+
+The tell was the same each time: **an answer that was too tidy**. It is now a rule in this loop —
+a probe whose failure mode resembles its success mode is not a measurement, and a sabotage that
+cannot be observed to have been applied is not a sabotage.
+
+### The same defect twice
+
+S2-013 fixed `run_subscription_renewals` and, in a comment, declared the neighbouring call
+"reachable" without running it. That comment was the defect S5-C2-01 found a section later. **Our
+own fix migrations are evidence to be verified, not testimony to be trusted** — `has_function_privilege`
+settled in one query what a comment had asserted wrongly for a whole section.
+
+And the first repair — granting the function to `authenticated` — made the route work and broke
+three security tests. They were right. Worker isolation is the design, and a route must move to the
+worker role rather than the grant move to the app role. **"It works now" is not the same as "it is
+right", and the suite that says so is the one that went red.**
+
+### Final gates
+
+`tsc` clean · `eslint` clean · `npm test` **512/512** · `npm run test:db` **867/867** · `npm run build` ok.
+
+Committed: `5bbcac9` (cycle 1), `682f4b5` (cycle 2), `15b1452` (cycle 3), `d9b531d` (cycle 4).
+
+### Still not verified by this section
+
+Unchanged from the section baseline, and none of it is claimable from here: Neon retention/RTO/RPO
+or a restore, a forward migration against a restored branch, R2 durability, cross-border storage
+under PDPA, CDN caching, real-browser logout, live Beem/SMTP/AzamPay calls, production-scale
+migration timing, Vercel environment and `maxDuration`, independent review, the heartbeat cold path,
+rendered touch targets and contrast, screen-reader announcements, and legal review.

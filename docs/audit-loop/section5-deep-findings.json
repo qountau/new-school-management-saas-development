@@ -2,7 +2,7 @@
   "baseline": "72ea17b8cfad709b7102c8922b579777311c82f0",
   "cycles": 4,
   "clean_cycles": 0,
-  "status": "IN PROGRESS",
+  "status": "closed",
   "records": [
     {
       "id": "S5-C1-01",
@@ -83,5 +83,26 @@
       "what": "idempotency keys are per-school and a mismatched replay raises; every audit table is write-once, by trigger or by absence of every write privilege",
       "sabotage": "unscoped idempotency lookup -> 1 red (cross-tenant denial); UPDATE/DELETE granted on platform_audit_logs -> 1 red; restored 5/5"
     }
-  ]
+  ],
+  "section": 5,
+  "closed_cycles": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "stop_rule": "two consecutive cycles with no findings",
+  "gates": {
+    "tsc": "clean",
+    "eslint": "clean",
+    "unit": "512/512",
+    "db": "867/867",
+    "build": "ok"
+  },
+  "commits": {
+    "cycle1": "5bbcac9",
+    "cycle2": "682f4b5",
+    "cycle3": "15b1452",
+    "cycle4": "d9b531d"
+  }
 }
