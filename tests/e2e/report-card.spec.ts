@@ -120,7 +120,10 @@ test("a teacher reaches only the pupils in assigned classes and is refused the r
   // cause. The refusal copy is the discriminator: the card page renders it when it declines.
   const link = teacher.getByRole("link",{name:/view report card/i});
   if (!(await link.isVisible().catch(() => false))) {
-   const body = (await teacher.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
+   const full = (await teacher.locator("body").innerText()).replace(/\s+/g, " ");
+   // The TAIL, not the head: an error message or a refusal appears where the content should have
+   // been, and the head is the same navbar on every page.
+   const body = full.length > 320 ? `…${full.slice(-320)}` : full;
    const links = (await teacher.getByRole("link").allInnerTexts()).map((s) => s.trim()).filter(Boolean).join(" | ");
    const paragraphs = await teacher.locator("article, main, p").count();
    // Is the CLAIM the problem, or only the button? The card and the button answer the same
