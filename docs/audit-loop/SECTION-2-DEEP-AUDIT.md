@@ -164,3 +164,67 @@ belongs to the record_payment holder.
 
 **2 findings (1 Medium, 1 High). The High is fixed and sabotage-verified; the Medium is recorded for a
 product decision. Not clean.**
+
+---
+
+## Cycle 3 — the cron dispatcher, and two hypotheses that died
+
+Cycle 3 went at the dispatcher (`/api/cron/dispatch`), which had never been exercised as a running
+server rather than as source. Everything below ran against a real production build (`next start`) on a
+disposable database, with a real 40-character `CRON_SECRET`.
+
+### Findings
+
+None.
+
+### Hypotheses raised and killed by measurement
+
+**H1 — the dispatcher forwards `CRON_SECRET` to a host derived from the request.** It calls
+`run(job, req.nextUrl.origin, process.env.CRON_SECRET!)` and sends `Authorization: Bearer <secret>` to
+that origin. If the request's Host were attacker-chosen, a forged header would redirect the secret.
+
+```bash
+# stand-in on :8199 recording every request it receives
+curl -X POST -H "Host: 127.0.0.1:8199" -H "Authorization: Bearer <secret>" \
+  http://127.0.0.1:3099/api/cron/dispatch          # -> 502, jobs dispatched
+curl -X POST -H "X-Forwarded-Host: 127.0.0.1:8199" -H "Authorization: Bearer <secret>" \
+  http://127.0.0.1:3099/api/cron/dispatch          # -> 502, jobs dispatched
+```
+
+The stand-in received **no request at all** under either header, so `nextUrl.origin` is not derived from
+the attacker-controlled Host on this build and the secret is not redirected. The residual risk is real
+but latent: the target host is still chosen from the incoming request rather than configured, so a proxy
+configuration that trusts `X-Forwarded-Host` would make it exploitable. Recorded as a hardening item, not
+a finding.
+
+**H2 — an unreachable bucket strands the cleanup lease.** The route acquires a lease and opens a run row;
+if the R2 listing fails after that, every later run would answer `cleanup-already-running`.
+
+```js
+// configured-but-unreachable storage: a plausible rotated-credential misconfiguration
+process.env.R2_ENDPOINT = "http://127.0.0.1:9";
+await executeCleanup(deps, true, 24);   // -> throws ECONNREFUSED
+// instrumented the dependencies:
+// acquireLease calls: 0 | startRun calls: 0
+```
+
+The storage listing happens **before** the lease is taken, so the failure leaves nothing behind.
+
+### Also confirmed by running the real endpoint
+
+| Check | Result |
+|---|---|
+| `POST /api/cron/dispatch` with the real secret | 200/502 with an outcome per job; retention ran `ok` |
+| Wrong or short secret | refused (the 32-character floor from S5-14 is enforced) |
+| A forged `Host` / `X-Forwarded-Host` | does not change where the secret is sent |
+| `r2-cleanup` with no storage configured | **500 "Cleanup failed"**, and the run is not recorded anywhere |
+
+That last row is the one thing worth a follow-up: in a deployment that has never had R2 credentials, the
+scheduled cleanup fails every time and the only trace is a log line. That is a **monitoring** gap rather
+than a financial one, it is already on the standing "not verified" list (R2 durability, no log sink), and
+it cannot corrupt money. Recorded here so it is not lost.
+
+### Cycle 3 result
+
+**0 findings. Clean cycle 1 of 2.**
+
