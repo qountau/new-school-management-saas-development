@@ -1,32 +1,79 @@
 import { NextResponse } from "next/server";
-import { pool } from "@/db";
-import { authPool } from "@/db/auth";
+import { Pool } from "pg";
 import { checkAuthDatabaseReadiness,publicReadiness } from "@/lib/auth-db-readiness";
-import {checkDatabaseTargets} from "@/lib/database-target";
-import {mailConfigurationReadiness} from "@/lib/mail-config";
-import {schoolAzamPayEnvironment} from "@/lib/payments/azampay/environment";
-import {storageConfigurationReadiness} from "@/lib/storage/config";
-import {smsConfigurationReadiness,smsDispatchEnabled} from "@/lib/sms/config";
+import { checkDatabaseTargets } from "@/lib/database-target";
+import { mailConfigurationReadiness } from "@/lib/mail-config";
+import { schoolAzamPayEnvironment } from "@/lib/payments/azampay/environment";
+import { storageConfigurationReadiness } from "@/lib/storage/config";
+import { smsConfigurationReadiness,smsDispatchEnabled } from "@/lib/sms/config";
+
+/**
+ * Readiness endpoint.
+ *
+ * It deliberately does NOT import `@/db` or `@/db/auth`. Both throw while their module is
+ * evaluated when their connection string is absent, and those are precisely the failures this
+ * endpoint exists to report: importing them made `/api/health` return the same opaque 500 as every
+ * other route, so the one page an operator opens to find out what is broken was broken too. The
+ * pools are created here instead, from the same environment, and only when there is a URL to give
+ * them. The import-time checks in `src/db/*` continue to guard the application itself.
+ */
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string};
 const configured=(names:string[])=>names.every((name)=>Boolean(process.env[name]?.trim()));
 
+/** A pool that answers `select 1` or throws, created per invocation and closed again. */
+async function probe(connectionString:string|undefined,applicationName:string):Promise<boolean>{
+  if(!connectionString?.trim())return false;
+  const pool=new Pool({connectionString,application_name:applicationName,max:1,connectionTimeoutMillis:5_000,statement_timeout:5_000});
+  try{await pool.query("select 1");return true;}
+  catch{return false;}
+  finally{await pool.end().catch(()=>{});}
+}
+
 /** Read-only, sanitized readiness check. It never runs migrations or returns provider errors. */
 export async function GET(){
   const checks:Record<string,Check>={};
-  try{await pool.query("select 1");checks.application_database={status:"ok"};}
-  catch{checks.application_database={status:"error",code:"connection_failed"};}
+  const databaseUrl=process.env.DATABASE_URL?.trim();
+  const authUrl=process.env.AUTH_DATABASE_URL?.trim();
 
-  const target=checkDatabaseTargets(process.env.DATABASE_URL??"",process.env.AUTH_DATABASE_URL??"",process.env.DATABASE_TARGET_FINGERPRINT?.trim());
-  checks.database_target=target.ok?(target.code==="verified"?{status:"ok"}:{status:"warning",code:"provider_identity_unverified"}):{status:"error",code:target.code};
-  const auth=await checkAuthDatabaseReadiness(pool,authPool,process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime");
-  checks.authentication_database=publicReadiness(auth);
-  if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0,missing_index_count:auth.missingIndexes?.length??0});
+  const appReady=await probe(databaseUrl,"shuledesk-health");
+  checks.application_database=appReady?{status:"ok"}:{status:"error",code:databaseUrl?"connection_failed":"missing"};
+
+  // An absent URL is "missing", not "invalid_configuration": the distinction is what tells an
+  // operator whether to set a variable or to correct one they already set.
+  const target=databaseUrl&&authUrl
+    ? checkDatabaseTargets(databaseUrl,authUrl,process.env.DATABASE_TARGET_FINGERPRINT?.trim())
+    : null;
+  checks.database_target=!target?{status:"error",code:"missing"}
+    :target.ok?(target.code==="verified"?{status:"ok"}:{status:"warning",code:"provider_identity_unverified"})
+    :{status:"error",code:target.code};
+
+  // Readiness is only meaningful against a reachable pair of connections. A missing URL is
+  // reported as such rather than as a table/schema problem, which would send an operator looking
+  // in the wrong place.
+  if(!appReady||!authUrl){
+    checks.authentication_database={status:"error",code:!authUrl?"missing":"connection_failed"};
+    console.error("[health] auth database readiness skipped",{code:checks.authentication_database.code});
+  }else{
+    const appPool=new Pool({connectionString:databaseUrl,application_name:"shuledesk-health",max:1,connectionTimeoutMillis:5_000,statement_timeout:5_000});
+    const authPool=new Pool({connectionString:authUrl,application_name:"shuledesk-health-auth",max:1,connectionTimeoutMillis:5_000,statement_timeout:5_000});
+    try{
+      const auth=await checkAuthDatabaseReadiness(appPool,authPool,process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime");
+      checks.authentication_database=publicReadiness(auth);
+      if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0,missing_index_count:auth.missingIndexes?.length??0});
+    }catch{
+      checks.authentication_database={status:"error",code:"readiness_probe_failed"};
+    }finally{
+      await Promise.all([appPool.end().catch(()=>{}),authPool.end().catch(()=>{})]);
+    }
+  }
 
   // UPLOAD_INTENT_SECRET is part of the runtime contract: without it no document can
   // be filed at all (Section 3 hardening removed the BETTER_AUTH_SECRET fallback).
-  const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","UPLOAD_INTENT_SECRET","APP_URL"]);
+  // DB_APP_ROLE belongs here: src/lib/db.ts refuses to start in production without it, so a
+  // deployment missing it cannot serve a single page.
+  const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","UPLOAD_INTENT_SECRET","APP_URL","DB_APP_ROLE"]);
   checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
   // C15-05: every /api/cron/* route answers 503 without CRON_SECRET, and `dispatch` needs it to
   // reach the two destructive jobs. A deployment missing it looks perfectly healthy from the
