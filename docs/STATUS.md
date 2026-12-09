@@ -1,5 +1,9 @@
 # ShuleDesk current status
 
+**V1 launched / closed 2026-12-08** — `master` @ `0fa953d` (PR #68), all six CI jobs green. The
+audit programme is complete; see `docs/audit-loop/V1-CONSOLIDATED-LEDGER.md` §8 and, for
+per-school setup, `docs/operations/ONBOARDING_CHECKLIST.md`.
+
 Last repository verification: 2026-12-02. Runtime architecture: Next.js 16, Node.js 22, Neon PostgreSQL, self-managed Better Auth, Kysely/SQL, private Cloudflare R2, Vercel and GitHub Actions. `db/migrations` is the only schema source.
 
 | Area | Code/local status | Production status |
