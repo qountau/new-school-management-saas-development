@@ -1,5 +1,18 @@
 # V1 — consolidated audit ledger
 
+> ## STATUS: LAUNCHED / CLOSED
+>
+> **V1 closed on 2026-12-08.** `master` @ merge commit **`0fa953d`** (PR **#68**,
+> `S4-06` bursar scoping). Branch CI run `48183026585` and post-merge `master` CI run
+> `48185216099` are green on all six jobs. The audit programme below is finished; the project
+> moves to **Operations and Customer Success**, which is why this ledger is closed rather than
+> extended. See **§8. Close-out** for the state being handed over, and
+> [`ONBOARDING_CHECKLIST.md`](../operations/ONBOARDING_CHECKLIST.md) for the operational handover.
+>
+> What "closed" claims is narrow and deliberate: every finding below was proved and re-run, and
+> the gates in §4 pass. It does **not** claim that every state is proven — §5 still lists what is
+> unproven, and it is still true. A closed ledger is not a clean ledger.
+
 This is the closing ledger for the V1 project. It is written so that a reader can tell **what was
 measured, on what, and what remains unproven** — not so that it reads green.
 
@@ -127,18 +140,29 @@ closing sweep, not by a section round.
 | --- | --- |
 | `npm run typecheck` | pass |
 | `npm run lint` | pass |
-| `npm test` (unit) | 527 / 527 |
-| `npm run test:db` | 936 / 936 |
-| `npm run test:auth` | 36 / 36 |
+| `npm run build` | pass |
+| `npm test` (unit) | **527 / 527** |
+| `npm run test:db` | **954 / 954** |
+| `npm run test:auth` | **36 / 36** |
 | `npm run test:storage` | 26 / 26 |
-| `npm run test:migrations` | 39 base + 127 upgrade, canonical contract, idempotent re-run |
+| `npm run test:concurrency` | 3 / 3 |
+| `npm run test:migrations` | 39 base + **128** upgrade, canonical contract, idempotent re-run |
 | `npm run test:migrations:populated` | 2 scenarios, 13 row classes preserved, 8 invariants |
 | `npm run check:rls` | pass |
 | `npm run audit:rls` | pass |
-| `npm run build` | pass |
 
-All gates were re-run **after** the Sweep 2 migration and the Sweep 3 changes landed, not before.
-CI run `48163824399` confirms all of them on the pushed head, plus 31/31 browser acceptance.
+**Re-measured at close, on one database, after the last migration (`20261209000001`).** The
+numbers moved from the Sweep-3-era table above as the closing work landed: the DB suite from
+936 to 954 (the 18 new bursar tests), unit unchanged at 527, and the upgrade set from 127 to 128.
+CI run `48183026585` (branch) and `48185216099` (`master`, @`0fa953d`) confirm all six jobs on the
+merged head, including 31/31 browser acceptance.
+
+A note on how to run these, because it cost time at close: `DATABASE_URL` **and**
+`RUNTIME_DATABASE_URL`/`AUTH_DATABASE_URL` must point at the **same** database, and that database
+needs the Better Auth stack. Pointing `DATABASE_URL` at a fresh scratch database while the other
+two still name the dev database makes the auth and export suites fail with
+`AUTH_DATABASE_URL target validation failed: different_database` — a harness error that reads
+exactly like a product regression. The 36/36 auth figure above is only reproducible that way.
 
 One defect found while closing the CI loop is worth naming here because it was in the product and
 not in a test: the pupil profile called `studentGuardians()` and `studentDocuments()` unguarded,
@@ -179,8 +203,10 @@ This ledger would be dishonest without this section.
    reporting it as a product defect. The one real product defect — a pupil profile that crashed
    for every non-privileged role — was hidden behind them, and was only found once the browser job
    could name what it saw.
-5. **`master` is not updated.** The work is on `arena/d5b46d4e-new-school-management-saas-dev`;
-   merging to `master` is a user-side action (see §6).
+5. ~~`master` is not updated.~~ **Resolved at close.** PR #68 merged to `master` at
+   `2026-12-08T23:17:24Z`, merge commit `0fa953d`; post-merge CI run `48185216099` is green on all
+   six jobs. The branch `arena/d5b46d4e-new-school-management-saas-dev` is fully contained in
+   `master`.
 6. **`S4-06` is decided, and only half of it is built.** The owner's decision: a headmaster and
    admin may see every pupil; a **teacher only the pupils of their assigned classes**; a
    **bursar/accountant only pupils with financial records**; and a bursar who also teaches sees
@@ -222,12 +248,14 @@ This ledger would be dishonest without this section.
 
 ## 6. What the user must do
 
-- **Merge to `master`.** The branch is pushed; the merge was blocked on credentials in this
-  sandbox and is a one-line action on your side.
-- **CI has run and is green** on `52ac9bb` (run `48163824399`). The local table and CI now agree;
-  where they disagreed earlier, the local run was right about the code and wrong about the
-  environment: three database tests passed here only because this sandbox had a database, extra
-  rows, and a `C` collation.
+- ~~**Merge to `master`.**~~ **Done** — PR #68, merge commit `0fa953d` (see §8).
+- ~~**CI has run and is green on `52ac9bb`.**~~ Superseded: green on the merged head
+  `0fa953d`, runs `48183026585` (branch) and `48185216099` (`master`). Where the local table and
+  CI disagreed earlier, the local run was right about the code and wrong about the environment:
+  tests passed only because this sandbox had a database, extra rows, and a `C` collation.
+- **What remains is owner verification, not engineering** — Neon target, SMTP/R2/provider checks,
+  Vercel access, and a restore rehearsal. Those are named in §5 and §8 and in `docs/STATUS.md`;
+  they are not defects this ledger can close.
 - ~~Decide `S4-06`~~ — decided by the owner; see §5.6. Both halves are now built and passing.
 
 ## 6a. Report card, remarks, grading scales, signatures
@@ -260,3 +288,61 @@ node --import tsx tests/sabotage/signature-guard.sabotage.mjs
 node --import tsx tests/audit/sweep-3-grading-edges.mjs
 node --import tsx tests/audit/sweep-3-sabotage.mjs
 ```
+
+## 8. Close-out
+
+**Closed: 2026-12-08.** This section is the handover record. It is written in the same spirit as
+the rest of the ledger: what is true, what was done to prove it, and what it does not claim.
+
+### 8.1 The launch
+
+| item | value |
+| --- | --- |
+| final change | `S4-06` accountant half — `20261209000001_bursar_sees_only_billed_students.sql` |
+| PR | **#68**, merged `2026-12-08T23:17:24Z` |
+| merge commit on `master` | **`0fa953d`** |
+| branch CI | run `48183026585` — six jobs green |
+| post-merge `master` CI | run `48185216099` — six jobs green |
+| gates | see the re-measured table in §4 |
+
+### 8.2 What was handed over
+
+| artefact | what it is for |
+| --- | --- |
+| [`ONBOARDING_CHECKLIST.md`](../operations/ONBOARDING_CHECKLIST.md) | the school-level setup order, role by role, and the sharp edges that look like bugs |
+| `docs/operations/` | infrastructure runbooks: migrations, backups, scheduled jobs, alert routing, Vercel runtime, payment reconciliation |
+| `docs/FRESH-START.md` | provisioning a tenant: Neon, Better Auth, R2, first owner |
+| `docs/STATUS.md` | what is built versus what the owner must verify |
+| this ledger + `V1-REPORT-CARD-REMARKS-GRADING-SIGNOFF.md` | what was measured, and what a signature does not claim |
+
+### 8.3 The closing lesson
+
+The two defects that mattered most in the final stretch were found by **writing the test first**,
+not by reading code:
+
+- `S4-06`'s first draft reused `is_teaching_only`'s role list — which lists `accountant` — so a
+  **bursar who also taught matched no branch and saw every pupil in the school**. The owner's own
+  statement of the rule ("a bursar who also teaches sees only their assigned classes") is what the
+  test encoded, and it failed on the first run.
+- Narrowing the pupil scope without also narrowing `finance_scope()` would have left invoices
+  readable with a **blank payer name** on every finance screen. The invariant that caught it was
+  one line — *rows visible == rows whose pupil name is readable* — and it is now a permanent test.
+
+Neither was visible in a code review of either function. Both were obvious the moment the
+behaviour was measured as the role that experiences it.
+
+### 8.4 What is still not true
+
+- §5 stands in full. Closure does not mean every state is proven; it means every **known** defect
+  was proved, fixed and re-run, and the gates pass on the merged head.
+- `FI-02` remains **documented-latent**: the release journey names a report-card step the product
+  does not have.
+- Release remains **READY AFTER LISTED OWNER ACTIONS** per `docs/STATUS.md` — provider, Neon role,
+  Vercel and restore verification are owner actions, not code.
+
+### 8.5 Standing down
+
+The audit programme is **complete**. No further audit cycles are opened from this ledger. Work
+continues under **Operations and Customer Success**: onboarding, support, and the operational
+runbooks. A future finding that is a *product defect* should be recorded as a new finding with its
+own reproduction, in the same shape as §1 — not appended here.
