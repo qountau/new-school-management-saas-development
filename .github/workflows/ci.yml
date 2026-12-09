@@ -259,6 +259,32 @@ jobs:
         with: {node-version: 22, cache: npm}
       - run: npm ci
       - run: npm run build
+      - name: Configuration gate answers legibly when configuration is absent
+        shell: bash
+        run: |
+          # The production failure that motivated src/proxy.ts: with the database variables
+          # missing, every route answered the host's opaque error page and named no variable.
+          # Assert the gate turns that into a 503 that says what is wrong - and that /api/health
+          # still answers JSON, because a gate that also hid the diagnostic would be useless.
+          set -euo pipefail
+          env -u DATABASE_URL -u AUTH_DATABASE_URL -u BETTER_AUTH_SECRET -u UPLOAD_INTENT_SECRET \
+              -u APP_URL -u DB_APP_ROLE -u AUTH_DB_ROLE -u AUTH_DB_SCHEMA \
+              npx next start --port 3201 > /tmp/unconfigured.log 2>&1 &
+          server=$!
+          for _ in $(seq 1 40); do curl -sf -o /dev/null http://127.0.0.1:3201/api/health && break; sleep 0.5; done
+          status=$(curl -s -o /tmp/page.html -w '%{http_code}' http://127.0.0.1:3201/dashboard)
+          health=$(curl -s -o /tmp/health.json -w '%{http_code}' http://127.0.0.1:3201/api/health)
+          head=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3201/)
+          kill "$server" 2>/dev/null || true
+          test "$status" = "503" || { echo "::error::the gate answered $status, expected 503"; cat /tmp/page.html | head -20; exit 1; }
+          test "$head" = "503" || { echo "::error::the gate answered $head for /, expected 503"; exit 1; }
+          grep -q "This deployment is not configured yet" /tmp/page.html || { echo "::error::the gate did not render its page"; exit 1; }
+          grep -q "DATABASE_URL" /tmp/page.html || { echo "::error::the gate did not name the missing variable"; exit 1; }
+          test "$health" = "503" || { echo "::error::/api/health answered $health, expected 503 JSON"; exit 1; }
+          grep -q "required_configuration_missing" /tmp/health.json || { echo "::error::/api/health did not name the reason"; cat /tmp/health.json; exit 1; }
+          # The one thing the page must never contain is a configured value.
+          if grep -qE "postgres(ql)?://" /tmp/page.html; then echo "::error::a connection string reached the configuration page"; exit 1; fi
+          echo "gate verified: 503 + legible page + JSON health, no values exposed"
 
   required-checks:
     name: Required checks

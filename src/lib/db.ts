@@ -1,6 +1,7 @@
 import "server-only";
 import pg, { type PoolClient, type QueryResultRow } from "pg";
 import { pool } from "@/db";
+import { APP_ROLE_PATTERN, DEFAULT_APP_ROLE } from "@/lib/config/issues";
 
 // Return SQL `date` columns as plain "YYYY-MM-DD" strings (no timezone drift).
 // NUMERIC stays a string: money is never converted to a float in the data layer.
@@ -15,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Leave unset ONLY while the write paths listed by `npm run audit:rls` are being migrated (docs/SECURITY-ROLLOUT.md).
  */
 const configuredRole = process.env.DB_APP_ROLE?.trim() || null;
-if (configuredRole && !/^[a-z_][a-z0-9_]{0,62}$/.test(configuredRole)) {
+if (configuredRole && !APP_ROLE_PATTERN.test(configuredRole)) {
   throw new Error("[FATAL] DB_APP_ROLE is not a valid unquoted PostgreSQL role name");
 }
 const APP_ROLE = configuredRole;
@@ -27,7 +28,7 @@ if (!APP_ROLE && process.env.NODE_ENV === "production") {
   throw new Error(
     "[FATAL] DB_APP_ROLE is not set or invalid. " +
     "Row-level security cannot be bypassed in production. " +
-    "Set DB_APP_ROLE=authenticated in your Vercel environment variables."
+    `Set DB_APP_ROLE=${DEFAULT_APP_ROLE} in your Vercel environment variables.`
   );
 }
 
