@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Pool } from "pg";
 import { checkAuthDatabaseReadiness,publicReadiness } from "@/lib/auth-db-readiness";
+import { REQUIRED_RUNTIME_VARIABLES } from "@/lib/config/issues";
 import { checkDatabaseTargets } from "@/lib/database-target";
 import { mailConfigurationReadiness } from "@/lib/mail-config";
 import { schoolAzamPayEnvironment } from "@/lib/payments/azampay/environment";
@@ -19,7 +20,9 @@ import { smsConfigurationReadiness,smsDispatchEnabled } from "@/lib/sms/config";
  */
 
 export const dynamic="force-dynamic";
-type Check={status:"ok"|"error"|"warning";code?:string};
+type Check={status:"ok"|"error"|"warning";code?:string;missing?:string[];expected_role?:string};
+/** Names only. A value must never reach this response, which is unauthenticated. */
+const missingOf=(names:readonly string[])=>names.filter((name)=>!process.env[name]?.trim());
 const configured=(names:string[])=>names.every((name)=>Boolean(process.env[name]?.trim()));
 
 /** A pool that answers `select 1` or throws, created per invocation and closed again. */
@@ -59,8 +62,17 @@ export async function GET(){
     const appPool=new Pool({connectionString:databaseUrl,application_name:"shuledesk-health",max:1,connectionTimeoutMillis:5_000,statement_timeout:5_000});
     const authPool=new Pool({connectionString:authUrl,application_name:"shuledesk-health-auth",max:1,connectionTimeoutMillis:5_000,statement_timeout:5_000});
     try{
-      const auth=await checkAuthDatabaseReadiness(appPool,authPool,process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime");
+      const expectedAuthRole=process.env.AUTH_DB_ROLE?.trim()||"better_auth_runtime";
+      const auth=await checkAuthDatabaseReadiness(appPool,authPool,expectedAuthRole);
       checks.authentication_database=publicReadiness(auth);
+      // For `role_membership`, say which role AUTH_DB_ROLE expects, because that failure is
+      // otherwise ambiguous: the login may be exactly the right role and still be a member of one
+      // it should not be, so "role_membership" alone sends an operator to re-check a username that
+      // is already correct.
+      // Not added elsewhere: `wrong_login` already names the problem, and several codes return
+      // before the probe has verified the login is a safe, non-privileged role at all. The shape of
+      // each code is pinned by tests/auth/health-route.test.mjs, which is an audit contract.
+      if(auth.code==="role_membership")checks.authentication_database.expected_role=expectedAuthRole;
       if(!auth.ok)console.error("[health] auth database readiness failed",{category:auth.code,missing_table_count:auth.missingTables?.length??0,missing_column_count:auth.missingColumns?.length??0,missing_index_count:auth.missingIndexes?.length??0});
     }catch{
       checks.authentication_database={status:"error",code:"readiness_probe_failed"};
@@ -72,9 +84,13 @@ export async function GET(){
   // UPLOAD_INTENT_SECRET is part of the runtime contract: without it no document can
   // be filed at all (Section 3 hardening removed the BETTER_AUTH_SECRET fallback).
   // DB_APP_ROLE belongs here: src/lib/db.ts refuses to start in production without it, so a
-  // deployment missing it cannot serve a single page.
-  const runtime= configured(["DATABASE_URL","AUTH_DATABASE_URL","BETTER_AUTH_SECRET","UPLOAD_INTENT_SECRET","APP_URL","DB_APP_ROLE"]);
-  checks.runtime_configuration=runtime?{status:"ok"}:{status:"error",code:"required_configuration_missing"};
+  // deployment missing it cannot serve a single page. The list is shared with the configuration
+  // gate (src/lib/config/issues.ts) so the two cannot drift, and the response NAMES what is
+  // missing: "required_configuration_missing" alone sent an operator comparing two lists by eye.
+  const missingRuntime=missingOf(REQUIRED_RUNTIME_VARIABLES);
+  checks.runtime_configuration=missingRuntime.length
+    ? {status:"error",code:"required_configuration_missing",missing:missingRuntime}
+    : {status:"ok"};
   // C15-05: every /api/cron/* route answers 503 without CRON_SECRET, and `dispatch` needs it to
   // reach the two destructive jobs. A deployment missing it looks perfectly healthy from the
   // outside while running no scheduled work at all. Reported as a warning, not an outage: a
