@@ -157,6 +157,18 @@ test("CFG-12b the required set is shared, so the endpoint and the gate cannot dr
   }
 });
 
+test("CFG-12c a vague target warning names the variable it is actually about", () => {
+  // `provider_identity_unverified` covered both "no fingerprint" and "cannot verify because a URL
+  // will not parse". Adding a fingerprint does not fix the second, and an operator who sets one
+  // that is already set loses a deploy cycle to learn nothing.
+  const route = read("src/app/api/health/route.ts");
+  assert.match(route, /\["DATABASE_TARGET_FINGERPRINT"\]/, "the warning does not name the fingerprint variable");
+  // A malformed URL must NOT be reported as missing: the variable exists and needs correcting.
+  // The invalid_configuration branch must not carry a `missing` field.
+  const invalid = route.slice(route.indexOf("invalid_configuration"), route.indexOf("invalid_configuration") + 120);
+  assert.ok(!invalid.includes("missing"), "a malformed URL is reported as something it is not");
+});
+
 test("CFG-13 the rendered page names the variables and shows no value", () => {
   const report = inspectRuntimeConfiguration({ NODE_ENV: "production", DATABASE_URL: "postgresql://app:S3CRETVALUE@h.example.com/school" });
   assert.equal(report.ready, false);
