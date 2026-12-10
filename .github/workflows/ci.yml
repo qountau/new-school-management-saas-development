@@ -286,6 +286,56 @@ jobs:
           if grep -qE "postgres(ql)?://" /tmp/page.html; then echo "::error::a connection string reached the configuration page"; exit 1; fi
           echo "gate verified: 503 + legible page + JSON health, no values exposed"
 
+  vercel-production:
+    name: Production deployment is built from master
+    # The failure this catches, measured: every master merge commit from c08d15c onwards carried NO
+    # Vercel check-run, while every PR head commit did. Production was serving a build older than
+    # the fixes merged to master, so /api/health kept reporting a variable problem that had already
+    # been fixed. Nothing anywhere said so — a green CI run, a green deployment, and a stale site.
+    #
+    # Run on master only, and never fail someone's pull request for it: a PR cannot control which
+    # Vercel project builds the branch. This is a production gate, not a code-review gate.
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Vercel must report a check on this commit
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const sha = context.sha;
+            const runs = await github.paginate(github.rest.checks.listForRef, {
+              ...context.repo, ref: sha, per_page: 100,
+            });
+            const vercel = runs.filter((r) => /vercel/i.test(`${r.app?.slug ?? ""} ${r.name ?? ""}`));
+            const short = sha.slice(0, 7);
+            if (vercel.length === 0) {
+              core.setFailed(
+                `Production is not being built from this commit (${short}). Vercel reported no ` +
+                `check-run for it, so whatever the domain is serving was built from an older ` +
+                `revision — and no fix merged after that build can be live.\n\n` +
+                `Check, in this order:\n` +
+                `  1. Vercel -> Project -> Settings -> Git -> Production Branch (must be master)\n` +
+                `  2. Vercel -> Settings -> Git -> Ignored Build Step (empty, or a script that exits 1)\n` +
+                `  3. Whether the Git integration is still installed on this repository\n\n` +
+                `Then deploy the current head explicitly: npx vercel --prod`
+              );
+              return;
+            }
+            const failed = vercel.filter((r) => r.conclusion && !["success", "neutral", "skipped"].includes(r.conclusion));
+            if (failed.length > 0) {
+              core.setFailed(
+                `Vercel reported ${failed.length} unsuccessful deployment check(s) for ${short}: ` +
+                failed.map((r) => `${r.name}=${r.conclusion}`).join(", ")
+              );
+              return;
+            }
+            core.info(`Vercel reported ${vercel.length} check(s) for ${short}: ` +
+              vercel.map((r) => `${r.name}=${r.conclusion ?? r.status}`).join(", "));
+
   required-checks:
     name: Required checks
     if: always()
