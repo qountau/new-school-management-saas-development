@@ -21,6 +21,8 @@ import { smsConfigurationReadiness,smsDispatchEnabled } from "@/lib/sms/config";
 
 export const dynamic="force-dynamic";
 type Check={status:"ok"|"error"|"warning";code?:string;missing?:string[];expected_role?:string};
+/** Drops undefined fields so the JSON shape of an unaffected check cannot change. */
+const check=(value:Check):Check=>Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined)) as Check;
 /** Names only. A value must never reach this response, which is unauthenticated. */
 const missingOf=(names:readonly string[])=>names.filter((name)=>!process.env[name]?.trim());
 const configured=(names:string[])=>names.every((name)=>Boolean(process.env[name]?.trim()));
@@ -41,16 +43,25 @@ export async function GET(){
   const authUrl=process.env.AUTH_DATABASE_URL?.trim();
 
   const appReady=await probe(databaseUrl,"shuledesk-health");
-  checks.application_database=appReady?{status:"ok"}:{status:"error",code:databaseUrl?"connection_failed":"missing"};
+  checks.application_database=check(appReady?{status:"ok"}:{status:"error",code:databaseUrl?"connection_failed":"missing",missing:databaseUrl?undefined:["DATABASE_URL"]});
 
   // An absent URL is "missing", not "invalid_configuration": the distinction is what tells an
   // operator whether to set a variable or to correct one they already set.
   const target=databaseUrl&&authUrl
     ? checkDatabaseTargets(databaseUrl,authUrl,process.env.DATABASE_TARGET_FINGERPRINT?.trim())
     : null;
-  checks.database_target=!target?{status:"error",code:"missing"}
-    :target.ok?(target.code==="verified"?{status:"ok"}:{status:"warning",code:"provider_identity_unverified"})
-    :{status:"error",code:target.code};
+  // `provider_identity_unverified` used to cover two different situations — no fingerprint
+  // configured at all, and a fingerprint that cannot be checked because a URL will not parse —
+  // and a variable cannot be added to fix the second. Name the variable instead: an operator who
+  // sets a fingerprint that is already set learns nothing and loses a deploy cycle.
+  // `missing` is only ever used for a variable that is genuinely absent; a malformed URL is
+  // `invalid_configuration`, and saying it is "missing" would send someone to create a variable
+  // they already have.
+  const configuredFingerprint=process.env.DATABASE_TARGET_FINGERPRINT?.trim();
+  checks.database_target=check(!target?{status:"error",code:"missing",missing:["DATABASE_URL","AUTH_DATABASE_URL"].filter((name)=>!process.env[name]?.trim())}
+    :!target.ok?{status:"error",code:target.code}
+    :target.code==="verified"?{status:"ok"}
+    :{status:"warning",code:"provider_identity_unverified",missing:configuredFingerprint?["DATABASE_URL","AUTH_DATABASE_URL"]:["DATABASE_TARGET_FINGERPRINT"]});
 
   // Readiness is only meaningful against a reachable pair of connections. A missing URL is
   // reported as such rather than as a table/schema problem, which would send an operator looking
