@@ -41,6 +41,23 @@ export const DEFAULT_AUTH_ROLE = "better_auth_runtime" as const;
 /** Better Auth refuses to sign a token with a shorter secret. Mirrored from src/lib/better-auth.ts. */
 export const MIN_AUTH_SECRET_LENGTH = 32;
 
+/**
+ * The variables that must be present for the deployment to serve anything at all.
+ *
+ * Derived from the same inspection the gate runs, so this list cannot drift from the gate. Consumed
+ * by `/api/health` so that a `required_configuration_missing` answer names the variable rather than
+ * leaving an operator to compare a list by eye — which is how a missing `DB_APP_ROLE` and a missing
+ * `APP_URL` both presented as the same opaque code.
+ */
+export const REQUIRED_RUNTIME_VARIABLES = [
+  "DATABASE_URL",
+  "AUTH_DATABASE_URL",
+  "BETTER_AUTH_SECRET",
+  "UPLOAD_INTENT_SECRET",
+  "APP_URL",
+  "DB_APP_ROLE",
+] as const;
+
 export type ConfigIssue = {
   /** The environment variable an operator must change. Never its value. */
   variable: string;
@@ -92,6 +109,13 @@ export function inspectRuntimeConfiguration(env: Env = process.env): ConfigRepor
       message: `BETTER_AUTH_SECRET is shorter than ${MIN_AUTH_SECRET_LENGTH} characters.`,
       remedy: "Replace it with a random value of at least 32 characters, then redeploy.",
     });
+  }
+
+  // Part of the runtime contract: without it no document can be filed at all (the
+  // BETTER_AUTH_SECRET fallback was removed in Section 3 hardening). Not fatal at boot, but it
+  // belongs in the same answer — "which settings are missing" should not take two endpoints.
+  if (!read("UPLOAD_INTENT_SECRET")) {
+    issues.push(unset("UPLOAD_INTENT_SECRET", "Set a random secret for document upload intents, then redeploy."));
   }
 
   const appUrl = read("APP_URL");

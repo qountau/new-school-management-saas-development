@@ -14,7 +14,7 @@
 import "../storage/register.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectRuntimeConfiguration } from "../../src/lib/config/issues.ts";
+import { inspectRuntimeConfiguration, REQUIRED_RUNTIME_VARIABLES } from "../../src/lib/config/issues.ts";
 import { readFileSync } from "node:fs";
 import { renderConfigurationDocument } from "../../src/lib/config/page.ts";
 
@@ -27,6 +27,7 @@ const COMPLETE_PRODUCTION_ENV = {
   BETTER_AUTH_SECRET: "x".repeat(32),
   APP_URL: "https://school.example.com",
   DB_APP_ROLE: "authenticated",
+  UPLOAD_INTENT_SECRET: "u".repeat(32),
 };
 const withEnv = (overrides = {}) => ({ ...COMPLETE_PRODUCTION_ENV, ...overrides });
 const issuesOf = (report) => (report.ready ? [] : report.issues);
@@ -42,7 +43,7 @@ test("CFG-02 every missing required variable is reported at once, not one at a t
   // up redeploying five times to learn five facts.
   const report = inspectRuntimeConfiguration({ NODE_ENV: "production" });
   assert.equal(report.ready, false);
-  assert.deepEqual(variablesOf(report).sort(), ["APP_URL", "AUTH_DATABASE_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "DB_APP_ROLE"]);
+  assert.deepEqual(variablesOf(report).sort(), ["APP_URL", "AUTH_DATABASE_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "DB_APP_ROLE", "UPLOAD_INTENT_SECRET"]);
   for (const issue of report.issues) assert.equal(issue.code, "missing");
 });
 
@@ -116,6 +117,7 @@ test("CFG-11 development is not gated on the production-only role rules", () => 
     AUTH_DATABASE_URL: "postgresql://local:local@127.0.0.1:5432/school",
     BETTER_AUTH_SECRET: "x".repeat(32),
     APP_URL: "http://localhost:3000",
+    UPLOAD_INTENT_SECRET: "u".repeat(32),
   });
   assert.deepEqual(report, { ready: true });
 });
@@ -134,6 +136,24 @@ test("CFG-12 no configured VALUE ever appears in an issue, a code or a message",
   const serialized = JSON.stringify(report);
   for (const forbidden of ["S3CRETONE", "S3CRETTWO", "db-one.example.com", "db-two.example.com", "postgresql://"]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
+  }
+});
+
+test("CFG-12b the required set is shared, so the endpoint and the gate cannot drift", () => {
+  // /api/health now reads this list instead of restating it. The incident that motivated it: an
+  // operator had every variable they knew about, saw only "required_configuration_missing", and
+  // compared two lists by eye. The response names what is missing now.
+  const route = read("src/app/api/health/route.ts");
+  assert.match(route, /REQUIRED_RUNTIME_VARIABLES/, "the health route restates the required list instead of sharing it");
+  assert.match(route, /missing:missingRuntime/, "the health route does not name the missing variables");
+  assert.deepEqual([...REQUIRED_RUNTIME_VARIABLES].sort(), [
+    "APP_URL", "AUTH_DATABASE_URL", "BETTER_AUTH_SECRET", "DATABASE_URL", "DB_APP_ROLE", "UPLOAD_INTENT_SECRET",
+  ]);
+  // Every one of them must actually make the gate fail, or the list means nothing.
+  for (const name of REQUIRED_RUNTIME_VARIABLES) {
+    const report = inspectRuntimeConfiguration(withEnv({ [name]: "" }));
+    assert.equal(report.ready, false, `${name} is listed as required but the gate accepts its absence`);
+    assert.ok(variablesOf(report).includes(name), `${name} is missing but not reported`);
   }
 });
 
