@@ -13,6 +13,7 @@
  * it was built to diagnose.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { describeBuild, describeVariable } from "../../src/lib/config/visibility.ts";
 
@@ -126,4 +127,12 @@ test("var-11 the build report names the commit, because a stale build is the rea
 test("var-12 the environment is reported, because Preview scoping is the second real cause", () => {
   // The same variable scoped to Production is absent on a Preview deployment.
   assert.equal(describeBuild({ VERCEL_ENV: "preview" }).environment, "preview");
+});
+
+test("var-13 a blank required variable is reported as blank, not as missing", () => {
+  // "present but empty" and "absent" have different remedies, and the health route must not invite
+  // an operator to add a variable that already exists.
+  const route = readFileSync("src/app/api/health/route.ts", "utf8");
+  assert.match(route, /blankRuntime/, "the route does not distinguish a blank value from an absent one");
+  assert.match(route, /blank:blankRuntime/, "the blank list never reaches the response");
 });

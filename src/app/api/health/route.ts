@@ -98,9 +98,16 @@ export async function GET(){
   // deployment missing it cannot serve a single page. The list is shared with the configuration
   // gate (src/lib/config/issues.ts) so the two cannot drift, and the response NAMES what is
   // missing: "required_configuration_missing" alone sent an operator comparing two lists by eye.
-  const missingRuntime=missingOf(REQUIRED_RUNTIME_VARIABLES);
-  checks.runtime_configuration=missingRuntime.length
-    ? {status:"error",code:"required_configuration_missing",missing:missingRuntime}
+  const blankRuntime=REQUIRED_RUNTIME_VARIABLES.filter((name)=>process.env[name]!==undefined&&!process.env[name]?.trim());
+  // Absent and blank are disjoint: a value that exists and is empty is "blank", never "missing".
+  const missingRuntime=REQUIRED_RUNTIME_VARIABLES.filter((name)=>process.env[name]===undefined);
+  // A required variable that is SET but blank is a different fault from one that is absent, and
+  // only the second is fixed by adding a variable. Reporting both as "missing" is how an operator
+  // spends a deploy cycle adding something they already have. VARCHAR is an eslint-proof nod to
+  // the Vercel dashboard, where a value can look present and be an empty string.
+  checks.runtime_configuration=missingRuntime.length||blankRuntime.length
+    ? {status:"error",code:"required_configuration_missing",missing:missingRuntime,
+       ...(blankRuntime.length?{blank:blankRuntime}:{})}
     : {status:"ok"};
   // C15-05: every /api/cron/* route answers 503 without CRON_SECRET, and `dispatch` needs it to
   // reach the two destructive jobs. A deployment missing it looks perfectly healthy from the
