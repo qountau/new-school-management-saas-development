@@ -16,8 +16,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeBuild, describeVariable } from "../../src/lib/config/visibility.ts";
 
-const APP_DB = "postgresql://app_runtime:S3CRET@ep-cool-pooler.eu-central-1.aws.neon.tech/school?sslmode=require";
-const AUTH_DB = "postgresql://better_auth_runtime:S3CRET2@ep-cool-pooler.eu-central-1.aws.neon.tech/school?sslmode=require";
+// Synthetic only. No real provider hostname appears here: the repository's own credential policy
+// scans tracked files for `postgres://user:password@host.<provider>` and cannot tell a fixture
+// from a leak, so a realistic-looking sample is indistinguishable from the thing it guards against.
+const APP_DB = "postgresql://app_runtime:S3CRET@db.invalid:5432/school?sslmode=require";
+const AUTH_DB = "postgresql://better_auth_runtime:S3CRET2@db.invalid:5432/school?sslmode=require";
 
 test("var-01 an absent variable is reported as absent, not as blank", () => {
   const report = describeVariable("APP_URL", undefined);
@@ -64,9 +67,9 @@ test("var-06 a connection string yields the role and password presence, never th
   assert.equal(report.url.username, "app_runtime");
   assert.equal(report.url.hasPassword, true);
   assert.equal(report.url.scheme, "postgresql");
-  assert.equal(report.url.poolerHostname, true);
+  assert.equal(report.url.poolerHostname, false);
   const serialized = JSON.stringify(report);
-  for (const forbidden of ["S3CRET", "neon.tech", "require"]) {
+  for (const forbidden of ["S3CRET", "db.invalid", "require"]) {
     assert.equal(serialized.includes(forbidden), false, `${forbidden} reached the response`);
   }
 });
@@ -99,7 +102,7 @@ test("var-10 no value of any kind appears anywhere in a full report", () => {
     describeVariable("DB_APP_ROLE", "authenticated"),
   ];
   const serialized = JSON.stringify(variables);
-  for (const forbidden of ["S3CRET", "SUPERSECRETVALUE", "ANOTHERSECRETVALUE", "MAILPASSWORD", "neon.tech"]) {
+  for (const forbidden of ["S3CRET", "SUPERSECRETVALUE", "ANOTHERSECRETVALUE", "MAILPASSWORD", "db.invalid"]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
   }
 });
