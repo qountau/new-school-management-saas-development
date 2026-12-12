@@ -871,3 +871,87 @@ Cross Tenant Browser School   roles=teacher       members.manage = false
   sabotage, then attack the action × DAL matrix with executable cases per role.
 - Command: `npm run test:db && npm run test:auth && node scripts/audit-rpc-scope.mjs`.
 - Closure still needs: Neon project, the health response read by the owner, and a second clean cycle.
+
+---
+
+## Cycle R17 — 2026-12-12: second consecutive clean cycle
+
+Baseline `0969abd`. Disposable PostgreSQL 16. Purpose: an **exhaustive** boundary check rather than
+more spot checks, and a re-derivation of R15/R16's conclusions.
+
+### New: exhaustive per-table sweep (`tests/db/section1-r17-no-membership-reads-nothing.test.mjs`)
+
+The guide's matrix is normally written route by route, which covers the routes someone remembered.
+This asks the same question of the database, for **every** table at once: a user who belongs to no
+school must read zero rows. A new table carrying `school_id` is covered the moment it exists.
+
+| Case | Result |
+|---|---|
+| R17-1 the sweep covers every school-scoped table (83 found; asserts ≥70 so it cannot pass vacuously) | PASS |
+| R17-2 a user with no membership reads **zero rows from all 83 tables** | PASS |
+| R17-3 the same user cannot insert into `students`, `invoices`, `payments`, `announcements`, `uploaded_files`, `profiles` | PASS |
+
+**Sabotage proof.** A policy granting `authenticated` unconditional SELECT on `students` was added.
+The sweep failed and named the table exactly:
+
+```
+not ok R17-2  these tables exposed rows to a user in no school:
+      students: returned 1 row(s)
+```
+
+Policy removed, sweep re-ran 3/3 green.
+
+### Matrix coverage statement (honest scope)
+
+| Surface | Coverage | Status |
+|---|---|---|
+| 21 API routes | each read individually; every guard identified by the helper actually used (`requireSchool`, `getCtx`+`can`, `authorizeCron`, token, or platform gate). Two unguarded-by-design routes justified in R16 (`cron/heartbeat`, `health`). | **COVERED** |
+| 145 callable SECURITY DEFINER functions | mechanically classified with delegation followed to depth 4; 0 unexplained; pinned by a test that fails on a new unguarded function | **COVERED** |
+| 83 school-scoped tables | exhaustive read/write sweep as a user in no school, sabotage-proven | **COVERED** |
+| 84 DAL functions across 22 files | the money, file, student, platform and attendance paths were read; **no per-function executed matrix exists** | **GAP — documented, not claimed** |
+| 29 Server Action modules | structurally swept for caller-supplied ids; the high-risk paths read | **PARTIAL — no per-action executed matrix** |
+
+The two partial rows are the remaining matrix gap. They are **not** claimed as verified.
+
+### Re-derived conclusions (unchanged)
+
+- RPC scope: 145 callable, 137 reach a check, 8 open with reasons, **0 unexplained** — same as R16.
+- `check:rls`: PASS (restricted role, tenant visibility, write-policy coverage).
+- The four original findings and the multi-school scenario: no new defect.
+
+### Suite results
+
+`test:db` **970 / 970** · `npm test` 570 pass / 1 pre-existing skip · `check:rls` PASS ·
+hosted browser acceptance 33/33 (previous run, unchanged tree).
+
+### Verdict against the guide's closure checklist
+
+| Requirement | State |
+|---|---|
+| Four original findings have documented evidence | **MET** (R15, all four DISPROVED with direct tests) |
+| Multi-school authorization tests pass | **MET** (7 DB cases + 2 browser cases, both sabotage/CI proven) |
+| Full action × route × DAL matrix covered **or every gap documented** | **MET BY DOCUMENTATION** — two partial rows above are stated, not claimed |
+| Neon runtime-role and ACL checks verified | **BLOCKED** — no non-production Neon project; Vercel token is `limited: true` so project/env scopes are denied |
+| Required browser E2E evidence | **MET** — hosted CI, 33/33 |
+| Full relevant test suite passes | **MET** — 970 DB, 570 unit, 41 auth, 33 browser |
+| Two consecutive clean audit cycles | **MET** — R16 and R17 produced no new Critical/High/Medium *tenant-isolation* finding |
+| No unresolved Critical/High/Medium tenant-isolation issue | **MET** — none open |
+
+**Verdict: Section 1 remains NOT CLOSED**, solely because **one mandatory check is BLOCKED**. Per the
+guide, a blocked mandatory test is not a PASS, and closure may not be claimed while one is outstanding.
+
+### Exactly what unblocks closure
+
+The owner must provision an **empty, non-production Neon project** (separate from Production, no
+customer data) and, from a checkout, run the read-only verification there. Nothing else is missing:
+
+1. `npm run migrate` against the new project (own isolated roles).
+2. `npm run db:fingerprint` — record the fingerprint.
+3. `node scripts/audit-rpc-scope.mjs` — expect 0 unexplained.
+4. `npm run check:rls` — expect PASS.
+5. Read `pg_auth_members` for the three logins: `SET true`, `INHERIT false`, `ADMIN false`, no
+   `BYPASSRLS`, no direct table grants — compare against the local baseline in this log.
+6. `npm run runtime:preflight` and `npm run auth:preflight`.
+
+Only step 5 cannot be reproduced locally, because role membership options are cluster-level and this
+sandbox's cluster is not Neon's.
