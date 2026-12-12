@@ -19,6 +19,7 @@ import "dotenv/config";
 import pg from "pg";
 import { databaseTarget, checkDatabaseTargets } from "../src/lib/database-target.ts";
 import { assessAppExecutablePrivilegedFunctions } from "./lib/privileged-function-acl.ts";
+import { compareLedger, describeDrift } from "./lib/migration-ledger.mjs";
 
 const url = (process.env.RUNTIME_DATABASE_URL ?? process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? "").trim();
 const authUrl = (process.env.AUTH_DATABASE_URL ?? "").trim();
@@ -35,7 +36,28 @@ function hostedTarget(raw: string) {
 
 type Finding = { code: string; detail?: string };
 const findings: Finding[] = [];
+let migrationsApplied: number | null = null;
+let migrationsExpected: number | null = null;
 const fail = (code: string, detail?: string) => findings.push(detail ? { code, detail } : { code });
+
+/**
+ * Runs one ledger-readability probe and classifies the outcome.
+ *
+ * "Permission denied" is the only acceptable answer, and it must be denied for BOTH identities:
+ * the runtime login (which should never read it) and `authenticated` (which the app switches to).
+ * Anything else — including the table not existing — is a finding, because a probe that cannot
+ * distinguish "denied" from "never ran" is not evidence.
+ */
+async function probeLedger(identity: string, read: () => Promise<number>) {
+  try {
+    const applied = await read();
+    fail(`migration_ledger_readable_by_${identity}`, `applied=${applied}`);
+  } catch (error) {
+    if (!/permission denied|does not exist/i.test((error as Error).message)) {
+      fail("ledger_probe_error_unexpected", identity);
+    }
+  }
+}
 
 type Status = "verified" | "violation" | "unverified" | "lab_only_not_neon";
 function emit(status: Status, extra: Record<string, unknown> = {}) {
@@ -162,28 +184,53 @@ try {
     );
     for (const finding of privileged.findings) fail(finding.code, finding.detail);
 
-    // The migration ledger must stay unreadable to the runtime login. The operator
-    // connection (DATABASE_URL_UNPOOLED) supplies the count when one is provided.
-    let ledgerApplied: number | null = null;
-    try {
-      await client.query("savepoint ledger");
-      ledgerApplied = (await client.query("select count(*)::int applied from public.schema_migrations")).rows[0].applied;
-      fail("migration_ledger_readable_by_runtime_login", `applied=${ledgerApplied}`);
-    } catch (error) {
-      if (!/permission denied|does not exist/i.test((error as Error).message)) fail("ledger_probe_error_unexpected");
-    } finally {
-      await client.query("rollback to savepoint ledger").catch(() => undefined);
-    }
+    // The migration ledger must stay unreadable to the app role.
+    //
+    // D-1 (Section 1, R21): this probe used to run on `client`, which is connected AS THE RUNTIME
+    // LOGIN. The application never reads the ledger as that login — it switches with
+    // `set local role authenticated`. So the old probe answered a question nobody asks, and a hosted
+    // branch where `authenticated` held SELECT/INSERT/UPDATE/DELETE on the ledger passed it. Both
+    // identities are now probed, and the app-role probe is the one that matters.
+    await probeLedger("runtime_login", () =>
+      client.query("select count(*)::int applied from public.schema_migrations").then((r) => r.rows[0].applied));
+
+    // The identity the application actually uses for user requests.
+    await probeLedger("app_role_authenticated", async () => {
+      await client.query("savepoint ledgerrole");
+      try {
+        await client.query("set local role authenticated");
+        const r = await client.query("select count(*)::int applied from public.schema_migrations");
+        await client.query("reset role").catch(() => undefined);
+        return r.rows[0].applied;
+      } finally {
+        // Unwind the role even when the read throws, so later probes are never left as app_role.
+        await client.query("rollback to savepoint ledgerrole").catch(() => undefined);
+        await client.query("reset role").catch(() => undefined);
+      }
+    });
+
+    // D-2: completeness is a NAME comparison against the tree, never a magic number. The previous
+    // The old `applied < 45` threshold accepted a database 53 migrations behind master.
     const operatorUrl = (process.env.DATABASE_URL_UNPOOLED ?? "").trim();
     if (operatorUrl && operatorUrl !== url) {
       const operator = new pg.Client({ connectionString: operatorUrl, connectionTimeoutMillis: 15000 });
       try {
         await operator.connect();
-        ledgerApplied = (await operator.query("select count(*)::int applied from public.schema_migrations")).rows[0].applied;
+        const names = (await operator.query("select name from public.schema_migrations")).rows.map((r: { name: string }) => r.name);
+        const drift = compareLedger(names);
+        migrationsApplied = drift.applied;
+        migrationsExpected = drift.expected;
+        if (!drift.complete) {
+          fail("migration_ledger_drift", describeDrift(drift));
+          for (const name of drift.missing) fail("migration_missing", name);
+        }
       } catch { fail("operator_ledger_unavailable"); }
       finally { await operator.end().catch(() => undefined); }
+    } else {
+      // Without an operator connection the ledger cannot be compared to the tree. That is not a
+      // pass: say so, because "we could not check" and "it is complete" are different answers.
+      fail("ledger_drift_not_verifiable", "set DATABASE_URL_UNPOOLED so the ledger can be compared to db/migrations");
     }
-    if (ledgerApplied !== null && ledgerApplied < 45) fail("migration_ledger_incomplete", `applied=${ledgerApplied}`);
 
     emit(LAB ? "lab_only_not_neon" : "verified", {
       hostedNeonEndpoint: true,
@@ -202,7 +249,8 @@ try {
       tenantTablesOwnedByLogin: rls.owned,
       privilegedFunctionsWithAppExecute: privileged.appExecutable,
       privilegedFunctionsUnexpected: privileged.unexpected,
-      migrationsApplied: ledgerApplied,
+      migrationsApplied,
+      migrationsExpected,
       statementSafety: "single read-only transaction; no rows read from business tables, nothing written",
     });
   }

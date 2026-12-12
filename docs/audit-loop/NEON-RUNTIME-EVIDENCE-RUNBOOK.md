@@ -37,7 +37,7 @@ transaction**, and emits sanitised JSON.
 | Requirement | Why |
 | --- | --- |
 | A **non-production** Neon branch | Never run this against production. It is read-only, but the point is to certify a staging configuration. |
-| The schema applied to that branch | `npm run migrate` (or CI) must have run, so `schema_migrations` exists with ≥ 45 rows. |
+| The schema applied to that branch | `npm run migrate` (or CI) must have run, so `schema_migrations` exists and **matches `db/migrations` exactly**. Do not use a row count as the test — see Step 1. |
 | The runtime login **created** | `npm run db:provision-runtime`. A fresh branch has the schema but *no* runtime login; without this you will get `role_switching_at_connect` or a connection error that looks like a code bug. |
 | Operator credentials | A connection as the branch's owner, for the ledger count and provisioning. Needs `CREATEROLE` for the provision step. |
 
@@ -54,8 +54,32 @@ DATABASE_URL_UNPOOLED='postgres://<owner>:<pw>@<branch>.<region>.aws.neon.tech/<
   npm run migrate
 ```
 
-Expect `done: 114 migration(s) applied`. If it reports fewer, the branch is ahead or behind
-`master`; re-run after pulling.
+**Do not compare the total to a number written in this document.** That is exactly how a branch
+came to be certified while **53 migrations behind `master`**: this step used to say "expect 114",
+and 114 was true only for the tree of the day.
+
+The runner prints how many it applied. To check the branch against *this* tree:
+
+```bash
+# The ledger must name every migration the tree ships, and nothing else.
+DATABASE_URL_UNPOOLED='postgres://<owner>:<pw>@<branch>.<region>.aws.neon.tech/<db>' \
+  node -e '
+    import("./scripts/lib/migration-ledger.mjs").then(async ({compareLedger, describeDrift}) => {
+      const {default: pg} = await import("pg");
+      const c = new pg.Client({connectionString: process.env.DATABASE_URL_UNPOOLED});
+      await c.connect();
+      const names = (await c.query("select name from public.schema_migrations")).rows.map(r => r.name);
+      await c.end();
+      const d = compareLedger(names);
+      console.log(describeDrift(d));
+      if (!d.complete) { console.error("LEDGER DRIFT — apply the missing migrations before verifying"); process.exit(1); }
+      console.log("ledger complete:", d.applied, "migrations");
+    });'
+```
+
+`npm run verify:neon-runtime` performs the same comparison and **fails closed** with
+`migration_ledger_drift` plus one `migration_missing` finding per file, so a branch that is behind
+cannot produce a `verified` verdict.
 
 ## Step 2 — create the runtime login
 
@@ -121,11 +145,13 @@ moves to MET and Cycle R14 becomes the formal closing cycle.
     "memberships": ["authenticated", "maintenance_service", "settlement_service", "sms_service"]
   },
   "implicitTableGrants": 0,        // must be 0
-  "rlsTables": 93,
-  "rlsEnabled": 93,                // must equal rlsTables
+  "rlsTables": null,               // read from the branch — do NOT copy a number from here
+  "rlsEnabled": null,              // must equal rlsTables
   "tenantTablesOwnedByLogin": 0,   // must be 0
   "privilegedFunctionsWithAppExecute": [],
-  "migrationsApplied": 114,
+  "migrationsApplied": null,       // both read from the branch and compared to db/migrations
+  "migrationsExpected": null,      // must equal migrationsApplied on a complete branch
+  // any gap appears as {code:"migration_ledger_drift"} plus one {code:"migration_missing"} per file
   "statementSafety": "single read-only transaction; no rows read from business tables, nothing written"
 }
 ```

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {createHash, randomUUID} from "node:crypto";
 import {after, before, describe, test} from "node:test";
 import pg from "pg";
+import {compareLedger, describeDrift} from "../../scripts/lib/migration-ledger.mjs";
 
 const root = new pg.Client({connectionString: process.env.DATABASE_URL});
 /** A tenant connection used through the restricted app role, exactly like the app. */
@@ -325,7 +326,14 @@ describe("acceptance: migration safety", () => {
   test("schema contract records every applied migration exactly once", async () => {
     const applied = (await q("select name from public.schema_migrations order by name")).rows.map((r) => r.name);
     assert.equal(new Set(applied).size, applied.length, "no migration may be recorded twice");
-    assert.ok(applied.length >= 45, `expected the full chain, saw ${applied.length}`);
+
+    // D-2 (R21): this used to assert `applied.length >= 45` against 167 files, which is why a
+    // database 53 migrations behind master passed its own acceptance test. Compare NAMES to the
+    // tree: the answer is then exact, and every missing migration is named rather than inferred.
+    const drift = compareLedger(applied);
+    assert.deepEqual(drift.missing, [], `migrations missing from the ledger: ${describeDrift(drift)}`);
+    assert.deepEqual(drift.unexpected, [], `migrations applied but not shipped: ${describeDrift(drift)}`);
+    assert.equal(applied.length, drift.expected, `expected all ${drift.expected} migrations, saw ${applied.length}`);
   });
 
   test("the security-critical objects this audit fixed exist in the installed schema", async () => {
