@@ -314,10 +314,18 @@ jobs:
             const short = sha.slice(0, 7);
             if (vercel.length === 0) {
               core.setFailed(
-                `Production is not being built from this commit (${short}). Vercel reported no ` +
-                `check-run for it, so whatever the domain is serving was built from an older ` +
-                `revision — and no fix merged after that build can be live.\n\n` +
-                `Check, in this order:\n` +
+                `Vercel reported no check-run for this commit (${short}).\n\n` +
+                `This means one of exactly two things, and they need different actions:\n\n` +
+                `  A. Vercel did not build this commit (the Git integration is not building the ` +
+                `Production branch). Whatever the domain serves predates this commit, and no fix ` +
+                `merged after that build can be live.\n` +
+                `  B. Production WAS deployed from this commit with \`npx vercel --prod\`. A CLI ` +
+                `deploy does not register a GitHub check-run, so "no check-run" is expected and ` +
+                `harmless here.\n\n` +
+                `Tell them apart honestly — do not assume: open ` +
+                `/api/health/variables and read build.commitShort.\n` +
+                `  equals this commit -> case B. This gate is a false positive; the deployment is fine.\n` +
+                `  older or absent  -> case A. Check, in this order:\n` +
                 `  1. Vercel -> Project -> Settings -> Git -> Production Branch (must be master)\n` +
                 `  2. Vercel -> Settings -> Git -> Ignored Build Step (empty, or a script that exits 1)\n` +
                 `  3. Whether the Git integration is still installed on this repository\n\n` +

@@ -1,10 +1,24 @@
 import pg from "pg";
 import {hashPassword} from "@better-auth/utils/password";
 import {createHash,randomUUID} from "node:crypto";
-import {E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_JOINER_EMAIL,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_REJECT_EMAIL,E2E_ROLE_PASSWORD,E2E_ROLE_USERS,E2E_SCHOOL} from "./fixture";
+import {E2E_CROSS_OWNER_EMAIL,E2E_CROSS_SCHOOL,E2E_DUAL_EMAIL,E2E_EMAIL,E2E_GUARDIAN_TOKEN,E2E_JOINER_EMAIL,E2E_PARENT_EMAIL,E2E_PARENT_PASSWORD,E2E_PASSWORD,E2E_REJECT_EMAIL,E2E_ROLE_PASSWORD,E2E_ROLE_USERS,E2E_SCHOOL} from "./fixture";
 
+/**
+ * Idempotent: global-setup can run against a database that already has these identities (a rerun,
+ * or a fixture left by an earlier run). A second insert would violate the unique email and abort
+ * setup, so an existing identity is corrected in place and its id returned.
+ */
 async function createIdentity(db:pg.Client,email:string,name:string,password:string){
  const id=randomUUID(),hash=await hashPassword(password);
+ const existing=(await db.query('select id from better_auth."user" where email=$1',[email])).rows[0];
+ if(existing){
+  await db.query('update better_auth."user" set name=$2,"emailVerified"=true where id=$1',[existing.id,name]);
+  await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$1,$3) on conflict ("providerId","accountId") do update set password=excluded.password',[existing.id,"credential",hash]).catch(async()=>{
+   await db.query('update better_auth.account set password=$2 where "userId"=$1 and "providerId"=\'credential\'',[existing.id,hash]);
+  });
+  await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3) on conflict (id) do update set email=excluded.email,raw_user_meta_data=excluded.raw_user_meta_data",[existing.id,email,{full_name:name}]);
+  return existing.id;
+ }
  await db.query('insert into better_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,true)',[id,name,email]);
  await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$3,$4)',[id,"credential",id,hash]);
  await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,$2,$3)",[id,email,{full_name:name}]);
@@ -38,11 +52,44 @@ export default async function setup(){
    (school_id,invoice_number,plan_key,billing_cycle,plan_name,unit_price,subtotal,total_amount,period_start,period_end,due_on)
    select $1,'PSI-E2E-001','standard','monthly',name,price_monthly,price_monthly,price_monthly,current_date,current_date+interval '1 month',current_date
    from public.subscription_plans where key='standard'`,[school]);
-  const otherSchool=(await db.query("insert into public.schools(name,slug,school_type,created_by) values('Cross Tenant Browser School',$1,'primary',$2) returning id",[`cross-browser-${id.slice(0,8)}`,id])).rows[0].id;
+  // Created through the documented path, not with a raw INSERT. `create_default_roles` is what
+  // gives a school its role catalogue; a school inserted directly has no roles, so
+  // `membership_roles` can select nothing and the membership ends up with NO permissions at all.
+  // Found the hard way: the first version of the multi-school browser test failed because the
+  // fixture left this person role-less in school B, so they were refused everything there and the
+  // test could not tell "the boundary works" from "the fixture is broken".
+  // Created through the documented path, not with a raw INSERT. `platform_create_school` calls
+  // `create_default_roles`, which is what gives a school its role catalogue; a school inserted
+  // directly has no roles, so `membership_roles` selects nothing and the membership ends up with NO
+  // permissions. Found the hard way: the first multi-school browser test failed because the fixture
+  // left the person role-less in school B, so they were refused everything there and the test could
+  // not distinguish "the boundary works" from "the fixture is broken".
+  // The RPC requires a platform admin caller, and the platform admin is one of the role users.
+  const platformId=(await db.query("select user_id from public.platform_admins limit 1")).rows[0].user_id;
+  // A dedicated owner for school B. `p_owner` is a USER ID, not an email (passing the email raised
+  // `invalid input syntax for type uuid`), and the owner must exist before the call.
+  const crossOwnerId=await createIdentity(db,E2E_CROSS_OWNER_EMAIL,"Browser Cross Owner",E2E_ROLE_PASSWORD);
+  await db.query("begin");
+  await db.query("select set_config('request.jwt.claim.sub',$1,true)",[platformId]);
+  // Four arguments only: the remaining six have server-side defaults, and passing an explicit NULL
+  // for `p_plan` overrides the 'trial' default and raises "Unknown plan".
+  const otherSchool=(await db.query("select public.platform_create_school($1,$2,$3,$4) id",[
+    crossOwnerId,E2E_CROSS_SCHOOL,`cross-browser-${id.slice(0,8)}`,"primary"])).rows[0].id;
+  await db.query("commit");
   await db.query(`insert into public.platform_subscription_invoices
    (school_id,invoice_number,plan_key,billing_cycle,plan_name,unit_price,subtotal,total_amount,period_start,period_end,due_on)
    select $1,'PSI-E2E-CROSS','standard','monthly',name,price_monthly,price_monthly,price_monthly,current_date,current_date+interval '1 month',current_date
    from public.subscription_plans where key='standard'`,[otherSchool]);
+  // The dual-school person. School A: school_admin (full authority). School B: teacher only, so
+  // the browser can check that A-side authority does not follow the user into B.
+  const dualId=await createIdentity(db,E2E_DUAL_EMAIL,"Browser Dual School",E2E_ROLE_PASSWORD);
+  for(const [schoolId,roleKey] of [[school,"school_admin"],[otherSchool,"teacher"]]){
+    const existing=(await db.query("select id from public.school_memberships where school_id=$1 and user_id=$2",[schoolId,dualId])).rowCount;
+    if(existing)continue;
+    const membership=randomUUID();
+    await db.query("insert into public.school_memberships(id,school_id,user_id,status,created_by) values($1,$2,$3,'active',$4)",[membership,schoolId,dualId,id]);
+    await db.query("insert into public.membership_roles(school_id,membership_id,role_id) select $1,$2,id from public.roles where school_id=$1 and key=$3",[schoolId,membership,roleKey]);
+  }
   const parentId=randomUUID(),parentPassword=await hashPassword(E2E_PARENT_PASSWORD);
   await db.query('insert into better_auth."user"(id,name,email,"emailVerified") values($1,$2,$3,true)',[parentId,"Browser Parent",E2E_PARENT_EMAIL]);
   await db.query('insert into better_auth.account("accountId","providerId","userId",password) values($1,$2,$3,$4)',[parentId,"credential",parentId,parentPassword]);

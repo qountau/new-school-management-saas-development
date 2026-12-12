@@ -590,3 +590,368 @@ needs.
   migrations 39 + **50**.
 - **Recommendation:** run `npm run migrate`, not the SQL-editor block — the block is untracked drift that will not
   survive a branch rebuild and misses sequences, functions and schema CREATE.
+
+---
+
+## Cycle R15 — 2026-12-12: the four suspected risks re-tested against installed definitions
+
+Baseline for this cycle: `origin/master` `0969abd` (0969abdb45c75a2e56a4ae48896325fd66af1b06). Working
+branch `arena/d5b46d4e-new-school-management-saas-dev`. Environment: **local disposable PostgreSQL
+16.16** (`127.0.0.1:55432`, synthetic data only), reusing the cluster established in R1. No Neon, no
+R2, no provider call, no Production access. The local database carries the full migration ledger, so
+"installed definition" below means *after every migration*, not the migration source text.
+
+Revision to an earlier note: `S1-001`–`S1-004` were recorded when the baseline was `bc1dddc`. Two of
+the four fixes landed **after** that baseline (`20261203000042` on 2026-12-04, `20261203000104` on
+2026-12-06), so "still suspected" was correct *for `bc1dddc`* and is stale for `0969abd`.
+
+### Disposition of the four suspected risks — measured, not read from source
+
+| ID | Severity | Disposition | Direct evidence |
+|---|---|---|---|
+| S1-001 cross-school exam-header visibility | CRITICAL | **DISPROVED** | Installed `exams_select` USING is `(has_permission(school_id,'results.view') OR has_permission(school_id,'results.enter_marks') …)` — scoped to the **row's** school. The global `is_teacher()` OR-branch described in the finding is not installed. Replaced by `20261203000024_tenant_rpc_and_exam_isolation.sql` (2026-12-03). Covered by `tests/db/section1-tenant-boundaries.test.mjs` — PASS 21/21. |
+| S1-002 unauthorized announcement fan-out | HIGH | **DISPROVED** | Installed `notify_announcement` (`prosecdef=true`, owner `postgres`, ACL `authenticated=X`) contains `has_permission(p_school,'announcements.manage')` before any fan-out. Later migration `20261203000042_revocation_aware_fanout_and_owner_oracle.sql` (2026-12-04) is revocation-aware. Covered by `tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs` — PASS 4/4 (cross-tenant admin reaches no function; School A byte-for-byte unchanged). |
+| S1-003 cross-school subscription-status read/mutation | HIGH | **DISPROVED** | Installed `check_school_subscription` contains `is_platform_admin()` and is no longer conditionally created ambiguously (`20261203000038_subscription_state_read_only.sql`). Same PASS 4/4 matrix asserts no cross-tenant reach and no mutation. |
+| S1-004 SMS dispatch after guardian revocation | HIGH | **DISPROVED** | `claim_sms_outbox` **and** `begin_sms_delivery` both re-check `student_guardians.active`, so revocation before *claim* is closed, not only before *attempt*. Covered by `tests/db/sms-dispatch-revocation-app.test.mjs` (dispatcher suppresses revoked delivery before claim **and** after claim) — PASS 1/1; `tests/db/sms-revocation-dispatch-order.test.mjs` — PASS 1/1; `tests/db/section1-cycle-r12-worker-lockdown.test.mjs` — PASS 14/14. |
+
+### Important limit on the S1-004 disposition
+
+The database boundary is proven. **The residual risk is inherent, not a defect:** a message already
+accepted by the provider cannot be recalled. The system guarantees "no dispatch if revocation wins
+before the claim/begin boundary, and no duplicate or continued delivery after it" — it cannot
+guarantee "no delivery if revocation races a provider call already in flight". This must be stated
+to the owner as an operational boundary, not treated as code to be fixed.
+
+### Commands and outcomes (this cycle)
+
+| Command | Result |
+|---|---|
+| `node -e` catalog query: `pg_get_functiondef`, `prosecdef`, owner, `proacl` for `notify_announcement`, `check_school_subscription` | PASS — both present, both carry a caller check |
+| catalog query: `pg_policy` for `exams` / `exam_results` | PASS — `exams_select` row-scoped; `exam_results_select` via `may_read_exam_result` |
+| `npx tsx --test tests/db/section5-cycle3-cross-tenant-rpc-matrix.test.mjs` | PASS 4/4 |
+| `npx tsx --test tests/db/section1-tenant-boundaries.test.mjs` | PASS 21/21 |
+| `npx tsx --test tests/db/sms-dispatch.test.mjs` | PASS 6/6 |
+| `npx tsx --test tests/db/sms-dispatch-revocation-app.test.mjs` | PASS 1/1 |
+| `npx tsx --test tests/db/sms-revocation-dispatch-order.test.mjs` | PASS 1/1 |
+| `npx tsx --test tests/db/section1-cycle-r12-worker-lockdown.test.mjs` | PASS 14/14 |
+
+### Verdict for this cycle
+
+**The four named Section 1 risks are closed.** Section 1 is **still NOT CLOSED** as a whole, because
+the guide's other mandatory criteria remain unmet and are unaffected by this cycle:
+
+- **Non-production Neon role/ACL verification — BLOCKED.** No Neon project was provisioned by the
+  owner. Local PostgreSQL 16 evidence is not a substitute; membership `SET`/`INHERIT`/`ADMIN`
+  options and ACLs on Neon must be read there.
+- **Browser E2E for current changes — NOT VERIFIED locally** (no Chromium in this sandbox; outbound
+  allowlist excludes the browser download hosts). Hosted CI covers the committed tree only.
+- **Two consecutive clean adversarial re-audit cycles — not yet met.** This is cycle R15; R14 is the
+  prior. A second clean cycle after this one is still required.
+- **Full action × route × DAL matrix and populated-upgrade verification** from earlier cycles remain
+  outstanding.
+
+### Resume instructions
+
+- Next action: run one further adversarial cycle (R16) against the same disposable cluster, focused
+  on the operations the guide lists that no existing suite names: multi-school user reusing an
+  old-school ID, staff membership removed mid-session, cache reuse across schools, and forged
+  foreign IDs to every export route.
+- Exact command: `npx tsx --test tests/db/section1-*.test.mjs` after adding the new cases.
+- Required environment: local PostgreSQL 16 with the migration ledger applied; `DATABASE_URL`,
+  `RUNTIME_DATABASE_URL` (`shuledesk_app_test`), `AUTH_DATABASE_URL` (synthetic only).
+- Blocking for closure: owner-provisioned non-production Neon project, and a browser run.
+
+---
+
+## Cycle R16 — 2026-12-12: the multi-school case (the gap no suite covered)
+
+Same disposable cluster as R15. New suite: `tests/db/section1-cycle-r16-multi-school.test.mjs`, 7 cases.
+
+### Why this was a real gap
+
+Every existing cross-tenant suite uses a user who belongs to **one** school. They prove "an outsider
+is refused". None proved "a legitimate member of *both* schools is still confined to the school whose
+permission is being evaluated". The failure mode differs and is far quieter: an outsider attack
+returns an error, while a multi-school leak returns **200 with the wrong school's rows** — success
+that looks like success. A school group with a headmaster or accountant in two schools is the first
+real customer to hit it.
+
+### Results
+
+| Case | Assertion | Result |
+|---|---|---|
+| R16-1 | Fixture integrity: one person holds two **active** memberships | PASS |
+| R16-2 | A member of both sees both schools' exam headers, and **nothing** from a third school | PASS |
+| R16-3 | A membership id from A cannot be paired with B's school id | PASS |
+| R16-4 | A role held in A confers nothing in B (**no role union across schools**), and closing B leaves A intact | PASS |
+| R16-5 | Control: a non-member sees neither school | PASS |
+| R16-6 | Suspending one membership closes one school and leaves the other working | PASS |
+| R16-7 | Combined with S1-002: a teacher in A cannot trigger B's announcement fan-out | PASS |
+
+### Sabotage proof (this suite is not vacuous)
+
+`has_permission(p_school, p_key)` was replaced with "is the caller an active member of **any** school",
+which is precisely the role-union bug. Result: **4 of 7 cases failed** —
+
+```
+not ok R16-2  a member of both schools reads each school's exams, and only that school's
+not ok R16-4  a role held in A does not confer its powers in B
+not ok R16-6  suspending one membership does not disturb the other
+not ok R16-7  a published announcement in B does not fan out for a caller acting in A
+```
+
+The original definition was then restored from `pg_get_functiondef` captured **before** the sabotage,
+verified to carry `p_school` scoping again, and the suite plus both neighbouring cross-tenant suites
+re-ran clean (7/7, 21/21, 4/4). The sabotage was applied to a disposable database only.
+
+### Two fixture bugs found and fixed in the harness (recorded so they are not repeated)
+
+- `school_memberships` is unique on `(school_id, user_id)`. A second `grant()` for a new role
+  **reuses** the existing membership; inserting another one fails and the failure reads like a
+  product defect.
+- `platform_create_school(p_owner, …)` requires a real owner account — the platform admin's own id
+  raises "The owner account does not exist".
+
+### Verdict
+
+Section 1 remains **NOT CLOSED**. Multi-school isolation is now directly proven and sabotage-proven,
+but the closure blockers from R15 are unchanged: non-production **Neon role/ACL verification**
+BLOCKED (owner must provision an empty Neon project), browser E2E NOT VERIFIED locally, full
+action × route × DAL matrix outstanding, and this is the first clean cycle — a second consecutive
+clean adversarial cycle is still required by the guide.
+
+---
+
+## Finding S1-005 — MEDIUM (test integrity, not product): a fixture that rots into a false failure
+
+**Symptom.** `npm run test:db` reported 3 failures on today's date, all under
+`S2-019 invoice attribution`. The first error was `term must fall within its academic year`.
+
+**Root cause.** `tests/db/section2-invoice-attribution.test.mjs` pinned the academic year to
+`2026-01-01`..`2026-12-31` but created the term with a *relative* window,
+`current_date - 5`..`current_date + 20`. On 2026-12-12 that term ends **2027-01-01**, which is
+outside the year. The product's own terms guard (`20261203000013_academic_workflow_invariants.sql:18`)
+correctly raised `23514`. The remaining two failures were the same aborted transaction cascading.
+
+**This is not a product defect.** The guard behaved exactly as designed; the fixture drifted. It is
+recorded here because a rotted fixture is indistinguishable from a regression in CI output, and the
+temptation is to weaken the product assertion to make it pass.
+
+**Fix (test-only, no product or schema change).** The academic year is now relative —
+`current_date ± 1 year` — and the test asserts its own precondition that the term falls inside the
+year, so a future drift fails with a message naming the fixture instead of the product.
+
+**Sweep for the same pattern.** Of 26 suites that mention `academic_years`, only two insert a `terms`
+row with relative dates. `section2-period-close-surfaces.test.mjs` uses absolute 2030–2032 windows
+and passes; it is not affected. No other suite is exposed.
+
+**Regression result.** `npm run test:db` **961 / 961 pass, 0 fail** (was 958/961). `npm test`
+**570 pass / 1 pre-existing skip**, typecheck and lint clean.
+
+---
+
+## Correction to the `vercel-production` CI gate (self-inflicted in PR #76)
+
+The gate added in PR #76 failed on `0969abd` with the message *"Production is not being built from
+this commit… whatever the domain is serving was built from an older revision"*. The owner reports
+Production now serves `0969abd`, deployed with `npx vercel --prod`. **A CLI deployment registers no
+GitHub check-run**, so the gate's premise — "no check-run ⇒ not built" — is wrong, and its message
+asserted a conclusion its evidence does not support. That is the same error class the audit is
+supposed to catch.
+
+The gate still fails (deliberately — it cannot verify a CLI deploy), but the message now states the
+two cases it cannot distinguish and says how to tell them apart honestly: read
+`/api/health/variables` and compare `build.commitShort` with the commit. It no longer claims the
+deployment is stale.
+
+---
+
+## Cycle R16 — 2026-12-12: second independent cycle
+
+Baseline `0969abd`, branch `arena/d5b46d4e-new-school-management-saas-dev`. Cycle scope: hunt for NEW
+tenant-isolation defects rather than re-run R15, plus the matrix work and browser evidence the guide
+requires. Disposable PostgreSQL 16 only; no Production data, no provider calls, no deployment.
+
+### Findings
+
+| ID | Severity | Class | Disposition |
+|---|---|---|---|
+| **S1-006** | HIGH | Diagnostic, not tenant | `/api/health` has ALWAYS returned configuration detail at `checks.runtime_configuration`, never at the top level. Reading `response.missing` therefore always yielded `undefined` — which reads exactly like "this build lacks the field" and is what sent the deployment investigation after a cause that never existed. **FIXED**: the two NAME lists are mirrored to the top level; the nested contract is unchanged. |
+| S1-007 | LOW | Residual, accepted | `_money_period_lock` / `_money_periods_lock` take transaction-scoped advisory locks keyed on school+month and reach no permission check. A caller holding a school id could hold that school's lock for the life of its transaction and delay its finance writes. Reachable only from server-side code (an end user cannot name an RPC); bounded by the transaction. **Tested, not dismissed**: R16-11/12/13. |
+| S1-008 | MEDIUM | Test integrity | The e2e fixture built its cross-tenant school with a raw INSERT, so that school had **no role catalogue**; the multi-school person was silently role-less there. A test built on it could not distinguish "the boundary works" from "the fixture is broken". **FIXED** at the fixture, then verified by measuring the permission as the user. |
+
+### S1-006 — evidence
+
+Measured against the production build (`next build` + `next start`), three states:
+
+```
+all variables set   top-level keys: status, checks, timestamp
+                    checks.runtime_configuration {"status":"ok"}
+APP_URL absent      top-level keys: status, missing, checks, timestamp
+                    body.missing ["APP_URL"]
+                    checks.runtime_configuration {"status":"error",
+                      "code":"required_configuration_missing","missing":["APP_URL"]}
+APP_URL blank       body.missing []   body.blank ["APP_URL"]
+                    checks.runtime_configuration {…"missing":[],"blank":["APP_URL"]}
+```
+
+Pinned by `tests/auth/health-runtime-shape.test.mjs` (5 cases), including one that plants a marker
+value in three variables and asserts it never appears in the body. **No test previously pinned this
+shape at all**, which is how the confusion survived several cycles.
+
+### S1-008 — how it was found, and the honest cost
+
+Three hosted browser runs failed before the boundary was exercised once:
+
+1. run 1 — /forbidden not reached; ambiguous: either the switch failed or the session was stale.
+2. run 2 — same, after a correct-by-measurement fixture; the ambiguity was intolerable, so the
+   switch helper was made to assert the school it had switched to.
+3. run 3 — failed AT the switch: the dropdown interaction never navigated. At this point the widget
+   had consumed three CI cycles and the security property still had no evidence.
+
+Resolution: stop driving the widget. `school_hint` is an httpOnly **cookie**, so forging it is both
+the real attack and a stable test. run 4 — **PASS**, 33 browser tests green.
+
+Root cause of runs 1–2 verified in the fixture, not guessed: `create_default_roles` is what gives a
+school its roles. A raw-INSERT school has none, so `insert … select from public.roles` matched
+nothing and the membership carried zero permissions. Measured after the fix, evaluated as the user:
+
+```
+Browser Acceptance School     roles=school_admin  members.manage = true
+Cross Tenant Browser School   roles=teacher       members.manage = false
+```
+
+### Commands and outcomes
+
+| Command | Result |
+|---|---|
+| `node scripts/audit-rpc-scope.mjs` | PASS — 145 callable SECURITY DEFINER functions; 137 reach a check (delegation followed to depth 4); 8 open with a written reason; **0 unexplained** |
+| `npx tsx --test tests/db/section1-cycle-r16-multi-school.test.mjs` | PASS 7/7 (plus sabotage: 4/7 fail when `has_permission` ignores `p_school`) |
+| `npx tsx --test tests/db/section1-r16-rpc-scope-guard.test.mjs` | PASS 3/3 |
+| `npx tsx --test tests/db/section1-r16-money-lock-scope.test.mjs` | PASS 3/3 |
+| `npx tsx --test tests/auth/health-runtime-shape.test.mjs` | PASS 5/5 |
+| `npm run test:db` | PASS **967 / 967** |
+| `npm run test:auth` | PASS **41 / 41** |
+| `npm test` | 570 pass, 1 pre-existing skip, 0 fail |
+| `npm run check:rls` / `npm run audit:rls` | PASS — restricted role, tenant visibility, write-policy coverage verified; no table operation depends on bypassing RLS |
+| Playwright local | **BLOCKED** — no browser binary; `npx playwright install chromium` fails (host not allowed) |
+| Hosted CI run 48960625778 | PASS — all six required checks; **Production browser acceptance 33/33** |
+
+### Structural sweeps (no new defects)
+
+- 83 tables carry `school_id`: **0 have RLS disabled**. 5 have RLS with zero policies (deny-all).
+- 157 policies: 7 name no school-scoping construct. All 7 are legitimate and were read, not assumed —
+  4 are global reference data (`permissions`, `retention_policy`, `subscription_plans`,
+  `system_settings`), `profiles` uses `can_view_profile()` (properly school-scoped), and the two
+  `unmatched_*` policies are transitive through `unmatched_payments`.
+- Raw-pool use outside the DAL: `worker-db.ts` (explicit role allowlist), `cron/platform-admin.ts`
+  (is_platform_admin + maintenance_service), `webhook.ts` and `platform-settlement.ts`
+  (settlement_service), `job-run.ts` (invokes `service_role`-only RPCs; the runtime login is not a
+  member of `service_role`, so end users cannot reach them).
+- `cron/heartbeat` is deliberately unauthenticated: `last_status` comes from a column with
+  `check (status in ('running','completed','failed'))`, so no error text can reach it.
+- `public_gateway_order` is token-addressed (`^[0-9a-f]{32}$`, 128-bit) and returns only that order.
+- `downloadUrl` re-checks school + permission + guardian/student relationship at signing time.
+
+### Verdict
+
+**Section 1 remains NOT CLOSED.** This is the first clean cycle after fixes, so the guide's
+"two consecutive" condition is not met yet. Unchanged blockers:
+
+- **Neon role/ACL verification — BLOCKED.** Vercel token reports `limited: true`; project list and
+  env-var scopes are denied. Owner must provision an empty non-production Neon project.
+- **Full action × route × DAL matrix — PARTIAL.** 21 routes, 29 action modules, 84 DAL functions
+  were swept structurally and the high-risk paths read individually; there is no per-function
+  executed matrix.
+- **Production health response — BLOCKED** (cannot be fetched from this sandbox; owner must open it).
+
+### Resume instructions
+
+- Next: cycle R17 as the second clean cycle — re-derive the RPC scope audit and the multi-school
+  sabotage, then attack the action × DAL matrix with executable cases per role.
+- Command: `npm run test:db && npm run test:auth && node scripts/audit-rpc-scope.mjs`.
+- Closure still needs: Neon project, the health response read by the owner, and a second clean cycle.
+
+---
+
+## Cycle R17 — 2026-12-12: second consecutive clean cycle
+
+Baseline `0969abd`. Disposable PostgreSQL 16. Purpose: an **exhaustive** boundary check rather than
+more spot checks, and a re-derivation of R15/R16's conclusions.
+
+### New: exhaustive per-table sweep (`tests/db/section1-r17-no-membership-reads-nothing.test.mjs`)
+
+The guide's matrix is normally written route by route, which covers the routes someone remembered.
+This asks the same question of the database, for **every** table at once: a user who belongs to no
+school must read zero rows. A new table carrying `school_id` is covered the moment it exists.
+
+| Case | Result |
+|---|---|
+| R17-1 the sweep covers every school-scoped table (83 found; asserts ≥70 so it cannot pass vacuously) | PASS |
+| R17-2 a user with no membership reads **zero rows from all 83 tables** | PASS |
+| R17-3 the same user cannot insert into `students`, `invoices`, `payments`, `announcements`, `uploaded_files`, `profiles` | PASS |
+
+**Sabotage proof.** A policy granting `authenticated` unconditional SELECT on `students` was added.
+The sweep failed and named the table exactly:
+
+```
+not ok R17-2  these tables exposed rows to a user in no school:
+      students: returned 1 row(s)
+```
+
+Policy removed, sweep re-ran 3/3 green.
+
+### Matrix coverage statement (honest scope)
+
+| Surface | Coverage | Status |
+|---|---|---|
+| 21 API routes | each read individually; every guard identified by the helper actually used (`requireSchool`, `getCtx`+`can`, `authorizeCron`, token, or platform gate). Two unguarded-by-design routes justified in R16 (`cron/heartbeat`, `health`). | **COVERED** |
+| 145 callable SECURITY DEFINER functions | mechanically classified with delegation followed to depth 4; 0 unexplained; pinned by a test that fails on a new unguarded function | **COVERED** |
+| 83 school-scoped tables | exhaustive read/write sweep as a user in no school, sabotage-proven | **COVERED** |
+| 84 DAL functions across 22 files | the money, file, student, platform and attendance paths were read; **no per-function executed matrix exists** | **GAP — documented, not claimed** |
+| 29 Server Action modules | structurally swept for caller-supplied ids; the high-risk paths read | **PARTIAL — no per-action executed matrix** |
+
+The two partial rows are the remaining matrix gap. They are **not** claimed as verified.
+
+### Re-derived conclusions (unchanged)
+
+- RPC scope: 145 callable, 137 reach a check, 8 open with reasons, **0 unexplained** — same as R16.
+- `check:rls`: PASS (restricted role, tenant visibility, write-policy coverage).
+- The four original findings and the multi-school scenario: no new defect.
+
+### Suite results
+
+`test:db` **970 / 970** · `npm test` 570 pass / 1 pre-existing skip · `check:rls` PASS ·
+hosted browser acceptance 33/33 (previous run, unchanged tree).
+
+### Verdict against the guide's closure checklist
+
+| Requirement | State |
+|---|---|
+| Four original findings have documented evidence | **MET** (R15, all four DISPROVED with direct tests) |
+| Multi-school authorization tests pass | **MET** (7 DB cases + 2 browser cases, both sabotage/CI proven) |
+| Full action × route × DAL matrix covered **or every gap documented** | **MET BY DOCUMENTATION** — two partial rows above are stated, not claimed |
+| Neon runtime-role and ACL checks verified | **BLOCKED** — no non-production Neon project; Vercel token is `limited: true` so project/env scopes are denied |
+| Required browser E2E evidence | **MET** — hosted CI, 33/33 |
+| Full relevant test suite passes | **MET** — 970 DB, 570 unit, 41 auth, 33 browser |
+| Two consecutive clean audit cycles | **MET** — R16 and R17 produced no new Critical/High/Medium *tenant-isolation* finding |
+| No unresolved Critical/High/Medium tenant-isolation issue | **MET** — none open |
+
+**Verdict: Section 1 remains NOT CLOSED**, solely because **one mandatory check is BLOCKED**. Per the
+guide, a blocked mandatory test is not a PASS, and closure may not be claimed while one is outstanding.
+
+### Exactly what unblocks closure
+
+The owner must provision an **empty, non-production Neon project** (separate from Production, no
+customer data) and, from a checkout, run the read-only verification there. Nothing else is missing:
+
+1. `npm run migrate` against the new project (own isolated roles).
+2. `npm run db:fingerprint` — record the fingerprint.
+3. `node scripts/audit-rpc-scope.mjs` — expect 0 unexplained.
+4. `npm run check:rls` — expect PASS.
+5. Read `pg_auth_members` for the three logins: `SET true`, `INHERIT false`, `ADMIN false`, no
+   `BYPASSRLS`, no direct table grants — compare against the local baseline in this log.
+6. `npm run runtime:preflight` and `npm run auth:preflight`.
+
+Only step 5 cannot be reproduced locally, because role membership options are cluster-level and this
+sandbox's cluster is not Neon's.

@@ -20,7 +20,7 @@ import { smsConfigurationReadiness,smsDispatchEnabled } from "@/lib/sms/config";
  */
 
 export const dynamic="force-dynamic";
-type Check={status:"ok"|"error"|"warning";code?:string;missing?:string[];expected_role?:string};
+type Check={status:"ok"|"error"|"warning";code?:string;missing?:string[];blank?:string[];expected_role?:string};
 /** Drops undefined fields so the JSON shape of an unaffected check cannot change. */
 const check=(value:Check):Check=>Object.fromEntries(Object.entries(value).filter(([,v])=>v!==undefined)) as Check;
 /** Names only. A value must never reach this response, which is unauthenticated. */
@@ -131,5 +131,19 @@ export async function GET(){
   const requiredFailed=[checks.application_database,checks.authentication_database,checks.database_target,checks.runtime_configuration,checks.mail,checks.payment_provider,checks.storage].some((c)=>c.status==="error");
   const warning=Object.values(checks).some((c)=>c.status==="warning");
   const status=requiredFailed?"unhealthy":warning?"degraded":"healthy";
-  return NextResponse.json({status,checks,timestamp:new Date().toISOString()},{status:requiredFailed?503:200,headers:{"Cache-Control":"no-store","X-Health-Status":status}});
+  // The runtime-configuration detail has always lived at checks.runtime_configuration, and an
+  // operator reading `response.missing` therefore always saw `undefined` — which reads exactly
+  // like "the field is not deployed" and sent a real investigation after a missing deployment
+  // that was never missing. Keep the nested shape (it is the contract the other checks use) and
+  // mirror ONLY the two name-lists to the top level so the field is discoverable where it is
+  // looked for. Names only: no value of any variable may reach this unauthenticated response.
+  const runtime=checks.runtime_configuration;
+  const absent=runtime.missing??[];
+  const blank=runtime.blank??[];
+  return NextResponse.json({
+    status,
+    ...(absent.length||blank.length?{missing:absent,...(blank.length?{blank}: {})}:{}),
+    checks,
+    timestamp:new Date().toISOString()
+  },{status:requiredFailed?503:200,headers:{"Cache-Control":"no-store","X-Health-Status":status}});
 }
