@@ -61,6 +61,9 @@ test("S4-02: a second concurrent run returns immediately with skipped=1 instead 
   const a = await asWorker();
   const started = Date.now();
   const first = await a.query("select public.run_subscription_renewals() r");
+  // Distinguish a skip from a no-op: a skip means the lock was already held by another caller and
+  // this run never looked at the data, so the assertion below would be testing nothing.
+  assert.notEqual(first.rows[0].r.skipped, 1, `the first run was skipped: ${first.rows[0].r.reason ?? "no reason given"}`);
   assert.ok(first.rows[0].r.renewals_created >= 1, "the first run issues the renewal");
   assert.equal(first.rows[0].r.skipped, 0, "the first run did not skip");
 

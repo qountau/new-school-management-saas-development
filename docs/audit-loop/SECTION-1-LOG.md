@@ -955,3 +955,67 @@ customer data) and, from a checkout, run the read-only verification there. Nothi
 
 Only step 5 cannot be reproduced locally, because role membership options are cluster-level and this
 sandbox's cluster is not Neon's.
+
+---
+
+## Post-merge finding S1-009 — MEDIUM (test fragility): a skip is not "nothing to do"
+
+Surfaced by the first hosted run on `master` after merge (`4183ad3`), job "Database and identity":
+
+```
+not ok 1 - monthly: renewal invoice uses the monthly price and period
+  error: 'false == true'      platform-settlement.test.mjs:282  assert.ok(r.renewals_created >= 1)
+```
+
+The same tree was green on the PR. It was not a flake and not a product defect.
+
+### Root cause, proven deterministically
+
+`run_subscription_renewals()` takes advisory lock **727002** and, if any other caller holds it,
+returns immediately with:
+
+```json
+{"failed":0,"skipped":1,"renewals_created":0,"reason":"another renewal run is in progress"}
+```
+
+Reproduced by holding the lock from a second connection — no timing dependence:
+
+```
+with the lock held elsewhere, the sweep returns:
+  {"failed":0,"ran_at":"…","reason":"another renewal run is in progress","skipped":1,"renewals_created":0}
+assertion  renewals_created >= 1  =>  FAIL
+```
+
+Five suites call the sweep, and the harness runs test **files** with
+`--test-concurrency=2`. So two sweep-calling files can overlap, and the one expecting work to be
+done receives a skip instead. `--test-concurrency=1` removed the interference entirely (three
+consecutive clean runs), which confirmed the mechanism.
+
+### What changed, and what deliberately did NOT
+
+- **Product unchanged.** Returning immediately with `skipped` is the documented contract
+  (migration `20261203000089`) and is what stops two workers double-charging. Changing it to block or
+  retry would trade a flaky test for a real concurrency risk.
+- **Two call sites hardened** to treat a skip as a failure that names itself, rather than folding it
+  into "there was nothing to renew":
+  - `platform-settlement.test.mjs:282`
+  - `section4-renewal-sweep.test.mjs:64`
+
+  Verified by holding the lock while running section4 — it now reports
+  `the first run was skipped: another renewal run is in progress` instead of the misleading
+  `false == true`.
+- **New regression suite** `tests/db/section1-r18-renewal-sweep-contention.test.mjs` (3 cases):
+  a contended run reports a skip and its reason; a skip and a genuine no-op are **shaped
+  differently**, so a caller can tell them apart; and the lock is released when the run ends.
+
+### Regression result
+
+`test:db` **973 / 973**, three consecutive runs, 0 fail. The three previously-failing/at-risk suites
+pass individually (36/36, 5/5, 3/3).
+
+### Note on the earlier local runs
+
+Before the fix, four additional full-suite runs at default concurrency also passed. The interference
+is timing-dependent and does not reproduce every time — which is exactly why the passing runs were
+not evidence of absence, and why the mechanism was proven by holding the lock rather than by
+re-running until it went green. A red check is a finding; a green one is not a proof of absence.

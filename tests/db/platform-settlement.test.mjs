@@ -279,7 +279,11 @@ describe("P1-6 renewal keeps the school's billing cycle", () => {
       const sch = await school(owner, `Ren${cycle}`);
       await root("update public.school_subscriptions set plan_key='standard', status='active', billing_cycle=$2, renews_on=current_date+3 where school_id=$1", [sch, cycle]);
       const r = (await as(U.platform, "select public.run_subscription_renewals() r")).rows[0].r;
-      assert.ok(r.renewals_created >= 1);
+      // A contended sweep returns {skipped:1, renewals_created:0} by design (lock 727002). That is a
+      // different outcome from "there was nothing to renew", and treating it as one is what made this
+      // assertion fail on a hosted run while passing every time it ran alone. Fail loudly and say which.
+      assert.notEqual(r.skipped, 1, `the sweep was skipped, not run: ${r.reason ?? "no reason given"}`);
+      assert.ok(r.renewals_created >= 1, `expected a renewal, got ${JSON.stringify(r)}`);
       const inv = await q1("select billing_cycle, total_amount::text t, period_start::text s, period_end::text e, is_renewal from public.platform_subscription_invoices where school_id=$1 and is_renewal", [sch]);
       assert.equal(inv.billing_cycle, cycle);
       assert.equal(inv.t, price);
