@@ -1019,3 +1019,135 @@ Before the fix, four additional full-suite runs at default concurrency also pass
 is timing-dependent and does not reproduce every time — which is exactly why the passing runs were
 not evidence of absence, and why the mechanism was proven by holding the lock rather than by
 re-running until it went green. A red check is a finding; a green one is not a proof of absence.
+
+---
+
+## R19 — Phase H: the two partial rows, and the test that had to be thrown away
+
+The Phase H brief named two rows left PARTIAL by the Section 1 audit:
+
+| row | claim | files |
+|---|---|---|
+| 1 | 84 DAL functions — "no per-function executed matrix" | `src/dal/*.ts` |
+| 2 | 29 Server Action modules — "no per-action executed matrix" | `src/app/**/actions.ts` |
+
+This round closed what is closable and, more importantly, **withdrew a false result** it produced
+along the way.
+
+### The false result, and why it matters
+
+The first version of `tests/db/section1-phaseh-dal-matrix.test.mjs` called `receiptData(ctx, id)`
+with a hand-built `SchoolCtx`. It reported **6/6 pass**. It was worthless, and it took two sabotages
+to show it:
+
+1. `finance_scope()` was replaced with a body that grants every active member the whole school
+   ledger — **the test stayed green**.
+2. `finance.view` was granted to 1,046 teacher roles — **the test stayed green**.
+
+Cause: the hand-built ctx carried `perms: Set()` that the fixture, not the database, decided. The
+assertion was therefore about the fixture. A test that cannot fail is worse than no test, so the file
+was rewritten to drive the **database** — real roles, real grants, real policies — and every
+assertion was falsified before being kept.
+
+### What is now executed (6 cases, `tests/db/section1-phaseh-dal-matrix.test.mjs`)
+
+| case | proves |
+|---|---|
+| H-1 | a teacher (no `finance.view`) sees **no** payment, receipt, invoice, verification row, and no row through the `invoice_balances` view |
+| H-2 | the same teacher, granted `finance.view`, sees all of them — so H-1 measures the permission, not a broken fixture |
+| H-3 | the owner sees them; a member of another school sees none |
+| H-4 | a person with no membership sees nothing **and cannot insert a payment** |
+| H-5 | the bursar sees the billed pupil and not the unbilled one (S4-06 at row level) |
+| H-6 | a teacher keeps legitimate access to a pupil they teach — so H-1 is not "the teacher sees nothing at all" |
+
+Falsification performed on the final version (each restored afterwards, verified by re-reading
+`pg_proc`/`pg_class`):
+
+| sabotage | caught by |
+|---|---|
+| `visible_student_scope()` widened to the whole school | H-5 ✗ |
+| `finance_scope()` widened to every active member | **H-1 ✗** |
+| `invoice_balances` `security_invoker=false` (the classic view leak) | **H-1 ✗**, and independently by existing R10-02 |
+
+The third is worth recording: opening that view exposes the whole ledger to a teacher, and the
+regression is already caught by `section1-cycle-r10-structural.test.mjs` → `R10-02 every view is
+security_invoker`. **No product defect. Defense-in-depth confirmed.** All 3 views in `public` carry
+`security_invoker=true` today.
+
+### The two rows, assessed
+
+**Row 1 (DAL) — PARTIAL, narrowed.** The pages that motivated the row are now covered at the
+boundary they actually depend on: `finance/payments/[id]/page.tsx` calls `requireSchool()` with **no**
+permission and then `receiptData()`; `invoiceDetail()` likewise carries no `need()` of its own. Both
+are protected by RLS (`finance_scope()` keyed on the `finance.view` permission, not on a role name),
+and H-1/H-2 prove it with real grants. **Not** a defect: a page-level guard would be belt-and-braces,
+not a fix. The remaining DAL functions are still unexecuted, and are recorded as a coverage
+limitation rather than dressed up as evidence.
+
+**Row 2 (Server Actions) — assessed, no defect found.** 16 of 29 `"use server"` modules have no test
+touching them. Each was read for its guard:
+
+- all 5 uncovered **finance** modules are permission-gated (`finance.manage_fees`,
+  `finance.record_payment`, `finance.approve_refund`, `settings.manage`, `requirePlatformAdmin`);
+- `announcements` / `timetable` "missing" guards are thin wrappers (`publishAnnouncement` →
+  `publishAnnouncementAction`, `removeSlot` → `deleteSlotAction`) that delegate to a gated action —
+  the count is an artefact of counting `export async function`, not a gap;
+- `notifications.markRead` is deliberately unguarded by permission because it scopes to
+  `user_id = ctx.userId` in SQL: a caller can only mark their own notifications.
+
+So the per-action _matrix_ is still absent (row 2 stays PARTIAL), but the security question it was
+asked to answer is **PASS**: no uncovered action module performs an unauthorized write.
+
+### Regression
+
+`test:db` **973 / 973, 0 fail** (6 cancelled = tests calling `t.skip()`), matching baseline, plus the
+6 new cases. `typecheck` and `lint` clean. Product code unchanged.
+
+### Section 1 status
+
+**OPEN.** Row 1 and row 2 are narrowed/assessed, not closed, and Phases A–G are BLOCKED on Neon
+access — see R20.
+
+---
+
+## R20 — Phase A: the existing Neon project is unreachable from this environment (BLOCKED)
+
+The brief requires using the **existing** project `school-test-high-school` and not asking for a new
+one. No new project is requested. What follows is proof that this environment cannot reach the
+existing one, and exactly what would unblock it.
+
+### Evidence (all commands run this round, local only)
+
+| probe | result |
+|---|---|
+| `.env` / `.env.local` present | **no** — only `.env.example` |
+| `NEON_*`, `PG*`, `DATABASE_URL*`, `DB_*` set in the environment | **none** |
+| `neonctl` / `neon` on PATH | **not installed** |
+| Neon connector available to this session | **unsupported** |
+| `api.neon.tech` DNS | **does not resolve** |
+| `neon.tech`, `console.neon.tech` DNS | resolve (the API host is allowlisted out) |
+| Vercel connector `list_projects` | **Access denied** — token lacks the scope |
+| repo references to `school-test-high-school` | **0** |
+
+The project name is not evidence of identity in any case — the brief says so, and the repository
+confirms it: the string appears nowhere. Project identity must come from authoritative metadata.
+
+### What is needed to unblock Phases A–G
+
+1. a connection string for the **direct/unpooled** host (migrations and admin), and one for the
+   **pooled** host (app runtime), supplied as environment secrets — never pasted into the repo;
+2. confirmation that the target is non-Production, with its **project ID**, **branch ID**, database
+   name, host and Postgres version;
+3. the runtime login name the app should use, and the migration/owner login name if they differ.
+
+Even with those, the six documented verification commands are gated behind
+`tests/db/require-disposable-target.mjs`: anything that is not a local/disposable target needs an
+explicit, human confirmation. That gate is **not** to be bypassed — it is the thing standing between
+an audit and a shared test database.
+
+### Consequence
+
+Phases B–G are **BLOCKED**, so the six-command evidence set cannot be produced this round and
+**Section 1 stays OPEN**. This is a Neon-sandbox gap only. It says nothing about the Production
+deployment guard issue, which remains a separate, owner-read item (`build.commitShort` at
+`/api/health/variables`) and was not re-run here.
