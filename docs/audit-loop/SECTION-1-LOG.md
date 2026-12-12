@@ -1156,3 +1156,37 @@ Phases B–G are **BLOCKED**, so the six-command evidence set cannot be produced
 **Section 1 stays OPEN**. This is a Neon-sandbox gap only. It says nothing about the Production
 deployment guard issue, which remains a separate, owner-read item (`build.commitShort` at
 `/api/health/variables`) and was not re-run here.
+
+---
+
+## R21 — Third-party Neon inspection triaged; four repository defects found in the verifier
+
+The owner obtained an external Neon inspection of project `gentle-wave-01436184` (audit branch
+`br-crimson-art-banjkljd`). It was checked against this checkout rather than accepted. Full detail:
+**`docs/audit-loop/NEON-DECISION-MEMO-20261212.md`**.
+
+**Confirmed (the serious one).** Neon is **53 migrations behind** master — 167 files exist, exactly 53
+sort after the reported last-applied `20261203000070`. So every "Protected" verdict in that report was
+measured against **pre-fix function bodies**, including `visible_student_scope()` and `finance_scope()`
+(the function this branch's Phase H suite exercises). Those results are not evidence for master.
+
+**Triaged.** Finding A (`authenticated` can read/write `schema_migrations`) is a **real exposure whose
+cause is not in the repository** — no migration grants it, and a database built purely from migrations
+grants only `postgres`. Environment drift; the origin must be found or it recurs. Finding B is
+overstated: `20260101000001` already revokes default table/sequence/function privileges from `anon`,
+`authenticated` and `public`; what remains is a migration-owner alignment question.
+
+**Four repository defects the report did not find:**
+
+| id | severity | defect |
+|---|---|---|
+| **D-1** | High | `verify:neon-runtime` probes the ledger **as the runtime login**, but the app reads it after `SET LOCAL ROLE authenticated`. The probe therefore **cannot see Finding A**. |
+| **D-2** | High | `ledgerApplied < 45` against **167** migration files. This magic number is why a branch 53 migrations behind still reported `"status": "verified"`. Same weak `>= 45` in `section1-acceptance.test.mjs`. **No guard anywhere compares the ledger to the repository.** |
+| **D-3** | Medium | `NEON-RUNTIME-EVIDENCE-RUNBOOK.md` says to expect `114 migration(s)` and `"rlsTables": 93` — both stale. An operator following it is told to accept the drift. |
+| **D-4** | Medium | The supplied `DATABASE_TARGET_FINGERPRINT` (`2edaa834…7708`) does **not** reproduce under `src/lib/database-target.ts` for `neondb`/5432. A wrong value makes `verify:neon-runtime` fail closed on `target_expected_mismatch`. |
+
+D-2 is the mechanism that allowed the drift to go unnoticed: it is not that nobody checked, it is that
+the check was satisfied by a number nine times smaller than reality.
+
+**Section 1 remains OPEN.** Decision memo issued; no schema, privilege or Production change made.
+Awaiting the owner's approval for a third isolated branch to apply the 53 migrations.
