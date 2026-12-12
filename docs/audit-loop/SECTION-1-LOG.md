@@ -1239,3 +1239,92 @@ decision.
 **Still unproven:** whether Production is actually serving `728bbff`. Nothing in CI can answer that
 from here; it needs `build.commitShort` read from `/api/health/variables` in a browser. This is
 separate from — and unaffected by — the Neon audit.
+
+---
+
+## R22 — Second operator report triaged: two tooling premises are false, and the RPC totals do not reconcile
+
+A second Neon-capable operator reported the pre-migration `audit-rpc-scope` result against PostgreSQL
+17.12 for the 114-migration snapshot, plus three hosted findings, and stopped before migrating.
+
+### Their numbers do not reconcile — and this is not an accusation, it is the same test as before
+
+| claim | this repository, 167 migrations (`src: local-pg` / `src: repo`) |
+|---|---|
+| **113** authenticated-callable SECURITY DEFINER | **145** callable; 137 reach a guard; 8 documented-open; 0 unexplained |
+| 110 reach a guard | 137 |
+| 3 documented as intentionally open | **8** — `public_gateway_order`, `is_system_role`, `settle_verified_platform_order`, `attendance_record_matches_enrolment`, `_money_period_lock`, `money_period_is_closed`, `_money_periods_lock`, `grade_for_percentage` |
+| 5 stale exception entries now guarded | **`staleDoc` counts entries of `DELIBERATELY_OPEN` that no longer exist as functions.** All 8 above still exist, so `staleDoc` should be **0**. A non-zero value means their copy of the script or the catalog differs from this tree |
+
+`npm run audit-rpc-scope.mjs` prints these five lines itself; ask for that raw output rather than a
+paraphrase. The previous operator's "256 / 185" also did not match. Three different totals across
+three inspections is not three pieces of evidence — it is one unreliable instrument.
+
+**Partial credit where it is due:** the ratio is right in shape — most callable definers do reach a
+guard through delegation, and a small documented set is deliberately open. The disagreement is over
+counts that the script prints directly, which is the cheapest possible thing to check.
+
+### Premise 1 is false: `npm run migrate` does not need `psql`
+
+They wrote that no usable server, **`pg_dump`**, **`psql`**, Docker or Podman was available, and
+treated that as blocking `npm run migrate`. It is not:
+
+- `scripts/migrate.mjs` imports `./lib/migrate.mjs`, which imports **`pg` — the Node driver**. There
+  is no `child_process`, no `spawn`, no `psql`.
+- `pg_dump` is only needed for the optional "before" schema snapshot. It is not required to migrate.
+
+So "cannot migrate without psql" is a tooling assumption, never a finding. **`git clone` + `npm ci` +
+two environment variables is the entire requirement.** This belongs in the handoff as a warning,
+because it is the second time a capable operator has stopped one command short of the work.
+
+### Premise 2 is false: a hosted target needs a fingerprint, not an acknowledgement
+
+They may have read `MIGRATION_ALLOW_UNVERIFIED_TARGET` and concluded that a non-local target cannot
+be migrated. `scripts/migrate.mjs` says the opposite: that escape hatch is **local-only by design**,
+and a remote target is migrated by supplying **`DATABASE_TARGET_FINGERPRINT`**:
+
+```bash
+export DATABASE_TARGET_FINGERPRINT="$(npx tsx scripts/print-db-fingerprint.mts "$DATABASE_URL_UNPOOLED")"
+DATABASE_URL_UNPOOLED=... npm run migrate
+```
+
+That is the documented path. Nothing about it requires a bypass.
+
+### The pooling finding is a false negative, and instructing them to enable it would be wrong
+
+They report pooling "disabled on `main`, the audit branch and the upgrade branch" and the pooled test
+therefore not performed. Measured here: **`target.pooled` is `/‑pooler\./` on the host, nothing more.**
+Two consequences:
+
+1. **`main` is Production.** Enabling pooling on it to satisfy an audit test is a Production change.
+   Refuse this; it must never be instructed.
+2. Pooling on **a branch** is not "switch on a feature" — it is **connect through that branch's
+   `-pooler` host** (Neon is PgBouncer in transaction mode). If a branch has no pooler endpoint, that
+   is a branch-capability answer, not a project setting to flip.
+
+What they actually need to report is **which host they connected to**. "Pooler: disabled" is not a
+SQL-reachable fact; it is a property of the URL they chose.
+
+### The ledger finding is real, and now there is a second consequence
+
+`authenticated` holding all four privileges on `public.schema_migrations` (their item 1) is consistent
+with the earlier report and is **confirmed absent from the repository** — no migration grants it
+(R21). Two things follow:
+
+- Their own `audit-rpc-scope` ran as **PG 17.12**; mine run as **16.16**. If they used
+  `DATABASE_URL` with the app credentials, and if the app role can read the ledger, then **any role
+  that can write the ledger can affect what the migration runner thinks it has applied**.
+- **Therefore: audit and migrate as the owner, never as `authenticated`.** Added to the handoff.
+
+### Their stop decision was correct
+
+They did not apply SQL by hand, did not fabricate a `verified` verdict, did not change a Production
+pooling setting, and left the branch at 114/167 with no schema or data change. That is the right call,
+and the memo should say so plainly.
+
+### What remains genuinely impossible for any assistant without database access
+
+`pg_dump` snapshots, `npm run migrate` against the branch, the exact ledger comparison, post-migration
+ACL/RLS evidence, pooled isolation, and populated two-school attacks. All of those need the branch's
+connection strings and a Node toolchain — both of which are routine for a CI job and were apparently
+absent from their sandbox.
