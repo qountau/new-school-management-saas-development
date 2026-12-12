@@ -1190,3 +1190,52 @@ the check was satisfied by a number nine times smaller than reality.
 
 **Section 1 remains OPEN.** Decision memo issued; no schema, privilege or Production change made.
 Awaiting the owner's approval for a third isolated branch to apply the 53 migrations.
+
+---
+
+## S1-010 — MEDIUM (production gate): the Vercel drift gate reads one namespace and misses the evidence
+
+`master` run **49013208723** @ `728bbff` (merge of PR #79): Quality, Database and identity,
+Production build, Production browser acceptance, Security and repository policy, and Required checks
+**all PASS**. Only `Production deployment is built from master` fails, at its single step
+`Vercel must report a check on this commit`.
+
+**Reproduced and measured** (GitHub API, per commit):
+
+| commit | Vercel **check-runs** | Vercel **status** (context `Vercel`) |
+|---|---|---|
+| `728bbff` master | **0** | `success` — "Deployment has completed" |
+| `75bee79` master | **0** | `success` |
+| `4183ad3` master | **0** | `success` |
+| `61ae498` PR head | 1 (`Vercel Preview Comments`) | `success` |
+| every master merge commit back to `c08d15c` (12 checked) | **0** | `success` |
+
+The job filters only `github.rest.checks.listForRef`, so it cannot see a **commit status**. Vercel's
+production deployment reports through the statuses API on this repository, with description
+"Deployment has completed". The gate therefore fails **every** master merge regardless of whether
+Vercel built it, and no deployments-API entries are created either (`?sha=` → `0`).
+
+**Why this matters more than the individual failure.** A production safety gate that fails on every
+merge teaches people to ignore a red master. That is worse than not having the gate, because the next
+genuine failure looks identical to the last twelve false ones. The `Required checks` job correctly
+excludes it (`needs: [quality, database, browser, security, build]`), so branch protection is
+unaffected — but the signal is spent.
+
+**NOT fixed, deliberately.** This is a Production safety guard. Weakening a guard to make it green is
+the exact failure mode it exists to prevent, and the standing instruction is not to bypass these
+without approval. Two candidate fixes, in order of preference:
+
+1. **Verify the deployed commit directly** — read the production deployment's commit SHA (Vercel API,
+   or `build.commitShort` at `/api/health/variables`) and compare it to the master head. That tests
+   the property the gate actually cares about ("Production serves master's code") instead of a proxy
+   for it. A check-run is a proxy that this repository has just proven unreliable in both directions.
+2. **Accept a `success` status as evidence**, keeping check-runs as an alternative — minimal change,
+   turns master green, but still does not prove *which* commit is deployed, so it would not have
+   caught the original incident either.
+
+Option 1 is the honest fix; option 2 is the cheap one. Neither should be applied without the owner's
+decision.
+
+**Still unproven:** whether Production is actually serving `728bbff`. Nothing in CI can answer that
+from here; it needs `build.commitShort` read from `/api/health/variables` in a browser. This is
+separate from — and unaffected by — the Neon audit.
