@@ -15,6 +15,8 @@ export const E2E_REJECT_EMAIL="browser.reject@test.local";
  */
 export const E2E_DUAL_EMAIL="browser.dual-school@test.local";
 export const E2E_CROSS_SCHOOL="Cross Tenant Browser School";
+/** Owns the cross-tenant school. Deliberately not the acceptance owner: no test should see two schools. */
+export const E2E_CROSS_OWNER_EMAIL="browser.cross-owner@test.local";
 export const E2E_ROLE_USERS={
  school_admin:"browser.school-admin@test.local",
  headmaster:"browser.headmaster@test.local",
