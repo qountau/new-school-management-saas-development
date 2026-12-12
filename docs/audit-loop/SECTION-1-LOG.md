@@ -1103,6 +1103,11 @@ asked to answer is **PASS**: no uncovered action module performs an unauthorized
 `test:db` **973 / 973, 0 fail** (6 cancelled = tests calling `t.skip()`), matching baseline, plus the
 6 new cases. `typecheck` and `lint` clean. Product code unchanged.
 
+Hosted CI on `df80327` (PR **#79**, run **49004241958**): Quality, Database and identity, Production
+build, Production browser acceptance, Security and repository policy, and Required checks — **all
+PASS**. The new suite is therefore green against a freshly migrated database, not only against this
+sandbox's. Evidence src: **hosted CI**.
+
 ### Section 1 status
 
 **OPEN.** Row 1 and row 2 are narrowed/assessed, not closed, and Phases A–G are BLOCKED on Neon
