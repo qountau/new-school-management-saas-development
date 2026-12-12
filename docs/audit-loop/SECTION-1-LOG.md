@@ -763,3 +763,111 @@ The gate still fails (deliberately — it cannot verify a CLI deploy), but the m
 two cases it cannot distinguish and says how to tell them apart honestly: read
 `/api/health/variables` and compare `build.commitShort` with the commit. It no longer claims the
 deployment is stale.
+
+---
+
+## Cycle R16 — 2026-12-12: second independent cycle
+
+Baseline `0969abd`, branch `arena/d5b46d4e-new-school-management-saas-dev`. Cycle scope: hunt for NEW
+tenant-isolation defects rather than re-run R15, plus the matrix work and browser evidence the guide
+requires. Disposable PostgreSQL 16 only; no Production data, no provider calls, no deployment.
+
+### Findings
+
+| ID | Severity | Class | Disposition |
+|---|---|---|---|
+| **S1-006** | HIGH | Diagnostic, not tenant | `/api/health` has ALWAYS returned configuration detail at `checks.runtime_configuration`, never at the top level. Reading `response.missing` therefore always yielded `undefined` — which reads exactly like "this build lacks the field" and is what sent the deployment investigation after a cause that never existed. **FIXED**: the two NAME lists are mirrored to the top level; the nested contract is unchanged. |
+| S1-007 | LOW | Residual, accepted | `_money_period_lock` / `_money_periods_lock` take transaction-scoped advisory locks keyed on school+month and reach no permission check. A caller holding a school id could hold that school's lock for the life of its transaction and delay its finance writes. Reachable only from server-side code (an end user cannot name an RPC); bounded by the transaction. **Tested, not dismissed**: R16-11/12/13. |
+| S1-008 | MEDIUM | Test integrity | The e2e fixture built its cross-tenant school with a raw INSERT, so that school had **no role catalogue**; the multi-school person was silently role-less there. A test built on it could not distinguish "the boundary works" from "the fixture is broken". **FIXED** at the fixture, then verified by measuring the permission as the user. |
+
+### S1-006 — evidence
+
+Measured against the production build (`next build` + `next start`), three states:
+
+```
+all variables set   top-level keys: status, checks, timestamp
+                    checks.runtime_configuration {"status":"ok"}
+APP_URL absent      top-level keys: status, missing, checks, timestamp
+                    body.missing ["APP_URL"]
+                    checks.runtime_configuration {"status":"error",
+                      "code":"required_configuration_missing","missing":["APP_URL"]}
+APP_URL blank       body.missing []   body.blank ["APP_URL"]
+                    checks.runtime_configuration {…"missing":[],"blank":["APP_URL"]}
+```
+
+Pinned by `tests/auth/health-runtime-shape.test.mjs` (5 cases), including one that plants a marker
+value in three variables and asserts it never appears in the body. **No test previously pinned this
+shape at all**, which is how the confusion survived several cycles.
+
+### S1-008 — how it was found, and the honest cost
+
+Three hosted browser runs failed before the boundary was exercised once:
+
+1. run 1 — /forbidden not reached; ambiguous: either the switch failed or the session was stale.
+2. run 2 — same, after a correct-by-measurement fixture; the ambiguity was intolerable, so the
+   switch helper was made to assert the school it had switched to.
+3. run 3 — failed AT the switch: the dropdown interaction never navigated. At this point the widget
+   had consumed three CI cycles and the security property still had no evidence.
+
+Resolution: stop driving the widget. `school_hint` is an httpOnly **cookie**, so forging it is both
+the real attack and a stable test. run 4 — **PASS**, 33 browser tests green.
+
+Root cause of runs 1–2 verified in the fixture, not guessed: `create_default_roles` is what gives a
+school its roles. A raw-INSERT school has none, so `insert … select from public.roles` matched
+nothing and the membership carried zero permissions. Measured after the fix, evaluated as the user:
+
+```
+Browser Acceptance School     roles=school_admin  members.manage = true
+Cross Tenant Browser School   roles=teacher       members.manage = false
+```
+
+### Commands and outcomes
+
+| Command | Result |
+|---|---|
+| `node scripts/audit-rpc-scope.mjs` | PASS — 145 callable SECURITY DEFINER functions; 137 reach a check (delegation followed to depth 4); 8 open with a written reason; **0 unexplained** |
+| `npx tsx --test tests/db/section1-cycle-r16-multi-school.test.mjs` | PASS 7/7 (plus sabotage: 4/7 fail when `has_permission` ignores `p_school`) |
+| `npx tsx --test tests/db/section1-r16-rpc-scope-guard.test.mjs` | PASS 3/3 |
+| `npx tsx --test tests/db/section1-r16-money-lock-scope.test.mjs` | PASS 3/3 |
+| `npx tsx --test tests/auth/health-runtime-shape.test.mjs` | PASS 5/5 |
+| `npm run test:db` | PASS **967 / 967** |
+| `npm run test:auth` | PASS **41 / 41** |
+| `npm test` | 570 pass, 1 pre-existing skip, 0 fail |
+| `npm run check:rls` / `npm run audit:rls` | PASS — restricted role, tenant visibility, write-policy coverage verified; no table operation depends on bypassing RLS |
+| Playwright local | **BLOCKED** — no browser binary; `npx playwright install chromium` fails (host not allowed) |
+| Hosted CI run 48960625778 | PASS — all six required checks; **Production browser acceptance 33/33** |
+
+### Structural sweeps (no new defects)
+
+- 83 tables carry `school_id`: **0 have RLS disabled**. 5 have RLS with zero policies (deny-all).
+- 157 policies: 7 name no school-scoping construct. All 7 are legitimate and were read, not assumed —
+  4 are global reference data (`permissions`, `retention_policy`, `subscription_plans`,
+  `system_settings`), `profiles` uses `can_view_profile()` (properly school-scoped), and the two
+  `unmatched_*` policies are transitive through `unmatched_payments`.
+- Raw-pool use outside the DAL: `worker-db.ts` (explicit role allowlist), `cron/platform-admin.ts`
+  (is_platform_admin + maintenance_service), `webhook.ts` and `platform-settlement.ts`
+  (settlement_service), `job-run.ts` (invokes `service_role`-only RPCs; the runtime login is not a
+  member of `service_role`, so end users cannot reach them).
+- `cron/heartbeat` is deliberately unauthenticated: `last_status` comes from a column with
+  `check (status in ('running','completed','failed'))`, so no error text can reach it.
+- `public_gateway_order` is token-addressed (`^[0-9a-f]{32}$`, 128-bit) and returns only that order.
+- `downloadUrl` re-checks school + permission + guardian/student relationship at signing time.
+
+### Verdict
+
+**Section 1 remains NOT CLOSED.** This is the first clean cycle after fixes, so the guide's
+"two consecutive" condition is not met yet. Unchanged blockers:
+
+- **Neon role/ACL verification — BLOCKED.** Vercel token reports `limited: true`; project list and
+  env-var scopes are denied. Owner must provision an empty non-production Neon project.
+- **Full action × route × DAL matrix — PARTIAL.** 21 routes, 29 action modules, 84 DAL functions
+  were swept structurally and the high-risk paths read individually; there is no per-function
+  executed matrix.
+- **Production health response — BLOCKED** (cannot be fetched from this sandbox; owner must open it).
+
+### Resume instructions
+
+- Next: cycle R17 as the second clean cycle — re-derive the RPC scope audit and the multi-school
+  sabotage, then attack the action × DAL matrix with executable cases per role.
+- Command: `npm run test:db && npm run test:auth && node scripts/audit-rpc-scope.mjs`.
+- Closure still needs: Neon project, the health response read by the owner, and a second clean cycle.
