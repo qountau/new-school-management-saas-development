@@ -197,3 +197,22 @@ authorization test on that branch measures the old code.**
 Separately, this review found **four repository defects** the report did not mention, two of them
 High, and one of those High defects (`D-2`) is the mechanism that allowed the drift to go unnoticed
 in the first place.
+
+---
+
+## Addendum — fixes applied (R21 follow-up)
+
+| id | what changed | test that fails without it |
+|---|---|---|
+| **D-1** | `verify:neon-runtime` now probes the ledger **twice**: as the runtime login, and as `authenticated` after `set local role authenticated`. Findings are named per identity (`migration_ledger_readable_by_app_role_authenticated`). | `migration-ledger-drift.test.mjs` → "the verifier probes the ledger as the APP ROLE". Verified by deleting the app-role probe: test fails. |
+| **D-2** | `ledgerApplied < 45` replaced with a **name comparison** against `db/migrations` via the new shared module `scripts/lib/migration-ledger.mjs`. Emits `migration_ledger_drift` + one `migration_missing` per file, and reports `migrationsApplied` **and** `migrationsExpected`. With no operator connection it fails `ledger_drift_not_verifiable` rather than passing. The acceptance test compares names too. | `migration-ledger-drift.test.mjs`, 10 cases — including a reconstruction of the 114-of-167 database that the old `>= 45` accepted. Verified by reintroducing `>= 45`: test fails. |
+| **D-3** | Runbook no longer says "expect 114"; it carries a ledger-drift command and a sample output with `null` placeholders instead of frozen counts. | The unit test asserts no executable `applied.length >= <n>` or `ledgerApplied < <n>` survives in either file (comments excluded). |
+| **D-4** | Fingerprint handling unchanged in code — the defect is the **supplied value**, not the software. The repo's derivation is correct and already covered by `tests/unit/database-target*.test.mjs`. | Documented instead: the provided hash is not reproducible under the repo rule **or** 14 plausible alternative derivations (project+branch, branch, db, host shapes). |
+
+### Correction to an earlier claim in this memo
+
+Section 4 said "no version gate exists in any migration". More precisely: migrations contain no
+version gate, **but the verifier does check** — `/^PostgreSQL 1[6-9]/`, so 16, 17, 18 and 19 are
+accepted. The real gap is narrower and still stands: **the test suites have only ever run on
+PostgreSQL 16** (CI service is `postgres:16`), so 17.12 is accepted by the verifier but unvalidated by
+the migrations, triggers and functions. That is a test-matrix gap, not a missing check.
