@@ -84,9 +84,16 @@ before(async () => {
   S = (await as(U.owner, "select public.register_school($1, $2, 'primary') id",
     [`Attribution ${tag}`, `attr-${tag}`])).rows[0].id;
 
+  // The academic year is deliberately RELATIVE, not pinned to a calendar year. A fixed window
+  // ('2026-01-01'..'2026-12-31') combined with the relative term window below silently became
+  // invalid on 2026-12-12: `current_date + 20` crossed into 2027 and the terms guard correctly
+  // raised "term must fall within its academic year". That was a rotted fixture reporting itself as
+  // a product failure, not a defect. A rolling window keeps the term inside the year forever, and
+  // the guard below fails loudly if that ever stops being true.
   year = (await root(
     `insert into public.academic_years (school_id, name, starts_on, ends_on, is_current)
-     values ($1, '2026', '2026-01-01', '2026-12-31', true) returning id`, [S])).rows[0].id;
+     values ($1, 'rolling', current_date - interval '1 year', current_date + interval '1 year', true)
+     returning id`, [S])).rows[0].id;
   const cls = (await root(
     "insert into public.classes (school_id, name, level_group) values ($1, 'P1', 'primary') returning id",
     [S])).rows[0].id;
@@ -129,6 +136,14 @@ describe("S2-019 invoice attribution", () => {
     await root(
       `insert into public.terms (school_id, academic_year_id, name, term_number, starts_on, ends_on)
        values ($1, $2, 'Term 3', 3, current_date - 5, current_date + 20)`, [S, year]);
+    // Self-check: the term window must sit inside the year, or this test is measuring the guard
+    // rather than auto-invoicing.
+    const within = (await root(
+      `select ($1::date >= y.starts_on and $2::date <= y.ends_on) ok
+       from public.academic_years y where y.id = $3`,
+      [new Date(Date.now() - 5 * 864e5).toISOString().slice(0, 10),
+       new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10), year])).rows[0];
+    assert.equal(within.ok, true, "fixture precondition: the term must fall inside the academic year");
 
     const r = (await asCron("select public.run_auto_invoicing_tracked() r")).rows[0].r;
     assert.equal(typeof r, "object", "the cron job completed");
