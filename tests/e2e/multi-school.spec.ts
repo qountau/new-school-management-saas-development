@@ -14,10 +14,24 @@ import {login} from "./helpers";
  * cross-tenant school. The test asserts an authority that only the admin role carries: Staff
  * Requests, which is gated on `members.manage` and 403s for a teacher on direct navigation.
  */
+/**
+ * Switches school and then PROVES the switch happened.
+ *
+ * The first version clicked the menu item and waited for "networkidle", which is not evidence that
+ * the server action ran: the assertion that failed afterwards could not distinguish "the switch did
+ * not happen" from "the session kept the old school's permissions". Those are completely different
+ * findings — one is a broken test, the other is a critical authorization defect — so the helper now
+ * waits for the redirect the action performs and asserts the switcher shows the school asked for.
+ */
 const switchTo=async(page:import("@playwright/test").Page,name:string)=>{
   await page.getByRole("button",{name:/Switch school/i}).click();
-  await page.getByRole("menuitem",{name:new RegExp(name)}).click();
-  await page.waitForLoadState("networkidle");
+  const item=page.getByRole("menuitem",{name:new RegExp(name)});
+  await expect(item).toBeVisible();
+  await Promise.all([page.waitForURL(/\/dashboard/,{timeout:30_000}),item.click()]);
+  await expect(
+    page.getByRole("button",{name:/Switch school/i}),
+    `the switcher should now show ${name}; if it still shows the old school the switch itself failed`,
+  ).toContainText(name);
 };
 
 test("a member of two schools keeps each school's authority separate, including after switching",async({browser})=>{
